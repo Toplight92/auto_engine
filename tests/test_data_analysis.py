@@ -1,0 +1,267 @@
+import pytest
+
+from app.tools.implementations.data_analysis import execute_data_analysis
+
+
+DATA = [
+    {"region": "Lagos", "sales": 100},
+    {"region": "Lagos", "sales": 150},
+    {"region": "Abuja", "sales": 80},
+    {"region": "Abuja", "sales": 120},
+    {"region": "Port Harcourt", "sales": 200},
+]
+
+
+def test_summary():
+    result = execute_data_analysis(
+        operation="summary",
+        data=DATA,
+        field="sales",
+    )
+
+    assert result["success"] is True
+    assert result["count"] == 5
+    assert result["minimum"] == 80
+    assert result["maximum"] == 200
+    assert result["mean"] == 130
+
+
+def test_group():
+    result = execute_data_analysis(
+        operation="group",
+        data=DATA,
+        group_by="region",
+        value_field="sales",
+    )
+
+    assert result["success"] is True
+    assert result["groups"]["Lagos"]["total"] == 250
+    assert result["groups"]["Lagos"]["count"] == 2
+    assert result["groups"]["Abuja"]["average"] == 100
+
+
+def test_filter():
+    result = execute_data_analysis(
+        operation="filter",
+        data=DATA,
+        field="region",
+        value="Lagos",
+    )
+
+    assert result["success"] is True
+    assert result["count"] == 2
+
+
+def test_trend():
+    result = execute_data_analysis(
+        operation="trend",
+        data=[
+            {"sales": 100},
+            {"sales": 125},
+            {"sales": 160},
+        ],
+        field="sales",
+    )
+
+    assert result["direction"] == "increasing"
+    assert result["change"] == 60
+
+
+def test_kpi():
+    result = execute_data_analysis(
+        operation="kpi",
+        data=[],
+        numerator=25,
+        denominator=100,
+    )
+
+    assert result["rate"] == 0.25
+    assert result["percentage"] == 25
+
+
+def test_outliers():
+    result = execute_data_analysis(
+        operation="outliers",
+        data=[
+            {"sales": 10},
+            {"sales": 11},
+            {"sales": 10},
+            {"sales": 12},
+            {"sales": 100},
+        ],
+        field="sales",
+        threshold=1.5,
+    )
+
+    assert result["success"] is True
+    assert 100.0 in result["outliers"]
+
+
+def test_invalid_operation():
+    with pytest.raises(ValueError):
+        execute_data_analysis(
+            operation="unknown",
+            data=DATA,
+        )
+
+
+def test_invalid_data():
+    with pytest.raises(ValueError):
+        execute_data_analysis(
+            operation="summary",
+            data="not-a-dataset",
+            field="sales",
+        )
+
+
+def test_missing_numeric_values():
+    with pytest.raises(ValueError):
+        execute_data_analysis(
+            operation="summary",
+            data=[
+                {"sales": "100"},
+                {"sales": None},
+            ],
+            field="sales",
+        )
+
+
+def test_kpi_zero_denominator():
+    with pytest.raises(ValueError):
+        execute_data_analysis(
+            operation="kpi",
+            data=[],
+            numerator=10,
+            denominator=0,
+        )
+
+
+def test_profile():
+    result = execute_data_analysis(
+        operation="profile",
+        data=[
+            {"region": "Lagos", "sales": 100},
+            {"region": "Lagos", "sales": 150},
+            {"region": "Abuja", "sales": None},
+        ],
+    )
+
+    assert result["success"] is True
+    assert result["row_count"] == 3
+    assert result["column_count"] == 2
+
+    assert result["columns"]["sales"]["data_type"] == "numeric"
+    assert result["columns"]["sales"]["missing"] == 1
+    assert result["columns"]["sales"]["unique_values"] == 2
+
+    assert result["columns"]["region"]["data_type"] == "categorical"
+    assert result["columns"]["region"]["unique_values"] == 2
+
+
+def test_profile_empty_dataset():
+    result = execute_data_analysis(
+        operation="profile",
+        data=[],
+    )
+
+    assert result["success"] is True
+    assert result["row_count"] == 0
+    assert result["columns"] == {}
+
+
+def test_quality():
+    result = execute_data_analysis(
+        operation="quality",
+        data=[
+            {"name": "A", "sales": 100},
+            {"name": "B", "sales": None},
+            {"name": "B", "sales": None},
+            {"name": "C", "sales": ""},
+        ],
+    )
+
+    assert result["success"] is True
+    assert result["duplicate_rows"] == 1
+    assert result["missing_by_column"]["sales"] == 2
+    assert result["empty_by_column"]["sales"] == 1
+    assert result["total_missing_values"] == 2
+    assert result["total_empty_values"] == 1
+    assert result["total_quality_issues"] == 4
+
+
+def test_quality_clean_dataset():
+    result = execute_data_analysis(
+        operation="quality",
+        data=[
+            {"name": "A", "sales": 100},
+            {"name": "B", "sales": 200},
+        ],
+    )
+
+    assert result["success"] is True
+    assert result["duplicate_rows"] == 0
+    assert result["total_quality_issues"] == 0
+
+
+def test_clean_duplicates():
+    result = execute_data_analysis(
+        operation="clean_duplicates",
+        data=[
+            {"name": "A", "sales": 100},
+            {"name": "A", "sales": 100},
+            {"name": "B", "sales": 200},
+        ],
+    )
+
+    assert result["success"] is True
+    assert result["removed_duplicates"] == 1
+    assert result["cleaned_row_count"] == 2
+
+
+def test_fill_missing():
+    result = execute_data_analysis(
+        operation="fill_missing",
+        field="sales",
+        value=0,
+        data=[
+            {"name": "A", "sales": None},
+            {"name": "B", "sales": 200},
+            {"name": "C"},
+        ],
+    )
+
+    assert result["success"] is True
+    assert result["filled_values"] == 2
+    assert result["data"][0]["sales"] == 0
+    assert result["data"][2]["sales"] == 0
+
+
+def test_drop_missing():
+    result = execute_data_analysis(
+        operation="drop_missing",
+        field="sales",
+        data=[
+            {"name": "A", "sales": 100},
+            {"name": "B", "sales": None},
+            {"name": "C", "sales": 300},
+        ],
+    )
+
+    assert result["success"] is True
+    assert result["removed_rows"] == 1
+    assert result["cleaned_row_count"] == 2
+
+
+def test_trim_text():
+    result = execute_data_analysis(
+        operation="trim_text",
+        field="name",
+        data=[
+            {"name": "  Alice  "},
+            {"name": "Bob"},
+        ],
+    )
+
+    assert result["success"] is True
+    assert result["changed_values"] == 1
+    assert result["data"][0]["name"] == "Alice"

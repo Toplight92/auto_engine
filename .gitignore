@@ -1,0 +1,27 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Runtime client data and logs
+projects/*
+!projects/.gitkeep
+logs/*
+!logs/.gitkeep
+
+# Python-generated files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Historical recovery copies (preserve separately)
+*.bak
+*.before_*
+*.pre_*
+*.design_bak
+
+# Local and operating-system files
+.DS_Store
+Thumbs.db

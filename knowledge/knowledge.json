@@ -1,0 +1,17 @@
+[
+  {
+    "title": "Webhook Fundamentals",
+    "category": "integrations",
+    "content": "A webhook is an event-driven mechanism that sends data automatically when a specified event occurs.",
+    "source": "Auto Engine foundational knowledge",
+    "version": "1.0",
+    "confidence": 1.0,
+    "tags": [
+      "webhook",
+      "api",
+      "integration",
+      "automation"
+    ],
+    "created_at": "2026-08-25T09:44:12.101934+00:00"
+  }
+]

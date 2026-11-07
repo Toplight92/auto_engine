@@ -1,0 +1,139 @@
+"""Foundational capability and tool catalog for Auto Engine."""
+
+from __future__ import annotations
+
+from app.tools.registry import ToolDefinition, ToolRegistry
+
+
+FOUNDATIONAL_TOOLS = [
+    ToolDefinition(
+        name="llm",
+        description="Large language model reasoning, generation, classification, and analysis.",
+        category="ai",
+        capabilities=["llm", "ai", "reasoning", "text_generation"],
+        protected=True,
+    ),
+    ToolDefinition(
+        name="prompt_engineering",
+        description="Create, optimize, evaluate, and manage AI prompts.",
+        category="ai",
+        capabilities=["prompt_engineering"],
+        protected=True,
+    ),
+    ToolDefinition(
+        name="http_api",
+        description="Communicate with external services through HTTP APIs.",
+        category="integration",
+        capabilities=["http_api", "api_integration"],
+        protected=True,
+        requires_approval=True,
+    ),
+    ToolDefinition(
+        name="webhook",
+        description="Receive and process event-driven webhook requests.",
+        category="integration",
+        capabilities=["webhook"],
+        protected=True,
+    ),
+    ToolDefinition(
+        name="database",
+        description="Read, write, query, and manage structured database data.",
+        category="data",
+        capabilities=["database"],
+        protected=True,
+    ),
+    ToolDefinition(
+        name="crm",
+        description="Work with customer, contact, lead, and sales-management systems.",
+        category="business",
+        capabilities=["crm"],
+        protected=True,
+    ),
+    ToolDefinition(
+        name="messaging",
+        description="Send and receive messages through supported communication platforms.",
+        category="communication",
+        capabilities=["messaging"],
+        protected=True,
+        requires_approval=True,
+    ),
+    ToolDefinition(
+        name="document_processor",
+        description="Create, read, extract, transform, and process business documents.",
+        category="documents",
+        capabilities=["document_processor", "document_automation"],
+        protected=True,
+    ),
+    ToolDefinition(
+        name="workflow_engine",
+        description="Execute conditional, sequential, branching, and event-driven workflows.",
+        category="automation",
+        capabilities=["workflow_engine", "workflow_automation"],
+        protected=True,
+    ),
+    ToolDefinition(
+        name="browser_automation",
+        description="Automate browser-based websites and web application interactions.",
+        category="automation",
+        capabilities=["browser_automation", "web_automation"],
+        protected=True,
+        requires_approval=True,
+    ),
+    ToolDefinition(
+        name="file_manager",
+        description="Create, read, transform, organize, and manage project files.",
+        category="files",
+        capabilities=["file_management", "file_handling"],
+        protected=True,
+        requires_approval=True,
+    ),
+    ToolDefinition(
+        name="email",
+        description="Send, receive, classify, and automate email workflows.",
+        category="communication",
+        capabilities=["email"],
+        protected=True,
+        requires_approval=True,
+    ),
+    ToolDefinition(
+        name="scheduler",
+        description="Schedule delayed, recurring, and time-based automation tasks.",
+        category="automation",
+        capabilities=["scheduling"],
+        protected=True,
+    ),
+    ToolDefinition(
+        name="authentication",
+        description="Handle supported authentication and authorization mechanisms.",
+        category="security",
+        capabilities=["authentication", "authorization"],
+        protected=True,
+    ),
+    ToolDefinition(
+        name="data_transformer",
+        description="Transform, normalize, validate, map, and restructure data.",
+        category="data",
+        capabilities=["data_transformation"],
+        protected=True,
+    ),
+    ToolDefinition(
+        name="data_analysis",
+        description="Analyze structured data, calculate statistics and KPIs, identify trends and outliers, and produce analytical results.",
+        category="data",
+        capabilities=["data_analysis", "analytics", "statistics", "kpi_analysis"],
+        protected=True,
+    ),
+]
+
+
+def register_foundational_tools(
+    registry: ToolRegistry,
+) -> list[ToolDefinition]:
+    """Register the foundational catalog into a tool registry."""
+
+    registered = []
+
+    for tool in FOUNDATIONAL_TOOLS:
+        registered.append(registry.register(tool))
+
+    return registered

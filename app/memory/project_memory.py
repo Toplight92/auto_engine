@@ -1,0 +1,373 @@
+"""Persistent project memory for Auto Engine."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, is_dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from app.core.config import PROJECTS_DIR
+from app.core.models import Project, Requirement
+
+
+class ProjectMemory:
+    """Store and retrieve project state and project history."""
+
+    PROTECTED_UPDATE_FIELDS = frozenset({
+        "status",
+        "current_stage",
+        "approvals",
+        "deployment_readiness",
+        "agent_outputs",
+    })
+
+    def __init__(self, base_dir: Optional[Path] = None) -> None:
+        self.base_dir = Path(base_dir or PROJECTS_DIR)
+        self.base_dir.mkdir(parents=True, exist_ok=True)
+
+    def _project_dir(self, project_id: str) -> Path:
+        """Return the project directory without allowing path escape."""
+        if not project_id or not project_id.strip():
+            raise ValueError("Project ID cannot be empty.")
+
+        root = (self.base_dir / project_id).resolve()
+        projects_root = self.base_dir.resolve()
+
+        if root == projects_root or projects_root not in root.parents:
+            raise ValueError("Invalid project path.")
+
+        root.mkdir(parents=True, exist_ok=True)
+        return root
+
+    def _project_file(self, project_id: str) -> Path:
+        """Return the main project-state file."""
+        return self._project_dir(project_id) / "project.json"
+
+    def _history_file(self, project_id: str) -> Path:
+        """Return the project-history file."""
+        return self._project_dir(project_id) / "history.json"
+
+    @staticmethod
+    def _serialize(value: Any) -> Any:
+        """Convert supported Python objects into JSON-safe values."""
+
+        if is_dataclass(value):
+            return {
+                key: ProjectMemory._serialize(item)
+                for key, item in asdict(value).items()
+            }
+
+        if isinstance(value, dict):
+            return {
+                str(key): ProjectMemory._serialize(item)
+                for key, item in value.items()
+            }
+
+        if isinstance(value, (list, tuple)):
+            return [ProjectMemory._serialize(item) for item in value]
+
+        if isinstance(value, datetime):
+            return value.isoformat()
+
+        if hasattr(value, "__dict__"):
+            return ProjectMemory._serialize(vars(value))
+
+        return value
+
+    def save_project(self, project: Project) -> Path:
+        """Save the current project snapshot."""
+
+        project_dir = self._project_dir(project.project_id)
+        project_dir.mkdir(parents=True, exist_ok=True)
+
+        allowed_statuses = {
+            "active",
+            "ready_for_final_review",
+            "blocked_for_deployment",
+            "authorized_for_deployment",
+            "deployment_simulated",
+            "deployed",
+            "marketing_handoff_completed",
+            "design_handoff_completed",
+            "interior_handoff_completed",
+        }
+
+        if project.status not in allowed_statuses:
+            raise ValueError(
+                "Invalid project lifecycle status for persistence: "
+                f"{project.status!r}"
+            )
+
+        project_file = self._project_file(project.project_id)
+
+        data = self._serialize(project)
+
+        project_file.write_text(
+            json.dumps(data, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+        self.record_event(
+            project.project_id,
+            event_type="project_saved",
+            details={
+                "stage": project.current_stage,
+                "status": project.status,
+            },
+        )
+
+        return project_file
+
+    def load_project(self, project_id: str) -> Optional[Dict[str, Any]]:
+        """Load a saved project snapshot."""
+
+        project_file = self._project_file(project_id)
+
+        if not project_file.exists():
+            return None
+
+        return json.loads(project_file.read_text(encoding="utf-8"))
+
+    def load_project_object(
+        self,
+        project_id: str,
+    ) -> Optional[Project]:
+        """Load a persisted project and reconstruct it as a Project object."""
+
+        data = self.load_project(project_id)
+
+        if data is None:
+            return None
+
+        if not isinstance(data, dict):
+            raise ValueError(
+                "Persisted project state must be a JSON object."
+            )
+
+        persisted_project_id = data.get("project_id")
+        if persisted_project_id != project_id:
+            raise ValueError(
+                "Persisted project ID does not match the requested project ID."
+            )
+
+        collection_types = {
+            "requirements": list,
+            "integrations": list,
+            "agent_outputs": dict,
+            "client_updates": list,
+            "approvals": list,
+            "deployment_readiness": dict,
+        }
+
+        for field, expected_type in collection_types.items():
+            if field in data and not isinstance(data[field], expected_type):
+                raise TypeError(
+                    f"Persisted project field '{field}' must be "
+                    f"{expected_type.__name__}."
+                )
+
+        persisted_status = data.get("status", "active")
+        allowed_statuses = {
+            "active",
+            "ready_for_final_review",
+            "blocked_for_deployment",
+            "authorized_for_deployment",
+            "deployment_simulated",
+            "deployed",
+            "marketing_handoff_completed",
+            "interior_handoff_completed",
+        }
+
+        if persisted_status not in allowed_statuses:
+            raise ValueError(
+                "Invalid persisted project lifecycle status: "
+                f"{persisted_status!r}"
+            )
+
+        requirements = []
+
+        for item in data.get("requirements", []):
+            if isinstance(item, dict):
+                requirements.append(
+                    Requirement(**item)
+                )
+            elif isinstance(item, str):
+                requirements.append(
+                    Requirement(
+                        name=item,
+                        description=item,
+                        required=True,
+                        confirmed=True,
+                        value=item,
+                    )
+                )
+            else:
+                raise TypeError(
+                    "Unsupported persisted requirement type: "
+                    f"{type(item).__name__}"
+                )
+
+        integrations = data.get("integrations", [])
+
+        if isinstance(integrations, dict):
+            integrations = [integrations]
+
+        return Project(
+            project_id=data["project_id"],
+            client_name=data.get("client_name"),
+            title=data.get("title"),
+            description=data.get("description", ""),
+            project_type=data.get("project_type"),
+            requirements=requirements,
+            current_stage=data.get("current_stage", "intake"),
+              status=persisted_status,
+            architecture=data.get("architecture", {}),
+            workflow=data.get("workflow", {}),
+            integrations=integrations,
+            agent_outputs=data.get("agent_outputs", {}),
+            client_updates=data.get("client_updates", []),
+            approvals=data.get("approvals", []),
+            deployment_readiness=data.get("deployment_readiness", {}),
+            created_at=data.get("created_at"),
+            updated_at=data.get("updated_at"),
+        )
+
+    def record_event(
+        self,
+        project_id: str,
+        event_type: str,
+        details: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Append an event to the project's history."""
+
+        project_dir = self._project_dir(project_id)
+        project_dir.mkdir(parents=True, exist_ok=True)
+
+        history_file = self._history_file(project_id)
+
+        if history_file.exists():
+            try:
+                history = json.loads(
+                    history_file.read_text(encoding="utf-8")
+                )
+            except json.JSONDecodeError as exc:
+                raise ValueError(
+                    "Project history is not valid JSON."
+                ) from exc
+
+            if not isinstance(history, list):
+                raise ValueError(
+                    "Project history must be a list of events."
+                )
+
+            if any(not isinstance(event, dict) for event in history):
+                raise ValueError(
+                    "Project history contains an invalid event entry."
+                )
+        else:
+            history = []
+
+        event = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "event_type": event_type,
+            "details": self._serialize(details or {}),
+        }
+
+        history.append(event)
+
+        history_file.write_text(
+            json.dumps(history, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+        return event
+
+    def get_history(self, project_id: str) -> List[Dict[str, Any]]:
+        """Return the complete project event history."""
+
+        history_file = self._history_file(project_id)
+
+        if not history_file.exists():
+            return []
+
+        try:
+            history = json.loads(
+                history_file.read_text(encoding="utf-8")
+            )
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                "Project history is not valid JSON."
+            ) from exc
+
+        if not isinstance(history, list):
+            raise ValueError(
+                "Project history must be a list of events."
+            )
+
+        if any(not isinstance(event, dict) for event in history):
+            raise ValueError(
+                "Project history contains an invalid event entry."
+            )
+
+        return history
+
+    def update_project(
+        self,
+        project_id: str,
+        updates: Dict[str, Any],
+    ) -> Optional[Dict[str, Any]]:
+        """Update selected project fields."""
+
+        project = self.load_project(project_id)
+
+        if project is None:
+            return None
+
+        protected_fields = sorted(
+            set(updates).intersection(self.PROTECTED_UPDATE_FIELDS)
+        )
+        if protected_fields:
+            raise ValueError(
+                "Protected project fields must be changed through "
+                f"their controlled workflows: {', '.join(protected_fields)}"
+            )
+
+        for key, value in updates.items():
+            if key in project:
+                project[key] = self._serialize(value)
+
+        project["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+        project_file = self._project_file(project_id)
+
+        project_file.write_text(
+            json.dumps(project, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+        self.record_event(
+            project_id,
+            event_type="project_updated",
+            details={"fields": list(updates.keys())},
+        )
+
+        return project
+
+    def list_projects(self) -> List[str]:
+        """Return IDs of projects that have stored project data."""
+
+        if not self.base_dir.exists():
+            return []
+
+        project_ids = []
+
+        for item in self.base_dir.iterdir():
+            if item.is_dir() and (item / "project.json").exists():
+                project_ids.append(item.name)
+
+        return sorted(project_ids)
+
+
+project_memory = ProjectMemory()

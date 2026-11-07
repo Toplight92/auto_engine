@@ -1,0 +1,471 @@
+"""Local data analysis capability for Auto Engine."""
+
+from __future__ import annotations
+
+from statistics import mean, median, pstdev
+from typing import Any, Dict, List
+
+
+SUPPORTED_OPERATIONS = {
+    "quality",
+    "clean_duplicates",
+    "fill_missing",
+    "drop_missing",
+    "trim_text",
+    "profile",
+    "summary",
+    "group",
+    "filter",
+    "trend",
+    "kpi",
+    "outliers",
+}
+
+
+def _records(data: Any) -> List[Dict[str, Any]]:
+    if not isinstance(data, list):
+        raise ValueError("data must be a list of dictionaries.")
+
+    if not all(isinstance(row, dict) for row in data):
+        raise ValueError("Every data row must be a dictionary.")
+
+    return data
+
+
+def _numeric_values(data: List[Dict[str, Any]], field: str) -> List[float]:
+    values = []
+
+    for row in data:
+        value = row.get(field)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            values.append(float(value))
+
+    return values
+
+
+def execute_data_analysis(**kwargs: Any) -> Dict[str, Any]:
+    """Analyze structured records locally without external services."""
+
+    operation = str(kwargs.get("operation", "")).strip().lower()
+
+    if operation not in SUPPORTED_OPERATIONS:
+        raise ValueError(f"Unsupported data analysis operation: {operation}")
+
+    data = _records(kwargs.get("data", []))
+
+    if operation == "clean_duplicates":
+        seen = set()
+        cleaned = []
+        removed = 0
+
+        for row in data:
+            key = tuple(sorted((str(k), repr(v)) for k, v in row.items()))
+
+            if key in seen:
+                removed += 1
+                continue
+
+            seen.add(key)
+            cleaned.append(dict(row))
+
+        return {
+            "success": True,
+            "operation": operation,
+            "data": cleaned,
+            "original_row_count": len(data),
+            "cleaned_row_count": len(cleaned),
+            "removed_duplicates": removed,
+            "execution_mode": "local_reference",
+            "provider_contacted": False,
+        }
+
+    if operation == "fill_missing":
+        field = kwargs.get("field")
+        value = kwargs.get("value")
+
+        if not field:
+            return {
+                "success": False,
+                "operation": operation,
+                "error": "field is required",
+            }
+
+        cleaned = []
+        filled = 0
+
+        for row in data:
+            new_row = dict(row)
+
+            if field not in new_row or new_row[field] is None:
+                new_row[field] = value
+                filled += 1
+
+            cleaned.append(new_row)
+
+        return {
+            "success": True,
+            "operation": operation,
+            "data": cleaned,
+            "filled_values": filled,
+            "execution_mode": "local_reference",
+            "provider_contacted": False,
+        }
+
+    if operation == "drop_missing":
+        field = kwargs.get("field")
+
+        cleaned = []
+        removed = 0
+
+        for row in data:
+            if field:
+                missing = field not in row or row[field] is None
+            else:
+                missing = any(value is None for value in row.values())
+
+            if missing:
+                removed += 1
+            else:
+                cleaned.append(dict(row))
+
+        return {
+            "success": True,
+            "operation": operation,
+            "data": cleaned,
+            "original_row_count": len(data),
+            "cleaned_row_count": len(cleaned),
+            "removed_rows": removed,
+            "execution_mode": "local_reference",
+            "provider_contacted": False,
+        }
+
+    if operation == "trim_text":
+        field = kwargs.get("field")
+
+        cleaned = []
+        changed = 0
+
+        for row in data:
+            new_row = dict(row)
+
+            fields = [field] if field else list(new_row.keys())
+
+            for name in fields:
+                value = new_row.get(name)
+
+                if isinstance(value, str):
+                    trimmed = value.strip()
+
+                    if trimmed != value:
+                        new_row[name] = trimmed
+                        changed += 1
+
+            cleaned.append(new_row)
+
+        return {
+            "success": True,
+            "operation": operation,
+            "data": cleaned,
+            "changed_values": changed,
+            "execution_mode": "local_reference",
+            "provider_contacted": False,
+        }
+
+    if operation == "quality":
+        column_names = []
+        for row in data:
+            for key in row:
+                if key not in column_names:
+                    column_names.append(key)
+
+        missing_by_column = {}
+        empty_by_column = {}
+
+        for field in column_names:
+            missing = 0
+            empty = 0
+
+            for row in data:
+                value = row.get(field)
+
+                if value is None:
+                    missing += 1
+                elif isinstance(value, str) and not value.strip():
+                    empty += 1
+
+            if missing:
+                missing_by_column[field] = missing
+
+            if empty:
+                empty_by_column[field] = empty
+
+        seen = set()
+        duplicate_rows = 0
+
+        for row in data:
+            key = tuple(sorted((str(k), repr(v)) for k, v in row.items()))
+
+            if key in seen:
+                duplicate_rows += 1
+            else:
+                seen.add(key)
+
+        total_missing = sum(missing_by_column.values())
+        total_empty = sum(empty_by_column.values())
+
+        return {
+            "success": True,
+            "operation": operation,
+            "row_count": len(data),
+            "column_count": len(column_names),
+            "missing_by_column": missing_by_column,
+            "empty_by_column": empty_by_column,
+            "duplicate_rows": duplicate_rows,
+            "total_missing_values": total_missing,
+            "total_empty_values": total_empty,
+            "total_quality_issues": (
+                total_missing
+                + total_empty
+                + duplicate_rows
+            ),
+            "execution_mode": "local_reference",
+            "provider_contacted": False,
+        }
+
+    if operation == "profile":
+        if not data:
+            return {
+                "success": True,
+                "operation": operation,
+                "row_count": 0,
+                "columns": {},
+                "execution_mode": "local_reference",
+                "provider_contacted": False,
+            }
+
+        column_names = []
+        for row in data:
+            for key in row:
+                if key not in column_names:
+                    column_names.append(key)
+
+        columns = {}
+
+        for field in column_names:
+            values = [row.get(field) for row in data]
+            non_missing = [value for value in values if value is not None]
+            missing = len(values) - len(non_missing)
+
+            numeric = [
+                value
+                for value in non_missing
+                if isinstance(value, (int, float))
+                and not isinstance(value, bool)
+            ]
+
+            if numeric:
+                data_type = "numeric"
+            elif non_missing:
+                data_type = "categorical"
+            else:
+                data_type = "unknown"
+
+            columns[field] = {
+                "data_type": data_type,
+                "count": len(values),
+                "missing": missing,
+                "missing_percentage": (missing / len(values)) * 100,
+                "unique_values": len(set(map(str, non_missing))),
+            }
+
+        return {
+            "success": True,
+            "operation": operation,
+            "row_count": len(data),
+            "column_count": len(column_names),
+            "columns": columns,
+            "execution_mode": "local_reference",
+            "provider_contacted": False,
+        }
+
+    if operation == "summary":
+        field = kwargs.get("field")
+
+        if not isinstance(field, str) or not field.strip():
+            raise ValueError("A numeric field is required.")
+
+        values = _numeric_values(data, field.strip())
+
+        if not values:
+            raise ValueError("No numeric values found for the requested field.")
+
+        return {
+            "success": True,
+            "operation": operation,
+            "field": field.strip(),
+            "count": len(values),
+            "mean": mean(values),
+            "median": median(values),
+            "minimum": min(values),
+            "maximum": max(values),
+            "standard_deviation": pstdev(values) if len(values) > 1 else 0.0,
+            "execution_mode": "local_reference",
+            "provider_contacted": False,
+        }
+
+    if operation == "group":
+        group_by = kwargs.get("group_by")
+        value_field = kwargs.get("value_field")
+
+        if not isinstance(group_by, str) or not group_by.strip():
+            raise ValueError("group_by is required.")
+
+        if not isinstance(value_field, str) or not value_field.strip():
+            raise ValueError("value_field is required.")
+
+        groups: Dict[str, List[float]] = {}
+
+        for row in data:
+            group = str(row.get(group_by.strip(), ""))
+            value = row.get(value_field.strip())
+
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                groups.setdefault(group, []).append(float(value))
+
+        result = {
+            key: {
+                "count": len(values),
+                "total": sum(values),
+                "average": mean(values),
+            }
+            for key, values in groups.items()
+        }
+
+        return {
+            "success": True,
+            "operation": operation,
+            "group_by": group_by.strip(),
+            "value_field": value_field.strip(),
+            "groups": result,
+            "execution_mode": "local_reference",
+            "provider_contacted": False,
+        }
+
+    if operation == "filter":
+        field = kwargs.get("field")
+        value = kwargs.get("value")
+
+        if not isinstance(field, str) or not field.strip():
+            raise ValueError("field is required.")
+
+        filtered = [
+            row for row in data
+            if row.get(field.strip()) == value
+        ]
+
+        return {
+            "success": True,
+            "operation": operation,
+            "count": len(filtered),
+            "rows": filtered,
+            "execution_mode": "local_reference",
+            "provider_contacted": False,
+        }
+
+    if operation == "trend":
+        field = kwargs.get("field")
+
+        if not isinstance(field, str) or not field.strip():
+            raise ValueError("A numeric field is required.")
+
+        values = _numeric_values(data, field.strip())
+
+        if len(values) < 2:
+            raise ValueError("At least two numeric values are required.")
+
+        change = values[-1] - values[0]
+        direction = (
+            "increasing"
+            if change > 0
+            else "decreasing"
+            if change < 0
+            else "stable"
+        )
+
+        return {
+            "success": True,
+            "operation": operation,
+            "field": field.strip(),
+            "first_value": values[0],
+            "last_value": values[-1],
+            "change": change,
+            "direction": direction,
+            "execution_mode": "local_reference",
+            "provider_contacted": False,
+        }
+
+    if operation == "kpi":
+        numerator = kwargs.get("numerator")
+        denominator = kwargs.get("denominator")
+
+        if not isinstance(numerator, (int, float)):
+            raise ValueError("numerator must be numeric.")
+
+        if not isinstance(denominator, (int, float)):
+            raise ValueError("denominator must be numeric.")
+
+        if denominator == 0:
+            raise ValueError("denominator cannot be zero.")
+
+        return {
+            "success": True,
+            "operation": operation,
+            "numerator": numerator,
+            "denominator": denominator,
+            "rate": numerator / denominator,
+            "percentage": (numerator / denominator) * 100,
+            "execution_mode": "local_reference",
+            "provider_contacted": False,
+        }
+
+    field = kwargs.get("field")
+
+    if not isinstance(field, str) or not field.strip():
+        raise ValueError("A numeric field is required.")
+
+    values = _numeric_values(data, field.strip())
+
+    if len(values) < 3:
+        raise ValueError("At least three numeric values are required.")
+
+    average = mean(values)
+    deviation = pstdev(values)
+
+    if deviation == 0:
+        outliers = []
+    else:
+        threshold = float(kwargs.get("threshold", 2.0))
+        outliers = [
+            value
+            for value in values
+            if abs(value - average) / deviation > threshold
+        ]
+
+    return {
+        "success": True,
+        "operation": operation,
+        "field": field.strip(),
+        "outliers": outliers,
+        "count": len(outliers),
+        "execution_mode": "local_reference",
+        "provider_contacted": False,
+    }
+
+
+def register_data_analysis_implementation(executor: Any) -> None:
+    """Register the data analysis implementation."""
+
+    executor.register_implementation(
+        "data_analysis",
+        execute_data_analysis,
+    )

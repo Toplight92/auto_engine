@@ -1,0 +1,226 @@
+"""Controlled tool execution layer for Auto Engine."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, Optional
+
+from app.tools.registry import ToolRegistry, tool_registry
+
+
+@dataclass(frozen=True)
+class ToolApproval:
+    """Structured authorization for one approval-gated tool execution."""
+
+    tool_name: str
+    status: str
+    approved_by: str
+    scope: str = "execute"
+    reason: str = ""
+
+    def is_valid_for(self, tool_name: str) -> bool:
+        """Return True only when approval is explicitly bound to this tool."""
+
+        return (
+            self.tool_name == tool_name
+            and self.status.strip().lower() == "approved"
+            and bool(self.approved_by.strip())
+            and self.scope.strip().lower() == "execute"
+        )
+
+
+@dataclass(frozen=True)
+class ImplementationApproval:
+    """Structured authorization for replacing a protected tool implementation."""
+
+    tool_name: str
+    status: str
+    approved_by: str
+    scope: str = "register"
+    reason: str = ""
+
+    def is_valid_for(self, tool_name: str) -> bool:
+        """Return True only when authorization is explicitly bound to this tool."""
+
+        return (
+            self.tool_name == tool_name
+            and self.status.strip().lower() == "approved"
+            and bool(self.approved_by.strip())
+            and self.scope.strip().lower() == "register"
+        )
+
+
+@dataclass
+class ToolExecutionResult:
+    """Structured result from a tool execution attempt."""
+
+    success: bool
+    tool_name: str
+    output: Any = None
+    error: Optional[str] = None
+    requires_approval: bool = False
+    approval_granted: bool = False
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+
+class ToolExecutor:
+    """Execute only explicitly registered callable tools."""
+
+    def __init__(
+        self,
+        registry: Optional[ToolRegistry] = None,
+    ) -> None:
+        self.registry = registry or tool_registry
+        self._implementations: Dict[str, Callable[..., Any]] = {}
+
+    def register_implementation(
+        self,
+        tool_name: str,
+        implementation: Callable[..., Any],
+        *,
+        replace: bool = False,
+        approval: Optional[ImplementationApproval] = None,
+    ) -> None:
+        """Attach a callable implementation to a registered tool.
+
+        Existing implementations require an explicit replacement request.
+        Protected tool implementations additionally require explicit
+        implementation-registration authorization.
+        """
+
+        tool = self.registry.get(tool_name)
+
+        if tool is None:
+            raise ValueError(
+                f"Cannot register implementation for unknown tool: {tool_name}"
+            )
+
+        if not callable(implementation):
+            raise TypeError("Tool implementation must be callable.")
+
+        existing = self._implementations.get(tool_name)
+
+        if existing is not None and not replace:
+            raise ValueError(
+                f"Implementation already exists for tool: {tool_name}. "
+                "Use replace=True for an intentional replacement."
+            )
+
+        if existing is not None and tool.protected:
+            if approval is None or not approval.is_valid_for(tool_name):
+                raise PermissionError(
+                    "Valid implementation authorization is required before "
+                    f"replacing a protected tool implementation: {tool_name}"
+                )
+
+        self._implementations[tool_name] = implementation
+
+    def execute(
+        self,
+        tool_name: str,
+        *,
+        approval: Optional[ToolApproval] = None,
+        **kwargs: Any,
+    ) -> ToolExecutionResult:
+        """Execute a registered tool under registry and approval controls."""
+
+        if "approval_granted" in kwargs:
+            raise TypeError(
+                "approval_granted is no longer accepted; use ToolApproval."
+            )
+
+        tool = self.registry.get(tool_name)
+
+        if tool is None:
+            return ToolExecutionResult(
+                success=False,
+                tool_name=tool_name,
+                error="Unknown tool.",
+            )
+
+        if not tool.enabled:
+            return ToolExecutionResult(
+                success=False,
+                tool_name=tool_name,
+                error="Tool is disabled.",
+            )
+
+        if tool.requires_approval:
+            if approval is None or not approval.is_valid_for(tool_name):
+                return ToolExecutionResult(
+                    success=False,
+                    tool_name=tool_name,
+                    error="Valid human approval is required before this tool can execute.",
+                    requires_approval=True,
+                    approval_granted=False,
+                )
+
+        implementation = self._implementations.get(tool_name)
+
+        if implementation is None:
+            return ToolExecutionResult(
+                success=False,
+                tool_name=tool_name,
+                error="No implementation is registered for this tool.",
+                requires_approval=tool.requires_approval,
+                approval_granted=bool(approval and approval.is_valid_for(tool_name)),
+            )
+
+        try:
+            output = implementation(**kwargs)
+
+            approval_valid = bool(
+                approval and approval.is_valid_for(tool_name)
+            )
+
+            return ToolExecutionResult(
+                success=True,
+                tool_name=tool_name,
+                output=output,
+                requires_approval=tool.requires_approval,
+                approval_granted=approval_valid,
+                metadata={
+                    "approval": {
+                        "approved_by": approval.approved_by,
+                        "scope": approval.scope,
+                        "reason": approval.reason,
+                    }
+                }
+                if approval_valid and approval is not None
+                else {},
+            )
+
+        except Exception:
+            return ToolExecutionResult(
+                success=False,
+                tool_name=tool_name,
+                error="Tool execution failed.",
+                requires_approval=tool.requires_approval,
+                approval_granted=bool(
+                    approval and approval.is_valid_for(tool_name)
+                ),
+            )
+
+    def has_implementation(self, tool_name: str) -> bool:
+        """Check whether a registered tool has an implementation."""
+
+        return tool_name in self._implementations
+
+
+tool_executor = ToolExecutor()
+
+from app.tools.implementations.http_api import register_http_api_implementation
+from app.tools.implementations.file_manager import register_file_manager_implementations
+from app.tools.implementations.browser_automation import (
+    register_browser_automation_implementation,
+)
+from app.tools.implementations.data_analysis import register_data_analysis_implementation
+from app.tools.implementations.foundational import (
+    register_foundational_implementations,
+)
+
+register_http_api_implementation(tool_executor)
+register_file_manager_implementations(tool_executor)
+register_browser_automation_implementation(tool_executor)
+register_foundational_implementations(tool_executor)
+register_data_analysis_implementation(tool_executor)

@@ -1,0 +1,352 @@
+"""Regression tests for Auto Engine's controlled upgrade system."""
+
+import unittest
+from pathlib import Path
+
+from app.upgrade.coordinator import UpgradeCoordinator
+from app.upgrade.evidence_verifier import (
+    CapabilityVerificationEvidence,
+    CapabilityEvidenceVerifier,
+)
+from app.upgrade.researcher import (
+    CapabilityResearchRequest,
+    CapabilityResearcher,
+)
+from app.upgrade.security_gate import AutomatedUpgradeGate
+from app.upgrade.sandbox_validator import SandboxValidator
+from app.upgrade.upgrade_lab import UpgradeLab
+from app.upgrade.version_manager import VersionManager
+
+
+class UpgradeSystemTests(unittest.TestCase):
+    """Verify the controlled capability-upgrade safety boundary."""
+
+    def setUp(self):
+        self.versions = VersionManager()
+        self.researcher = CapabilityResearcher()
+        self.lab = UpgradeLab()
+        self.security_gate = AutomatedUpgradeGate()
+        self.sandbox = SandboxValidator()
+
+        self.coordinator = UpgradeCoordinator(
+            versions=self.versions,
+        )
+
+    def test_safe_external_api_upgrade(self):
+        """A low-risk external API solution can reach authorization."""
+
+        evidence = CapabilityVerificationEvidence(
+            solution_name="payment_gateway_api_provider",
+            capability="payment_gateway",
+            provenance_verified=True,
+            security_metadata_verified=True,
+            integration_method_verified=True,
+            provider_identity_verified=True,
+            source="independent_test_verification",
+            notes=["Test fixture represents independently verified evidence."],
+        )
+
+        plan = self.coordinator.plan_upgrade(
+            "payment_gateway",
+            proposed_version="0.1.0",
+            verification_evidence=evidence,
+        )
+
+        self.assertEqual(
+            plan.selected_solution,
+            "payment_gateway_api_provider",
+        )
+        self.assertIsNotNone(plan.version)
+        self.assertEqual(plan.version.status, "security_verified")
+
+    def test_restricted_internal_solution_is_quarantined(self):
+        """Internal implementations must not pass automatic activation."""
+
+        research = self.researcher.research(
+            CapabilityResearchRequest(
+                capability="payment_gateway",
+            )
+        )
+
+        internal = next(
+            item
+            for item in research.discoveries
+            if item.solution_type == "internal"
+        )
+
+        evaluation = self.lab.evaluate(internal)
+        result = self.security_gate.evaluate(
+            internal,
+            evaluation,
+        )
+
+        self.assertFalse(result.approved)
+        self.assertTrue(result.quarantined)
+        self.assertTrue(
+            any(
+                check.name == "execution_policy"
+                and not check.passed
+                for check in result.checks
+            )
+        )
+
+    def test_dangerous_capability_is_blocked(self):
+        """Capabilities explicitly prohibited by policy cannot auto-approve."""
+
+        research = self.researcher.research(
+            CapabilityResearchRequest(
+                capability="arbitrary_shell_execution",
+            )
+        )
+
+        discovery = research.discoveries[0]
+        evaluation = self.lab.evaluate(discovery)
+
+        result = self.security_gate.evaluate(
+            discovery,
+            evaluation,
+        )
+
+        self.assertFalse(result.approved)
+        self.assertTrue(result.quarantined)
+        self.assertTrue(
+            any(
+                check.name == "capability_policy"
+                and not check.passed
+                for check in result.checks
+            )
+        )
+
+    def test_sandbox_blocks_forbidden_execution_pattern(self):
+        """Forbidden execution primitives must fail sandbox validation."""
+
+        result = self.sandbox.validate(
+            target="malicious_test_artifact",
+            source_text="import os\nos.system('whoami')\n",
+        )
+
+        self.assertFalse(result.safe)
+        self.assertTrue(result.quarantined)
+        self.assertTrue(
+            any(
+                check.name == "forbidden_pattern_scan"
+                and not check.passed
+                for check in result.checks
+            )
+        )
+
+    def test_sandbox_accepts_safe_source(self):
+        """Simple non-executable-risk source should pass static validation."""
+
+        result = self.sandbox.validate(
+            target="safe_test_artifact",
+            source_text=(
+                "def hello():\n"
+                "    return 'hello'\n"
+            ),
+        )
+
+        self.assertTrue(result.safe)
+        self.assertFalse(result.quarantined)
+
+    def test_version_manager_tracks_registered_version(self):
+        """Version records remain queryable after registration."""
+
+        record = self.versions.register(
+            "payment_gateway",
+            "0.1.0",
+            status="security_verified",
+        )
+
+        self.assertEqual(
+            self.versions.get_current("payment_gateway"),
+            record,
+        )
+        self.assertTrue(
+            self.versions.has_version(
+                "payment_gateway",
+                "0.1.0",
+            )
+        )
+        self.assertEqual(
+            record.status,
+            "security_verified",
+        )
+
+
+    def test_authorized_upgrade_registers_controlled_capability(self):
+        """Authorized upgrades register safely without attaching implementations."""
+        from app.tools.registry import ToolRegistry
+
+        registry = ToolRegistry()
+        coordinator = UpgradeCoordinator(registry=registry)
+
+        evidence = CapabilityVerificationEvidence(
+            solution_name="figma_official_integration",
+            capability="figma_automation",
+            provenance_verified=True,
+            security_metadata_verified=True,
+            integration_method_verified=True,
+            provider_identity_verified=True,
+            source="independent_test_verification",
+            notes=["Test fixture represents independently verified evidence."],
+        )
+
+        plan = coordinator.plan_upgrade(
+            "figma_automation",
+            project_context="Capability activation regression test",
+            verification_evidence=evidence,
+        )
+
+        self.assertEqual(plan.decision, "registered_implementation_pending")
+        self.assertEqual(plan.status, "implementation_pending")
+        self.assertFalse(plan.ready_for_activation)
+        self.assertFalse(plan.automated_tests_passed)
+        self.assertEqual(plan.selected_solution, "figma_official_integration")
+
+        tool = registry.get("figma_automation_platform")
+
+        self.assertIsNotNone(tool)
+        self.assertTrue(tool.enabled)
+        self.assertTrue(tool.requires_approval)
+        self.assertEqual(
+            tool.metadata.get("implementation_status"),
+            "not_registered",
+        )
+        self.assertEqual(
+            tool.metadata.get("solution"),
+            "figma_official_integration",
+        )
+        self.assertEqual(
+            tool.metadata.get("version"),
+            "0.1.0",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class CapabilityActivatorSecurityBoundaryTests(unittest.TestCase):
+    """Verify the activator cannot be used without approved security evidence."""
+
+    def _make_discovery_and_evaluation(self):
+        researcher = CapabilityResearcher()
+        research = researcher.research(
+            CapabilityResearchRequest(
+                capability="figma_automation",
+            )
+        )
+        discovery = next(
+            item
+            for item in research.discoveries
+            if item.solution_type == "external_platform"
+        )
+        lab = UpgradeLab()
+        evaluation = lab.evaluate(discovery)
+        gate = AutomatedUpgradeGate()
+        evidence = CapabilityVerificationEvidence(
+            solution_name=discovery.name,
+            capability=discovery.capabilities[0],
+            provenance_verified=True,
+            security_metadata_verified=True,
+            integration_method_verified=True,
+            provider_identity_verified=True,
+            source="independent_test_verification",
+            notes=["Test fixture represents independently verified evidence."],
+        )
+
+        verifier = CapabilityEvidenceVerifier()
+        verification = verifier.verify(
+            discovery,
+            capability=discovery.capabilities[0],
+            evidence=evidence,
+        )
+
+        discovery.provenance_verified = verification.provenance_verified
+        discovery.security_metadata_verified = (
+            verification.security_metadata_verified
+        )
+        discovery.integration_method_verified = (
+            verification.integration_method_verified
+        )
+        discovery.provider_identity_verified = (
+            verification.provider_identity_verified
+        )
+        discovery.verification_notes = list(verification.notes)
+
+        evaluation = lab.evaluate(discovery)
+        security_result = gate.evaluate(discovery, evaluation)
+        return discovery, security_result
+
+    def test_direct_activation_without_security_result_is_blocked(self):
+        from app.tools.registry import ToolRegistry
+        from app.upgrade.capability_activator import CapabilityActivator
+
+        activator = CapabilityActivator(registry=ToolRegistry())
+
+        with self.assertRaises(PermissionError):
+            activator.activate(
+                "figma_automation",
+                "figma_official_integration",
+            )
+
+    def test_unapproved_security_result_is_blocked(self):
+        from app.tools.registry import ToolRegistry
+        from app.upgrade.capability_activator import CapabilityActivator
+
+        activator = CapabilityActivator(registry=ToolRegistry())
+        discovery, security_result = self._make_discovery_and_evaluation()
+
+        security_result.approved = False
+
+        with self.assertRaises(PermissionError):
+            activator.activate(
+                discovery.capabilities[0],
+                discovery.name,
+                security_result=security_result,
+            )
+
+    def test_mismatched_capability_is_blocked(self):
+        from app.tools.registry import ToolRegistry
+        from app.upgrade.capability_activator import CapabilityActivator
+
+        activator = CapabilityActivator(registry=ToolRegistry())
+        _, security_result = self._make_discovery_and_evaluation()
+
+        with self.assertRaises(PermissionError):
+            activator.activate(
+                "different_capability",
+                security_result.solution_name,
+                security_result=security_result,
+            )
+
+    def test_valid_security_result_allows_registration_only(self):
+        from app.tools.registry import ToolRegistry
+        from app.upgrade.capability_activator import CapabilityActivator
+
+        registry = ToolRegistry()
+        activator = CapabilityActivator(registry=registry)
+        discovery, security_result = self._make_discovery_and_evaluation()
+
+        result = activator.activate(
+            discovery.capabilities[0],
+            discovery.name,
+            security_result=security_result,
+        )
+
+        self.assertTrue(result.registered)
+        self.assertTrue(result.enabled)
+        self.assertFalse(result.implementation_ready)
+
+        tool = registry.get("figma_automation_platform")
+        self.assertIsNotNone(tool)
+        self.assertEqual(
+            tool.metadata.get("implementation_status"),
+            "not_registered",
+        )
+        self.assertTrue(tool.requires_approval)
+
+
+if __name__ == "__main__":
+    unittest.main()

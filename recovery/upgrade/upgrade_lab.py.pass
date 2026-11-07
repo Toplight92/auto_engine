@@ -1,0 +1,118 @@
+"""Capability evaluation and upgrade validation for Auto Engine."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import List
+
+from app.upgrade.researcher import CapabilityDiscovery
+
+
+@dataclass
+class UpgradeEvaluation:
+    """Evaluation of a proposed capability upgrade."""
+
+    capability: str
+    solution_name: str
+    compatible: bool
+    security_acceptable: bool
+    testable: bool
+    risk_level: str
+    recommended_action: str
+    reasons: List[str] = field(default_factory=list)
+    required_approvals: List[str] = field(default_factory=list)
+
+    @property
+    def approved(self) -> bool:
+        """Return whether the proposed upgrade is safe for automatic progression."""
+
+        return (
+            self.compatible
+            and self.security_acceptable
+            and self.testable
+            and self.risk_level == "low"
+            and self.recommended_action == "approve"
+        )
+
+
+class UpgradeLab:
+    """Evaluate discovered solutions before they become engine capabilities."""
+
+    name = "upgrade_lab"
+
+    def evaluate(
+        self,
+        discovery: CapabilityDiscovery,
+    ) -> UpgradeEvaluation:
+        """Evaluate one discovered capability solution."""
+
+        reasons: List[str] = []
+        required_approvals: List[str] = []
+
+        compatible = bool(discovery.capabilities)
+
+        if compatible:
+            reasons.append("Discovery declares at least one capability.")
+        else:
+            reasons.append("Discovery does not declare a usable capability.")
+
+        security_acceptable = bool(
+            discovery.security_considerations
+        )
+
+        if security_acceptable:
+            reasons.append("Security considerations are explicitly defined.")
+        else:
+            reasons.append("Security considerations are missing.")
+
+        testable = bool(
+            discovery.integration_methods
+        )
+
+        if testable:
+            reasons.append("At least one integration method is defined.")
+        else:
+            reasons.append("No integration method is defined.")
+
+        if discovery.solution_type == "internal":
+            risk_level = "medium"
+            required_approvals.append(
+                "Engineering review required before activation."
+            )
+            recommended_action = "review"
+
+        elif discovery.solution_type == "external_api":
+            risk_level = "low"
+            required_approvals.append(
+                "Provider and credential verification required."
+            )
+            recommended_action = "approve"
+
+        else:
+            risk_level = "high"
+            required_approvals.append(
+                "Human security review required."
+            )
+            recommended_action = "review"
+
+        if not compatible or not security_acceptable or not testable:
+            recommended_action = "reject"
+
+        return UpgradeEvaluation(
+            capability=(
+                discovery.capabilities[0]
+                if discovery.capabilities
+                else ""
+            ),
+            solution_name=discovery.name,
+            compatible=compatible,
+            security_acceptable=security_acceptable,
+            testable=testable,
+            risk_level=risk_level,
+            recommended_action=recommended_action,
+            reasons=reasons,
+            required_approvals=required_approvals,
+        )
+
+
+upgrade_lab = UpgradeLab()

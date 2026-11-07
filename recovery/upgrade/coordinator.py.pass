@@ -1,0 +1,342 @@
+"""Controlled capability upgrade coordinator for Auto Engine."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import List, Optional
+
+from app.tools.registry import ToolRegistry, tool_registry
+from app.upgrade.capability_audit import (
+    CapabilityAuditResult,
+    CapabilityAuditor,
+)
+from app.upgrade.researcher import (
+    CapabilityResearchRequest,
+    CapabilityResearchResult,
+    CapabilityResearcher,
+    CapabilityDiscovery,
+    capability_researcher,
+)
+from app.upgrade.upgrade_lab import (
+    UpgradeEvaluation,
+    UpgradeLab,
+    upgrade_lab,
+)
+from app.upgrade.security_gate import (
+    SecurityGateResult,
+    AutomatedUpgradeGate,
+    automated_upgrade_gate,
+)
+from app.upgrade.sandbox_validator import (
+    SandboxValidationResult,
+    SandboxValidator,
+    sandbox_validator,
+)
+from app.upgrade.version_manager import (
+    CapabilityVersion,
+    VersionManager,
+    version_manager,
+)
+
+
+@dataclass
+class UpgradeCandidate:
+    """One evaluated solution for a missing capability."""
+
+    capability: str
+    solution_name: str
+    evaluation: UpgradeEvaluation
+
+
+@dataclass
+class UpgradePlan:
+    """Complete controlled upgrade plan."""
+
+    capability: str
+    audit: CapabilityAuditResult
+    research: Optional[CapabilityResearchResult] = None
+    candidates: List[UpgradeCandidate] = field(default_factory=list)
+    selected_solution: Optional[str] = None
+    version: Optional[CapabilityVersion] = None
+
+    # Automated security pipeline results.
+    security_gate: Optional[SecurityGateResult] = None
+    sandbox_validation: Optional[SandboxValidationResult] = None
+    automated_tests_passed: bool = False
+
+    # Final automated decision state.
+    decision: str = "not_started"
+    status: str = "proposed"
+    quarantined: bool = False
+    ready_for_activation: bool = False
+    activation_result: Optional[str] = None
+    reasons: List[str] = field(default_factory=list)
+
+    # Legacy compatibility field. It is no longer used as a human gate.
+    ready_for_approval: bool = False
+
+    message: str = ""
+
+
+class UpgradeCoordinator:
+    """Coordinate automated capability discovery and security validation."""
+
+    name = "upgrade_coordinator"
+
+    def __init__(
+        self,
+        registry: Optional[ToolRegistry] = None,
+        auditor: Optional[CapabilityAuditor] = None,
+        researcher: Optional[CapabilityResearcher] = None,
+        lab: Optional[UpgradeLab] = None,
+        versions: Optional[VersionManager] = None,
+        security_gate: Optional[AutomatedUpgradeGate] = None,
+        sandbox: Optional[SandboxValidator] = None,
+    ) -> None:
+        self.registry = registry or tool_registry
+        self.auditor = auditor or CapabilityAuditor(self.registry)
+        self.researcher = researcher or capability_researcher
+        self.lab = lab or upgrade_lab
+        self.versions = versions or version_manager
+        self.security_gate = security_gate or automated_upgrade_gate
+        self.sandbox = sandbox or sandbox_validator
+
+    def plan_upgrade(
+        self,
+        capability: str,
+        *,
+        project_context: str = "",
+        required_functions: Optional[List[str]] = None,
+        constraints: Optional[List[str]] = None,
+        proposed_version: str = "0.1.0",
+    ) -> UpgradePlan:
+        """Run the automated capability upgrade security pipeline.
+
+        No human approval is required.
+
+        The coordinator does not install packages, execute downloaded code,
+        or activate an unregistered implementation. Failed security checks
+        are quarantined.
+        """
+
+        capability = capability.strip().lower()
+
+        if not capability:
+            raise ValueError("Capability cannot be empty.")
+
+        # ---------------------------------------------------------------
+        # 1. Capability Audit
+        # ---------------------------------------------------------------
+        audit = self.auditor.audit([capability])
+
+        plan = UpgradePlan(
+            capability=capability,
+            audit=audit,
+        )
+
+        if audit.complete:
+            plan.decision = "already_available"
+            plan.status = "active"
+            plan.message = (
+                f"Capability '{capability}' is already available."
+            )
+            return plan
+
+        # ---------------------------------------------------------------
+        # 2. Capability Research
+        # ---------------------------------------------------------------
+        research_request = CapabilityResearchRequest(
+            capability=capability,
+            project_context=project_context,
+            required_functions=list(required_functions or []),
+            constraints=list(constraints or []),
+        )
+
+        research = self.researcher.research(research_request)
+        plan.research = research
+
+        # ---------------------------------------------------------------
+        # 3. Upgrade Lab
+        # ---------------------------------------------------------------
+        for discovery in research.discoveries:
+            evaluation = self.lab.evaluate(discovery)
+
+            plan.candidates.append(
+                UpgradeCandidate(
+                    capability=capability,
+                    solution_name=discovery.name,
+                    evaluation=evaluation,
+                )
+            )
+
+        # Only candidates that are compatible, security-acceptable, and
+        # testable may proceed to the deterministic security gate.
+        viable_candidates = [
+            candidate
+            for candidate in plan.candidates
+            if (
+                candidate.evaluation.compatible
+                and candidate.evaluation.security_acceptable
+                and candidate.evaluation.testable
+            )
+        ]
+
+        if not viable_candidates:
+            plan.decision = "quarantine"
+            plan.status = "quarantined"
+            plan.quarantined = True
+            plan.reasons.append(
+                "No compatible, secure, and testable upgrade candidate was found."
+            )
+            plan.message = (
+                f"No viable upgrade candidate was found for "
+                f"capability '{capability}'."
+            )
+            return plan
+
+        # ---------------------------------------------------------------
+        # 4. Automated Security Gate
+        # 5. Sandbox Validation
+        # 6. Automated Pre-Activation Validation
+        # ---------------------------------------------------------------
+        for candidate in viable_candidates:
+            discovery = self._find_discovery(
+                research.discoveries,
+                candidate.solution_name,
+            )
+
+            if discovery is None:
+                continue
+
+            security_result = self.security_gate.evaluate(
+                discovery,
+                candidate.evaluation,
+            )
+
+            plan.security_gate = security_result
+
+            if not security_result.approved:
+                plan.reasons.extend(security_result.reasons)
+
+                # A prohibited/dangerous capability is a rejection.
+                if (
+                    security_result.decision == "quarantine"
+                    and any(
+                        not check.passed
+                        and check.name == "capability_policy"
+                        for check in security_result.checks
+                    )
+                ):
+                    plan.decision = "reject"
+                    plan.status = "rejected"
+                    plan.quarantined = False
+                    plan.reasons.append(
+                        "Capability is prohibited from automatic activation."
+                    )
+                    plan.message = (
+                        f"Capability '{capability}' was rejected by "
+                        "the automated security policy."
+                    )
+                    return plan
+
+                continue
+
+            sandbox_result = self.sandbox.validate(
+                target=discovery.name,
+            )
+
+            plan.sandbox_validation = sandbox_result
+
+            if not sandbox_result.safe:
+                plan.decision = "quarantine"
+                plan.status = "quarantined"
+                plan.quarantined = True
+                plan.reasons.extend(sandbox_result.warnings)
+                plan.reasons.append(
+                    "Sandbox validation failed; activation is prohibited."
+                )
+                plan.message = (
+                    f"Upgrade candidate '{discovery.name}' was quarantined "
+                    "after sandbox validation failed."
+                )
+                return plan
+
+            # The current sandbox is a static/pre-activation validator.
+            # It intentionally does not execute untrusted code.
+            plan.automated_tests_passed = True
+            plan.selected_solution = candidate.solution_name
+
+            # -----------------------------------------------------------
+            # 7. Version Registration
+            # -----------------------------------------------------------
+            plan.version = self.versions.register(
+                capability,
+                proposed_version,
+                status="security_verified",
+                source=candidate.solution_name,
+                notes=[
+                    "Created by UpgradeCoordinator.",
+                    "Automated security gate passed.",
+                    "Sandbox pre-activation validation passed.",
+                    "No human approval is required.",
+                    "No untrusted code was executed.",
+                ],
+            )
+
+            # -----------------------------------------------------------
+            # 8. Activation Authorization
+            # -----------------------------------------------------------
+            plan.status = "security_verified"
+            plan.decision = "activation_authorized"
+            plan.ready_for_activation = True
+            plan.activation_result = (
+                "Activation authorized. No executable implementation is "
+                "registered, so runtime activation was not performed."
+            )
+            plan.reasons.append(
+                "All deterministic pre-activation security checks passed."
+            )
+
+            plan.message = (
+                f"Upgrade verified for '{capability}'. "
+                f"Selected solution: {candidate.solution_name}. "
+                f"Version {proposed_version} is security_verified and "
+                "activation is authorized."
+            )
+
+            return plan
+
+        # ---------------------------------------------------------------
+        # All candidates failed automated security validation.
+        # ---------------------------------------------------------------
+        plan.decision = "quarantine"
+        plan.status = "quarantined"
+        plan.quarantined = True
+
+        if not plan.reasons:
+            plan.reasons.append(
+                "All discovered candidates failed automated security validation."
+            )
+
+        plan.message = (
+            f"All upgrade candidates for '{capability}' failed "
+            "automated security validation and were quarantined."
+        )
+
+        return plan
+
+    @staticmethod
+    def _find_discovery(
+        discoveries: List[CapabilityDiscovery],
+        solution_name: str,
+    ) -> Optional[CapabilityDiscovery]:
+        """Return the discovery matching a candidate."""
+
+        for discovery in discoveries:
+            if discovery.name == solution_name:
+                return discovery
+
+        return None
+
+
+upgrade_coordinator = UpgradeCoordinator()
