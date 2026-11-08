@@ -1,7 +1,10 @@
 """Regression tests for Auto Engine's controlled tool executor."""
 
+import tempfile
 import unittest
+from pathlib import Path
 
+from app.upgrade.approval_manager import ApprovalManager
 from app.tools.executor import ImplementationApproval, ToolApproval, ToolExecutor
 from app.tools.registry import ToolDefinition, ToolRegistry
 
@@ -314,25 +317,104 @@ class ToolExecutorTests(unittest.TestCase):
             original,
         )
 
-        approval = ImplementationApproval(
-            tool_name="test_tool",
-            status="approved",
-            approved_by="admin",
-            scope="register",
-            reason="Authorized implementation replacement.",
-        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            approvals = ApprovalManager(Path(temp_dir) / "approvals.json")
+            request = approvals.create_request(
+                action="replace_implementation",
+                target="test_tool",
+                version="1.0.0",
+                artifact_digest="c" * 64,
+                requested_by="test",
+            )
+            approvals.decide(
+                request.request_id,
+                decision="approved",
+                decided_by="admin",
+                reason="Authorized implementation replacement.",
+            )
+            executor = ToolExecutor(
+                registry=self.registry,
+                approval_manager=approvals,
+            )
+            approval = ImplementationApproval(
+                tool_name="test_tool",
+                status="approved",
+                approved_by="admin",
+                scope="register",
+                reason="Authorized implementation replacement.",
+                approval_request_id=request.request_id,
+                version="1.0.0",
+                artifact_digest="c" * 64,
+            )
 
-        self.executor.register_implementation(
-            "test_tool",
-            replacement,
-            replace=True,
-            approval=approval,
-        )
+            executor.register_implementation(
+                "test_tool",
+                replacement,
+                replace=True,
+                approval=approval,
+            )
+
+            result = executor.execute("test_tool")
+            self.assertTrue(result.success)
+            self.assertEqual(result.output, "replacement")
 
         result = self.executor.execute("test_tool")
 
         self.assertTrue(result.success)
         self.assertEqual(result.output, "replacement")
+
+    def test_generated_capability_requires_durable_approval_before_first_registration(self):
+        tool = ToolDefinition(
+            name="reporting_platform",
+            description="Generated capability.",
+            category="platform",
+            enabled=False,
+            requires_approval=True,
+            metadata={
+                "implementation_status": "not_registered",
+                "activation_status": "pending_human_approval",
+            },
+        )
+        self.registry.register(tool)
+
+        with self.assertRaises(PermissionError):
+            self.executor.register_implementation(
+                "reporting_platform",
+                lambda: "unapproved",
+            )
+
+        self.assertFalse(self.executor.has_implementation("reporting_platform"))
+
+    def test_fabricated_implementation_approval_is_rejected(self):
+        tool = ToolDefinition(
+            name="reporting_platform",
+            description="Generated capability.",
+            category="platform",
+            metadata={
+                "implementation_status": "not_registered",
+                "activation_status": "pending_human_approval",
+            },
+        )
+        self.registry.register(tool)
+        approval = ImplementationApproval(
+            tool_name="reporting_platform",
+            status="approved",
+            approved_by="admin",
+            scope="register",
+            reason="Claimed approval without a ledger record.",
+            approval_request_id="not-a-real-request",
+            version="1.0.0",
+            artifact_digest="d" * 64,
+        )
+
+        with self.assertRaises(PermissionError):
+            self.executor.register_implementation(
+                "reporting_platform",
+                lambda: "must not register",
+                approval=approval,
+            )
+
+        self.assertFalse(self.executor.has_implementation("reporting_platform"))
 
 
 if __name__ == "__main__":
