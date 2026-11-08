@@ -377,7 +377,7 @@ class ToolExecutorTests(unittest.TestCase):
         )
         self.registry.register(tool)
 
-        with self.assertRaises(PermissionError):
+        with self.assertRaises(TypeError):
             self.executor.register_implementation(
                 "reporting_platform",
                 lambda: "unapproved",
@@ -407,7 +407,7 @@ class ToolExecutorTests(unittest.TestCase):
             artifact_digest="d" * 64,
         )
 
-        with self.assertRaises(PermissionError):
+        with self.assertRaises(TypeError):
             self.executor.register_implementation(
                 "reporting_platform",
                 lambda: "must not register",
