@@ -23,6 +23,7 @@ class CapabilitySpecificationTests(unittest.TestCase):
             verified=True,
             source="https://learn.microsoft.com/linkedin/",
             notes=["Independently checked source and integration method."],
+            verified_external_domains=["api.linkedin.com"],
         )
 
     def setUp(self):
