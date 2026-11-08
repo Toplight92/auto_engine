@@ -428,6 +428,7 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
         from app.tools.registry import ToolRegistry
         from app.upgrade.isolated_sandbox import IsolatedSandboxResult
         from app.upgrade.artifact_store import ArtifactStore
+        from app.upgrade.approval_manager import ApprovalManager
 
         class StaticSandbox:
             def __init__(self):
@@ -469,7 +470,8 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
                 sandbox=static_sandbox,
                 isolated_sandbox=runtime_sandbox,
                 versions=VersionManager(),
-                artifact_store=ArtifactStore(Path(store_dir)),
+                artifact_store=ArtifactStore(Path(store_dir) / "artifacts"),
+                approvals=ApprovalManager(Path(store_dir) / "approvals.json"),
             )
             plan = coordinator.plan_upgrade(
                 "figma_automation",
@@ -478,6 +480,21 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
                 verification_evidence=self._verification_evidence(),
             )
             self.assertIsNotNone(plan.artifact_snapshot)
+            self.assertIsNotNone(plan.approval_request)
+            self.assertEqual(
+                plan.approval_request.status,
+                "pending",
+            )
+            self.assertEqual(
+                plan.approval_request.artifact_digest,
+                plan.artifact_snapshot.digest,
+            )
+            self.assertEqual(
+                registry.get("figma_automation_platform").metadata.get(
+                    "approval_request_id"
+                ),
+                plan.approval_request.request_id,
+            )
             self.assertEqual(
                 plan.artifact_snapshot.digest,
                 coordinator.artifact_store.verify_snapshot(
