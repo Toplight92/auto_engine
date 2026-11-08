@@ -2,6 +2,8 @@
 
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from app.upgrade.coordinator import UpgradeCoordinator
 from app.upgrade.evidence_verifier import (
@@ -135,19 +137,48 @@ class UpgradeSystemTests(unittest.TestCase):
             )
         )
 
-    def test_sandbox_accepts_safe_source(self):
-        """Simple non-executable-risk source should pass static validation."""
+    @patch("app.upgrade.sandbox_validator.shutil.which", return_value="/usr/bin/clamscan")
+    @patch("app.upgrade.sandbox_validator.subprocess.run")
+    def test_sandbox_accepts_safe_source_after_clean_malware_scan(self, mock_run, _mock_which):
+        """Safe source passes pre-activation checks only after a clean ClamAV scan."""
 
+        mock_run.return_value = SimpleNamespace(returncode=0, stdout="", stderr="")
         result = self.sandbox.validate(
             target="safe_test_artifact",
-            source_text=(
-                "def hello():\n"
-                "    return 'hello'\n"
-            ),
+            source_text="def hello():\\n    return 'hello'\\n",
         )
 
         self.assertTrue(result.safe)
         self.assertFalse(result.quarantined)
+        self.assertEqual(result.decision, "pre_activation_checks_pass")
+        self.assertTrue(any(check.name == "malware_scan" and check.passed for check in result.checks))
+
+    @patch("app.upgrade.sandbox_validator.shutil.which", return_value=None)
+    def test_sandbox_quarantines_executable_source_when_clamav_missing(self, _mock_which):
+        """Executable source must not pass when the malware scanner is unavailable."""
+
+        result = self.sandbox.validate(
+            target="unscanned_artifact",
+            source_text="def hello():\\n    return 'hello'\\n",
+        )
+
+        self.assertFalse(result.safe)
+        self.assertTrue(result.quarantined)
+        self.assertTrue(any(check.name == "malware_scan" and not check.passed for check in result.checks))
+
+    @patch("app.upgrade.sandbox_validator.shutil.which", return_value="/usr/bin/clamscan")
+    @patch("app.upgrade.sandbox_validator.subprocess.run")
+    def test_sandbox_quarantines_clamav_detection(self, mock_run, _mock_which):
+        """A ClamAV detection must fail closed."""
+
+        mock_run.return_value = SimpleNamespace(returncode=1, stdout="FOUND", stderr="")
+        result = self.sandbox.validate(
+            target="detected_artifact",
+            source_text="def hello():\\n    return 'hello'\\n",
+        )
+
+        self.assertFalse(result.safe)
+        self.assertTrue(result.quarantined)
 
     def test_version_manager_tracks_registered_version(self):
         """Version records remain queryable after registration."""
@@ -207,11 +238,15 @@ class UpgradeSystemTests(unittest.TestCase):
         tool = registry.get("figma_automation_platform")
 
         self.assertIsNotNone(tool)
-        self.assertTrue(tool.enabled)
+        self.assertFalse(tool.enabled)
         self.assertTrue(tool.requires_approval)
         self.assertEqual(
             tool.metadata.get("implementation_status"),
             "not_registered",
+        )
+        self.assertEqual(
+            tool.metadata.get("activation_status"),
+            "pending_human_approval",
         )
         self.assertEqual(
             tool.metadata.get("solution"),
@@ -336,7 +371,7 @@ class CapabilityActivatorSecurityBoundaryTests(unittest.TestCase):
         )
 
         self.assertTrue(result.registered)
-        self.assertTrue(result.enabled)
+        self.assertFalse(result.enabled)
         self.assertFalse(result.implementation_ready)
 
         tool = registry.get("figma_automation_platform")
