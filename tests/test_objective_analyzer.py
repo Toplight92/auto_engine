@@ -1,0 +1,55 @@
+"""Tests for objective-to-capability decomposition."""
+
+import unittest
+
+from app.upgrade.objective_analyzer import ObjectiveCapabilityAnalyzer
+
+
+class ObjectiveCapabilityAnalyzerTests(unittest.TestCase):
+
+    def setUp(self):
+        self.analyzer = ObjectiveCapabilityAnalyzer()
+
+    def test_linkedin_optimization_expands_into_functional_capabilities(self):
+        result = self.analyzer.analyze("Optimize my LinkedIn presence.")
+
+        self.assertEqual(result.platform, "linkedin")
+        self.assertEqual(result.intent, "profile_or_presence_optimization")
+        self.assertIn("linkedin_profile_analysis", result.required_capabilities)
+        self.assertIn("content_strategy", result.required_capabilities)
+        self.assertIn("linkedin_content_optimization", result.required_capabilities)
+        self.assertIn("linkedin_performance_analytics", result.required_capabilities)
+        self.assertTrue(result.approval_required_capabilities)
+        self.assertFalse(result.needs_clarification)
+
+    def test_scheduling_requires_explicit_write_approval(self):
+        result = self.analyzer.analyze(
+            "Schedule LinkedIn posts for my business."
+        )
+
+        self.assertIn("linkedin_content_scheduling", result.required_capabilities)
+        self.assertIn(
+            "linkedin_content_scheduling",
+            result.approval_required_capabilities,
+        )
+
+    def test_read_only_profile_review_does_not_request_write_permission(self):
+        result = self.analyzer.analyze("Analyze my LinkedIn profile.")
+
+        self.assertIn("linkedin_profile_analysis", result.required_capabilities)
+        self.assertEqual(result.approval_required_capabilities, [])
+
+    def test_unknown_platform_is_not_guessed(self):
+        result = self.analyzer.analyze("Optimize my professional presence.")
+
+        self.assertEqual(result.platform, "")
+        self.assertTrue(result.needs_clarification)
+        self.assertEqual(result.required_capabilities, [])
+
+    def test_empty_objective_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.analyzer.analyze("   ")
+
+
+if __name__ == "__main__":
+    unittest.main()
