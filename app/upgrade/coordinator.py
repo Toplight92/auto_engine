@@ -134,6 +134,7 @@ class UpgradeCoordinator:
         artifact_store: Optional[ArtifactStore] = None,
         approvals: Optional[ApprovalManager] = None,
         specification_builder: Optional[CapabilitySpecificationBuilder] = None,
+        reasoner: Optional[object] = None,
     ) -> None:
         self.registry = registry or tool_registry
         self.auditor = auditor or CapabilityAuditor(self.registry)
@@ -152,6 +153,7 @@ class UpgradeCoordinator:
         self.specification_builder = (
             specification_builder or capability_specification_builder
         )
+        self.reasoner = reasoner
 
     def plan_upgrade(
         self,
@@ -244,12 +246,22 @@ class UpgradeCoordinator:
         # A source URL alone is not proof: the independent verifier must
         # confirm the exact solution and capability before generation.
         for discovery in research.discoveries:
+            verification = verification_results[discovery.name]
+            design = capability_design
+            if design is None and self.reasoner is not None and verification.verified:
+                design_method = getattr(self.reasoner, "design_capability", None)
+                if callable(design_method):
+                    design = design_method(
+                        research_request,
+                        discovery,
+                        verification,
+                    )
             plan.specifications.append(
                 self.specification_builder.build(
                     research_request,
                     discovery,
-                    capability_design,
-                    verification=verification_results[discovery.name],
+                    design,
+                    verification=verification,
                 )
             )
 
