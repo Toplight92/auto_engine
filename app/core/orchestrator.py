@@ -24,6 +24,7 @@ from app.core.deployment_audit import DeploymentAudit
 from app.client.copilot import ClientCopilot
 from app.upgrade.capability_audit import CapabilityAuditor
 from app.upgrade.coordinator import UpgradeCoordinator
+from app.upgrade.objective_analyzer import ObjectiveCapabilityAnalyzer
 
 from app.agents.intake import IntakeAgent
 from app.agents.requirements import RequirementsAgent
@@ -89,6 +90,7 @@ class Orchestrator:
         self.requirements_agent = RequirementsAgent(state=self.state)
         self.classifier_agent = ClassifierAgent(state=self.state)
         self.capability_auditor = CapabilityAuditor()
+        self.objective_capability_analyzer = ObjectiveCapabilityAnalyzer()
         self.tool_selector = ToolSelector()
         self.upgrade_coordinator = UpgradeCoordinator()
         self.architect_agent = ArchitectAgent(state=self.state)
@@ -248,6 +250,17 @@ class Orchestrator:
                 classification.design_intents,
             )
 
+            # Decompose the user's stated outcome into concrete functions
+            # before auditing the registry. This lets unfamiliar platform
+            # objectives expose their missing capabilities instead of
+            # being treated as generic automation requests.
+            objective_analysis = self.objective_capability_analyzer.analyze(
+                request.raw_request
+            )
+            for capability in objective_analysis.required_capabilities:
+                if capability not in classification.required_capabilities:
+                    classification.required_capabilities.append(capability)
+
             capability_audit = self.capability_auditor.audit(
                 classification.required_capabilities
             )
@@ -299,6 +312,7 @@ class Orchestrator:
                     data={
                         "request": request,
                         "classification": classification,
+                        "objective_analysis": objective_analysis,
                         "capability_audit": capability_audit,
                         "tool_selection": tool_selection,
                         "upgrade_plans": upgrade_plans,
