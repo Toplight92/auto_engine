@@ -65,3 +65,12 @@ Approval requests are persisted atomically in `runtime/upgrade_approvals.json`, 
 The tool executor now checks the durable approval ledger before attaching an implementation to a generated capability or replacing an implementation marked as protected. A caller-supplied approval object without a matching persisted, approved request is rejected. The approval must match the target tool, action, version, and artifact digest.
 
 The remaining implementation-lifecycle boundary is deliberate: the executor currently receives a Python callable, and a trusted artifact loader has not yet been implemented to prove that the callable was loaded from the exact approved snapshot. Therefore, a ledger approval is necessary but is not by itself sufficient to claim artifact-to-callable provenance. Generated code must remain unregistered until that verified loader and authenticated approval interface are connected.
+
+
+## Sandboxed approved implementation runtime
+
+Generated capability source is not imported into the Auto Engine host process. The executor accepts only a `SandboxedArtifactImplementation` proxy for generated capabilities. The proxy rechecks the approval record and verifies the immutable artifact snapshot and digest before every invocation. It then runs the artifact's `auto_engine_entrypoint.py` inside the locally cached, digest-pinned Docker image.
+
+The container uses no network, a read-only root filesystem and artifact mount, no Linux capabilities, no-new-privileges, an unprivileged UID, PID/memory/CPU limits, a bounded timeout, and a small writable temporary filesystem. No host environment variables or credentials are passed into the container. The entrypoint must expose `handle(**kwargs)` and accept/return JSON-compatible values. External network integrations must use a separately reviewed and permissioned bridge; the generated container receives no direct network access.
+
+Snapshots are readable by the unprivileged container user. Their immutability is enforced by the version store and verified SHA-256 manifest rather than relying on host file permissions alone. The capability remains disabled after implementation registration; this runtime does not enable it or perform production deployment.
