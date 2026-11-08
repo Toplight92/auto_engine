@@ -8,6 +8,7 @@ from typing import List, Optional
 from urllib.parse import urlsplit
 
 from app.upgrade.researcher import CapabilityDiscovery, CapabilityResearchRequest
+from app.upgrade.evidence_verifier import CapabilityVerificationResult
 
 
 _ALLOWED_PERMISSIONS = {"read", "draft", "external_read", "external_write"}
@@ -82,12 +83,20 @@ class CapabilitySpecificationBuilder:
         request: CapabilityResearchRequest,
         discovery: CapabilityDiscovery,
         design: Optional[CapabilityDesign] = None,
+        verification: Optional[CapabilityVerificationResult] = None,
     ) -> CapabilitySpecification:
         capability = request.capability.strip().lower()
         errors: List[str] = []
 
         if not capability or capability not in discovery.capabilities:
             errors.append("Discovery does not explicitly support the requested capability.")
+        if verification is None or not verification.verified:
+            errors.append("Independent evidence verification must pass before implementation generation.")
+        elif (
+            verification.solution_name != discovery.name
+            or verification.capability != capability
+        ):
+            errors.append("Independent verification evidence is not bound to this solution and capability.")
 
         if design is None:
             errors.append("No structured capability design was supplied.")
