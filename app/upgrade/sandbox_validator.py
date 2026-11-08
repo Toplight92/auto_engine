@@ -80,6 +80,9 @@ class SandboxValidator:
 
         result = SandboxValidationResult(target=target)
 
+        if source_text is None and artifact_path:
+            source_text = self._read_artifact_source(artifact_path)
+
         self._check_target_identity(result, target)
         self._check_artifact_location(result, artifact_path)
         self._check_source_available(result, artifact_path, source_text)
@@ -157,18 +160,50 @@ class SandboxValidator:
 
         path = Path(artifact_path)
 
-        passed = path.exists() and path.is_file()
+        passed = path.exists() and (path.is_file() or path.is_dir())
 
         self._add_check(
             result,
             "artifact_location",
             passed,
             (
-                "Artifact exists and is a regular file."
+                "Artifact exists and is a regular file or directory."
                 if passed
                 else "Artifact path is missing or is not a regular file."
             ),
         )
+
+    @staticmethod
+    def _read_artifact_source(artifact_path: str) -> Optional[str]:
+        """Read bounded Python source from a file or upgrade directory."""
+
+        path = Path(artifact_path)
+        try:
+            if path.is_file():
+                data = path.read_bytes()
+                if len(data) > 1_000_000:
+                    return None
+                return data.decode("utf-8")
+
+            if not path.is_dir():
+                return None
+
+            source_files = sorted(path.rglob("*.py"))
+            if not source_files or len(source_files) > 500:
+                return None
+
+            chunks = []
+            total_bytes = 0
+            for source_file in source_files:
+                data = source_file.read_bytes()
+                total_bytes += len(data)
+                if len(data) > 1_000_000 or total_bytes > 10_000_000:
+                    return None
+                chunks.append(data.decode("utf-8"))
+
+            return "\n".join(chunks)
+        except (OSError, UnicodeDecodeError):
+            return None
 
     def _check_source_available(
         self,
@@ -181,16 +216,8 @@ class SandboxValidator:
         elif artifact_path:
             path = Path(artifact_path)
 
-            if path.exists() and path.is_file():
-                try:
-                    source_text = path.read_text(
-                        encoding="utf-8",
-                    )
-                    passed = bool(source_text.strip())
-                except (OSError, UnicodeDecodeError):
-                    passed = False
-            else:
-                passed = False
+            source_text = self._read_artifact_source(artifact_path)
+            passed = bool(source_text and source_text.strip())
         else:
             # Metadata-only integrations such as an API provider do not
             # require source inspection.
@@ -329,8 +356,13 @@ class SandboxValidator:
                     temporary_path = temporary_file.name
                 scan_target = temporary_path
 
+            scan_command = [scanner, "--no-summary"]
+            if Path(scan_target).is_dir():
+                scan_command.append("--recursive")
+            scan_command.append(scan_target)
+
             completed = subprocess.run(
-                [scanner, "--no-summary", scan_target],
+                scan_command,
                 capture_output=True,
                 text=True,
                 timeout=30,
@@ -388,7 +420,7 @@ class SandboxValidator:
 
         try:
             resolved = Path(artifact_path).resolve()
-            passed = resolved.is_file()
+            passed = resolved.exists() and (resolved.is_file() or resolved.is_dir())
         except OSError:
             passed = False
 
