@@ -43,6 +43,10 @@ class CapabilitySpecificationTests(unittest.TestCase):
         self.assertTrue(result.ready_for_generation)
         self.assertTrue(result.requires_human_approval)
         self.assertEqual(result.external_domains, ["api.linkedin.com"])
+        self.assertEqual(
+            result.required_functions,
+            ["read_profile", "summarize_profile"],
+        )
 
     def test_missing_design_is_not_filled_with_guesses(self):
         result = self.builder.build(self.request, self.discovery)
@@ -84,6 +88,28 @@ class CapabilitySpecificationTests(unittest.TestCase):
         result = self.builder.build(self.request, self.discovery, design)
         self.assertFalse(result.ready_for_generation)
         self.assertTrue(any("Invalid external domain" in item for item in result.validation_errors))
+
+    def test_non_https_research_source_is_rejected(self):
+        design = CapabilityDesign(
+            **{
+                **self.design.__dict__,
+                "evidence_sources": ["http://example.com/docs"],
+            }
+        )
+        result = self.builder.build(self.request, self.discovery, design)
+        self.assertFalse(result.ready_for_generation)
+        self.assertTrue(any("HTTPS URL" in item for item in result.validation_errors))
+
+    def test_design_cannot_be_reused_for_a_different_solution(self):
+        design = CapabilityDesign(
+            **{
+                **self.design.__dict__,
+                "solution_name": "unrelated_provider",
+            }
+        )
+        result = self.builder.build(self.request, self.discovery, design)
+        self.assertFalse(result.ready_for_generation)
+        self.assertTrue(any("different researched solution" in item for item in result.validation_errors))
 
     def test_discovery_must_match_requested_capability(self):
         wrong = CapabilityDiscovery(
