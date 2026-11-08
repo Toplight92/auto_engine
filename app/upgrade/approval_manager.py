@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import os
 import hmac
@@ -34,6 +35,7 @@ class ApprovalRequest:
     decided_by: Optional[str] = None
     decided_at: Optional[str] = None
     decision_reason: str = ""
+    signature: str = ""
 
 
 class ApprovalManager:
@@ -92,9 +94,32 @@ class ApprovalManager:
             raise ValueError(f"{label} is too long.")
         return normalized
 
+    def _record_signature(self, record: ApprovalRequest) -> str:
+        if not self._approver_token:
+            raise PermissionError(
+                "Approval ledger signing key is not configured."
+            )
+        payload = asdict(record)
+        payload.pop("signature", None)
+        canonical = json.dumps(
+            payload,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+        return hmac.new(
+            self._approver_token.encode("utf-8"),
+            canonical,
+            hashlib.sha256,
+        ).hexdigest()
+
     def _load(self) -> None:
         if not self.storage_path.exists():
             return
+        if not self._approver_token:
+            raise PermissionError(
+                "Approval ledger cannot be verified without its configured signing key."
+            )
         try:
             payload = json.loads(self.storage_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
@@ -123,6 +148,13 @@ class ApprovalManager:
                 raise ValueError("Approval ledger contains an invalid status.")
             if not self.DIGEST_PATTERN.fullmatch(record.artifact_digest):
                 raise ValueError("Approval ledger contains an invalid artifact digest.")
+            if not re.fullmatch(r"[0-9a-f]{64}", record.signature):
+                raise ValueError("Approval ledger record signature is missing or invalid.")
+            if not hmac.compare_digest(
+                record.signature,
+                self._record_signature(record),
+            ):
+                raise ValueError("Approval ledger integrity verification failed.")
             loaded[record.request_id] = record
         self._requests = loaded
 
@@ -173,6 +205,10 @@ class ApprovalManager:
     ) -> ApprovalRequest:
         """Create a pending request bound to one exact artifact digest."""
 
+        if not self._approver_token or not self._approver_id:
+            raise PermissionError(
+                "Approval signing key and authorized operator must be configured."
+            )
         if action not in self.ALLOWED_ACTIONS:
             raise ValueError("Unsupported approval action.")
         if not self.DIGEST_PATTERN.fullmatch(str(artifact_digest)):
@@ -188,6 +224,12 @@ class ApprovalManager:
             requested_by=self._required(requested_by, "Requester"),
             requested_at=now.isoformat(),
             expires_at=(now + self.request_ttl).isoformat(),
+        )
+        record = ApprovalRequest(
+            **{
+                **asdict(record),
+                "signature": self._record_signature(record),
+            }
         )
         with self._lock:
             self._requests[record.request_id] = record
@@ -236,6 +278,12 @@ class ApprovalManager:
                         "status": "expired",
                     }
                 )
+                expired = ApprovalRequest(
+                    **{
+                        **asdict(expired),
+                        "signature": self._record_signature(expired),
+                    }
+                )
                 self._requests[request_id] = expired
                 self._persist()
                 raise PermissionError("Approval request has expired.")
@@ -247,6 +295,13 @@ class ApprovalManager:
                     "decided_by": actor,
                     "decided_at": now.isoformat(),
                     "decision_reason": decision_reason,
+                    "signature": "",
+                }
+            )
+            updated = ApprovalRequest(
+                **{
+                    **asdict(updated),
+                    "signature": self._record_signature(updated),
                 }
             )
             self._requests[request_id] = updated
