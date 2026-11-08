@@ -1,8 +1,10 @@
+import json
 import unittest
 
 from app.core.llm_reasoning import LLMReasoning
 from app.tools.executor import ToolExecutionResult
 from app.upgrade.researcher import CapabilityDiscovery, CapabilityResearchRequest
+from app.upgrade.research_provider import CapabilityResearchEvidence, RetrievedResearchSource
 from app.upgrade.evidence_verifier import CapabilityVerificationResult
 
 
@@ -114,6 +116,20 @@ class LLMReasoningTests(unittest.TestCase):
         request = CapabilityResearchRequest(
             capability="linkedin_profile_analysis",
             required_functions=["read_profile"],
+            research_evidence=CapabilityResearchEvidence(
+                sources=[
+                    RetrievedResearchSource(
+                        url="https://learn.microsoft.com/linkedin/",
+                        final_url="https://learn.microsoft.com/linkedin/",
+                        title="LinkedIn API docs",
+                        content="OAuth scopes are documented here.",
+                        content_sha256="b" * 64,
+                        official=True,
+                        host="learn.microsoft.com",
+                    )
+                ],
+                verified_external_domains=["api.linkedin.com"],
+            ),
         )
         discovery = CapabilityDiscovery(
             name="linkedin_official_integration",
@@ -143,6 +159,15 @@ class LLMReasoningTests(unittest.TestCase):
         self.assertEqual(design.permissions, ["external_read"])
         self.assertEqual(design.evidence_sources, [verification.source])
         self.assertEqual(len(design.inputs), 1)
+        payload = json.loads(executor.calls[0][1]["messages"][1]["content"])
+        self.assertEqual(
+            payload["retrieved_documentation"][0]["content"],
+            "OAuth scopes are documented here.",
+        )
+        self.assertEqual(
+            payload["retrieved_documentation"][0]["sha256"],
+            "b" * 64,
+        )
         self.assertEqual([call[0] for call in executor.calls], ["llm"])
 
     def test_capability_design_refuses_unverified_research(self):
