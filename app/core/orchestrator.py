@@ -255,7 +255,12 @@ class Orchestrator:
             # objectives expose their missing capabilities instead of
             # being treated as generic automation requests.
             objective_analysis = self.objective_capability_analyzer.analyze(
-                request.raw_request
+                request.raw_request,
+                reasoner=(
+                    self.llm_reasoning
+                    if classification.categories == ["general_automation"]
+                    else None
+                ),
             )
             for capability in objective_analysis.required_capabilities:
                 if capability not in classification.required_capabilities:
