@@ -8,6 +8,7 @@ Unknown objectives remain explicitly unresolved instead of being guessed.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import re
 from typing import Dict, List, Tuple
 
 
@@ -79,7 +80,7 @@ class ObjectiveCapabilityAnalyzer:
     )
     SCHEDULING_TERMS = ("schedule", "scheduling", "calendar", "publish", "posting")
 
-    def analyze(self, objective: str) -> ObjectiveAnalysis:
+    def analyze(self, objective: str, *, reasoner=None) -> ObjectiveAnalysis:
         """Return capability requirements without executing any action."""
 
         if not isinstance(objective, str) or not objective.strip():
@@ -99,7 +100,8 @@ class ObjectiveCapabilityAnalyzer:
             )
             result.needs_clarification = True
             result.confidence = 0.2
-            return result
+            return self._apply_model_analysis(result, reasoner)
+
 
         optimizing = any(term in text for term in self.OPTIMIZATION_TERMS)
         profile_task = any(term in text for term in self.PROFILE_TERMS)
@@ -162,9 +164,71 @@ class ObjectiveCapabilityAnalyzer:
             )
             result.needs_clarification = True
             result.confidence = 0.35
-            return result
+            return self._apply_model_analysis(result, reasoner)
 
         result.confidence = 0.8 if optimizing else 0.65
+        return result
+
+    @staticmethod
+    def _apply_model_analysis(result: ObjectiveAnalysis, reasoner) -> ObjectiveAnalysis:
+        """Use advisory model decomposition only when deterministic rules are insufficient."""
+
+        analyze = getattr(reasoner, "analyze_objective", None)
+        if not callable(analyze):
+            return result
+
+        try:
+            proposed = analyze(result.objective)
+        except Exception:
+            return result
+
+        if not getattr(proposed, "success", False):
+            return result
+
+        validated = []
+        for item in getattr(proposed, "capabilities", []):
+            name = getattr(item, "name", "")
+            purpose = getattr(item, "purpose", "")
+            permission = getattr(item, "permission", "read")
+            if not isinstance(name, str) or not re.fullmatch(
+                r"[a-z][a-z0-9_]{1,63}", name
+            ):
+                continue
+            if not isinstance(purpose, str) or not purpose.strip():
+                continue
+            if permission not in {"read", "draft", "external_read", "external_write"}:
+                continue
+            validated.append(
+                ObjectiveCapability(
+                    name=name,
+                    purpose=purpose.strip()[:500],
+                    permission=(
+                        "write" if permission in {"draft", "external_write"}
+                        else "read"
+                    ),
+                    requires_user_approval=permission == "external_write",
+                )
+            )
+
+        if not validated:
+            return result
+
+        result.platform = (
+            getattr(proposed, "platform", "") or result.platform
+        )[:80]
+        result.intent = (
+            getattr(proposed, "intent", "") or result.intent
+        )[:120]
+        existing = {item.name for item in result.capabilities}
+        result.capabilities.extend(
+            item for item in validated if item.name not in existing
+        )
+        result.missing_context = [
+            item for item in getattr(proposed, "missing_context", [])
+            if isinstance(item, str) and item.strip()
+        ]
+        result.needs_clarification = bool(result.missing_context)
+        result.confidence = max(result.confidence, 0.6)
         return result
 
 
