@@ -16,7 +16,7 @@ from app.upgrade.researcher import (
     CapabilityResearcher,
 )
 from app.upgrade.security_gate import AutomatedUpgradeGate
-from app.upgrade.sandbox_validator import SandboxValidator
+from app.upgrade.sandbox_validator import SandboxValidator, SandboxValidationResult
 from app.upgrade.upgrade_lab import UpgradeLab
 from app.upgrade.version_manager import VersionManager
 
