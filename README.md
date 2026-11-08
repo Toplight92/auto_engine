@@ -58,4 +58,4 @@ The optional local approval API runs on loopback only:
 
     python -m app.api.approval_server
 
-Before starting it, configure `AUTO_ENGINE_APPROVER_TOKEN` and `AUTO_ENGINE_APPROVER_ID` through the environment or deployment secret manager. Never commit the token. The API listens on `127.0.0.1:8765`; it is not intended for direct remote exposure. See [the safe-upgrade security notes](docs/SAFE_UPGRADE_SECURITY.md) for the approval, artifact, and execution boundaries.
+Before starting it, configure `AUTO_ENGINE_APPROVER_TOKEN` and `AUTO_ENGINE_APPROVER_ID` through the environment or deployment secret manager. Never commit the token. The API listens on `127.0.0.1:8765`; it is not intended for direct remote exposure. In another local terminal, use `python -m app.api.approval_cli list` to review requests, then `python -m app.api.approval_cli approve <request_id> --reason "..."` or `reject` to record a decision. See [the safe-upgrade security notes](docs/SAFE_UPGRADE_SECURITY.md) for the approval, artifact, and execution boundaries.
