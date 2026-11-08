@@ -133,6 +133,7 @@ class LLMReasoningTests(unittest.TestCase):
             verified=True,
             source="https://learn.microsoft.com/linkedin/",
             notes=["Verified independently."],
+            verified_external_domains=["api.linkedin.com"],
         )
 
         design = reasoning.design_capability(request, discovery, verification)
