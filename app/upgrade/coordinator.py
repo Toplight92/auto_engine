@@ -214,29 +214,19 @@ class UpgradeCoordinator:
         research = self.researcher.research(research_request)
         plan.research = research
 
-        # Convert each discovery into an explicit implementation contract.
-        # Missing design details remain validation errors; they are never
-        # guessed from a provider name or generic research description.
-        for discovery in research.discoveries:
-            plan.specifications.append(
-                self.specification_builder.build(
-                    research_request,
-                    discovery,
-                    capability_design,
-                )
-            )
-
         # ---------------------------------------------------------------
         # 3. Independent Verification
         # ---------------------------------------------------------------
         # Research output is untrusted proposal data. Bind only explicitly
         # supplied independent evidence to each discovered solution.
+        verification_results = {}
         for discovery in research.discoveries:
             verification = self.evidence_verifier.verify(
                 discovery,
                 capability=capability,
                 evidence=verification_evidence,
             )
+            verification_results[discovery.name] = verification
 
             discovery.provenance_verified = verification.provenance_verified
             discovery.security_metadata_verified = (
@@ -249,6 +239,19 @@ class UpgradeCoordinator:
                 verification.provider_identity_verified
             )
             discovery.verification_notes = list(verification.notes)
+
+        # Convert each discovery into an explicit implementation contract.
+        # A source URL alone is not proof: the independent verifier must
+        # confirm the exact solution and capability before generation.
+        for discovery in research.discoveries:
+            plan.specifications.append(
+                self.specification_builder.build(
+                    research_request,
+                    discovery,
+                    capability_design,
+                    verification=verification_results[discovery.name],
+                )
+            )
 
         # ---------------------------------------------------------------
         # 4. Upgrade Lab
