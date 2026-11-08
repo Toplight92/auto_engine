@@ -152,6 +152,17 @@ class CapabilitySpecificationBuilder:
             elif parsed.hostname not in domains:
                 domains.append(parsed.hostname)
 
+        verified_domains = {
+            str(item).strip().lower()
+            for item in getattr(verification, "verified_external_domains", [])
+            if str(item).strip()
+        }
+        for domain in domains:
+            if domain not in verified_domains:
+                errors.append(
+                    f"External domain {domain!r} is not independently verified."
+                )
+
         needs_account_access = bool({"external_read", "external_write"} & set(design.permissions))
         if needs_account_access and not domains:
             errors.append("External account permissions require explicit HTTPS domain allowlists.")
