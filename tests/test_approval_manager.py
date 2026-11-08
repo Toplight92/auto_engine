@@ -12,7 +12,11 @@ class ApprovalManagerTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.path = Path(self.temp_dir.name) / "runtime" / "approvals.json"
-        self.manager = ApprovalManager(self.path)
+        self.manager = ApprovalManager(
+            self.path,
+            approver_token="test-approver-secret",
+            approver_id="authorized_operator",
+        )
 
     def tearDown(self):
         self.temp_dir.cleanup()
@@ -28,7 +32,11 @@ class ApprovalManagerTests(unittest.TestCase):
 
     def test_request_is_persisted_and_reloaded(self):
         request = self._request()
-        restored = ApprovalManager(self.path).get_request(request.request_id)
+        restored = ApprovalManager(
+            self.path,
+            approver_token="test-approver-secret",
+            approver_id="authorized_operator",
+        ).get_request(request.request_id)
 
         self.assertIsNotNone(restored)
         self.assertEqual(restored.status, "pending")
@@ -42,6 +50,7 @@ class ApprovalManagerTests(unittest.TestCase):
             decision="approved",
             decided_by="authorized_operator",
             reason="Reviewed the tested implementation.",
+            approver_token="test-approver-secret",
         )
 
         self.assertEqual(decision.status, "approved")
@@ -74,9 +83,14 @@ class ApprovalManagerTests(unittest.TestCase):
             decision="rejected",
             decided_by="authorized_operator",
             reason="The requested permissions are excessive.",
+            approver_token="test-approver-secret",
         )
 
-        restored = ApprovalManager(self.path)
+        restored = ApprovalManager(
+            self.path,
+            approver_token="test-approver-secret",
+            approver_id="authorized_operator",
+        )
         record = restored.get_request(request.request_id)
 
         self.assertEqual(record.status, "rejected")
@@ -104,6 +118,7 @@ class ApprovalManagerTests(unittest.TestCase):
                 decision="rejected",
                 decided_by="another_operator",
                 reason="Attempted second decision.",
+                approver_token="test-approver-secret",
             )
 
     def test_missing_approver_or_reason_is_rejected(self):
@@ -114,6 +129,7 @@ class ApprovalManagerTests(unittest.TestCase):
                 decision="approved",
                 decided_by=" ",
                 reason="Reviewed.",
+                approver_token="test-approver-secret",
             )
         with self.assertRaisesRegex(ValueError, "Decision reason"):
             self.manager.decide(
@@ -121,6 +137,7 @@ class ApprovalManagerTests(unittest.TestCase):
                 decision="approved",
                 decided_by="authorized_operator",
                 reason=" ",
+                approver_token="test-approver-secret",
             )
 
     def test_invalid_action_or_digest_is_rejected(self):
@@ -144,7 +161,11 @@ class ApprovalManagerTests(unittest.TestCase):
         self.path.write_text("{broken", encoding="utf-8")
 
         with self.assertRaisesRegex(ValueError, "ledger is invalid"):
-            ApprovalManager(self.path)
+            ApprovalManager(
+            self.path,
+            approver_token="test-approver-secret",
+            approver_id="authorized_operator",
+        )
 
 
 if __name__ == "__main__":
