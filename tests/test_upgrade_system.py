@@ -181,6 +181,27 @@ class UpgradeSystemTests(unittest.TestCase):
         self.assertFalse(result.safe)
         self.assertTrue(result.quarantined)
 
+    @patch("app.upgrade.sandbox_validator.shutil.which", return_value="/usr/bin/clamscan")
+    @patch("app.upgrade.sandbox_validator.subprocess.run")
+    def test_sandbox_recursively_scans_upgrade_directory(self, mock_run, _mock_which):
+        """Upgrade directories receive source inspection and recursive malware scanning."""
+
+        mock_run.return_value = SimpleNamespace(returncode=0, stdout="", stderr="")
+        with tempfile.TemporaryDirectory() as artifact_dir:
+            Path(artifact_dir, "adapter.py").write_text(
+                "def connect():\\n    return True\\n",
+                encoding="utf-8",
+            )
+            result = self.sandbox.validate(
+                target="directory_upgrade",
+                artifact_path=artifact_dir,
+            )
+
+        self.assertTrue(result.safe)
+        scan_command = mock_run.call_args.args[0]
+        self.assertIn("--recursive", scan_command)
+        self.assertEqual(scan_command[-1], artifact_dir)
+
     def test_version_manager_tracks_registered_version(self):
         """Version records remain queryable after registration."""
 
