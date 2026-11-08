@@ -276,8 +276,9 @@ class ApprovalManager:
         target: str,
         version: str,
         artifact_digest: str,
+        approved_by: Optional[str] = None,
     ) -> bool:
-        """Check a completed decision against its exact requested scope."""
+        """Check a completed decision against its exact requested scope and actor."""
 
         record = self.get_request(request_id)
         if record is None or record.status != "approved":
@@ -289,6 +290,10 @@ class ApprovalManager:
             and record.target == target
             and record.version == version
             and record.artifact_digest == artifact_digest
+            and (
+                approved_by is None
+                or record.decided_by == approved_by
+            )
             and bool(record.decided_by)
             and bool(record.decided_at)
         )
