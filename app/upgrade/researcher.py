@@ -5,6 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import List, Optional
 
+from app.upgrade.research_provider import (
+    CapabilityResearchEvidence,
+    CapabilityResearchProvider,
+)
+
 
 @dataclass
 class CapabilityResearchRequest:
@@ -47,12 +52,19 @@ class CapabilityResearchResult:
     recommendations: List[str] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
     complete: bool = False
+    evidence: Optional[CapabilityResearchEvidence] = None
 
 
 class CapabilityResearcher:
     """Research possible solutions for capabilities missing from Auto Engine."""
 
     name = "capability_researcher"
+
+    def __init__(
+        self,
+        provider: Optional[CapabilityResearchProvider] = None,
+    ) -> None:
+        self.provider = provider
 
     def research(
         self,
@@ -80,6 +92,27 @@ class CapabilityResearcher:
             request=request,
         )
 
+        evidence = None
+        research_complete = False
+        if self.provider is not None:
+            query_parts = [capability, *request.required_functions, *request.constraints]
+            if request.project_context.strip():
+                query_parts.append(request.project_context.strip())
+            try:
+                evidence = self.provider.research(" ".join(query_parts))
+                research_complete = bool(evidence.sources)
+            except Exception as exc:
+                # Provider failures are visible and fail closed; no synthetic
+                # documentation or verification is manufactured as fallback.
+                warnings = [f"Live research provider failed: {type(exc).__name__}."]
+            else:
+                warnings = []
+        else:
+            warnings = [
+                "No live documentation research provider is configured; "
+                "candidate descriptions are unverified discovery hints only."
+            ]
+
         recommendations = []
 
         if discoveries:
@@ -99,11 +132,11 @@ class CapabilityResearcher:
             "Do not install or execute untrusted code automatically."
         )
 
-        warnings = [
+        warnings.extend([
             "Research results are proposals, not approved tools.",
             "External credentials must be supplied securely.",
             "Provider-specific requirements must be verified before implementation.",
-        ]
+        ])
 
         return CapabilityResearchResult(
             capability=capability,
@@ -111,7 +144,8 @@ class CapabilityResearcher:
             research_questions=research_questions,
             recommendations=recommendations,
             warnings=warnings,
-            complete=True,
+            complete=research_complete,
+            evidence=evidence,
         )
 
     @staticmethod
