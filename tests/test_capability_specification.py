@@ -3,6 +3,7 @@
 import unittest
 
 from app.upgrade.researcher import CapabilityDiscovery, CapabilityResearchRequest
+from app.upgrade.evidence_verifier import CapabilityVerificationResult
 from app.upgrade.capability_specification import (
     CapabilityDesign,
     CapabilitySpecificationBuilder,
@@ -11,6 +12,19 @@ from app.upgrade.capability_specification import (
 
 
 class CapabilitySpecificationTests(unittest.TestCase):
+    def verified_evidence(self):
+        return CapabilityVerificationResult(
+            solution_name="linkedin_official_integration",
+            capability="linkedin_profile_analysis",
+            provenance_verified=True,
+            security_metadata_verified=True,
+            integration_method_verified=True,
+            provider_identity_verified=True,
+            verified=True,
+            source="https://learn.microsoft.com/linkedin/",
+            notes=["Independently checked source and integration method."],
+        )
+
     def setUp(self):
         self.builder = CapabilitySpecificationBuilder()
         self.request = CapabilityResearchRequest(
@@ -39,13 +53,26 @@ class CapabilitySpecificationTests(unittest.TestCase):
         )
 
     def test_complete_specification_is_ready_for_generation_only(self):
-        result = self.builder.build(self.request, self.discovery, self.design)
+        result = self.builder.build(
+            self.request,
+            self.discovery,
+            self.design,
+            verification=self.verified_evidence(),
+        )
         self.assertTrue(result.ready_for_generation)
         self.assertTrue(result.requires_human_approval)
         self.assertEqual(result.external_domains, ["api.linkedin.com"])
         self.assertEqual(
             result.required_functions,
             ["read_profile", "summarize_profile"],
+        )
+
+    def test_source_url_alone_does_not_authorize_generation(self):
+        result = self.builder.build(self.request, self.discovery, self.design)
+        self.assertFalse(result.ready_for_generation)
+        self.assertTrue(
+            any("Independent evidence verification must pass" in item
+                for item in result.validation_errors)
         )
 
     def test_missing_design_is_not_filled_with_guesses(self):
