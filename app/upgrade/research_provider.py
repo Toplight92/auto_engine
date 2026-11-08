@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from hashlib import sha256
 from typing import List, Optional, Protocol
-from urllib.parse import urlsplit, urlencode, urljoin
+from urllib.parse import urlsplit, urlencode, urljoin, parse_qs
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.error import HTTPError, URLError
 from html.parser import HTMLParser
@@ -208,6 +208,10 @@ class _SearchResultParser(HTMLParser):
         if tag == "a" and "result__a" in attributes.get("class", "").split():
             self._active = True
             self._href = attributes.get("href", "")
+            parsed_href = urlsplit(self._href)
+            redirect_target = parse_qs(parsed_href.query).get("uddg", [])
+            if redirect_target:
+                self._href = redirect_target[0]
             self._text = []
 
     def handle_data(self, data: str) -> None:
