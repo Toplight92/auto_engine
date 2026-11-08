@@ -11,6 +11,11 @@ from app.upgrade.artifact_store import (
     ArtifactStore,
     artifact_store as default_artifact_store,
 )
+from app.upgrade.approval_manager import (
+    ApprovalManager,
+    ApprovalRequest,
+    approval_manager as default_approval_manager,
+)
 
 from app.tools.registry import ToolRegistry, tool_registry
 from app.upgrade.capability_audit import (
@@ -85,6 +90,7 @@ class UpgradePlan:
     sandbox_validation: Optional[SandboxValidationResult] = None
     isolated_validation: Optional[IsolatedSandboxResult] = None
     artifact_snapshot: Optional[ArtifactSnapshot] = None
+    approval_request: Optional[ApprovalRequest] = None
     automated_tests_passed: bool = False
 
     # Final automated decision state.
@@ -119,6 +125,7 @@ class UpgradeCoordinator:
         activator: Optional[CapabilityActivator] = None,
         evidence_verifier: Optional[CapabilityEvidenceVerifier] = None,
         artifact_store: Optional[ArtifactStore] = None,
+        approvals: Optional[ApprovalManager] = None,
     ) -> None:
         self.registry = registry or tool_registry
         self.auditor = auditor or CapabilityAuditor(self.registry)
@@ -133,6 +140,7 @@ class UpgradeCoordinator:
             evidence_verifier or capability_evidence_verifier
         )
         self.artifact_store = artifact_store or default_artifact_store
+        self.approvals = approvals or default_approval_manager
 
     def plan_upgrade(
         self,
@@ -476,6 +484,23 @@ class UpgradeCoordinator:
             plan.ready_for_activation = False
             plan.activation_result = activation.message
 
+            # A durable approval request is created only for a concrete,
+            # tested artifact. Metadata-only proposals cannot be approved as
+            # executable implementations.
+            if plan.artifact_snapshot is not None:
+                plan.approval_request = self.approvals.create_request(
+                    action="register_implementation",
+                    target=activation.tool_name,
+                    version=proposed_version,
+                    artifact_digest=plan.artifact_snapshot.digest,
+                    requested_by="upgrade_coordinator",
+                )
+                registered_tool = self.registry.get(activation.tool_name)
+                if registered_tool is not None:
+                    registered_tool.metadata["approval_request_id"] = (
+                        plan.approval_request.request_id
+                    )
+
             plan.reasons.append(
                 "All deterministic pre-activation security checks passed."
             )
@@ -525,6 +550,22 @@ class UpgradeCoordinator:
     def prepare_rollback(self, capability: str, version: str):
         """Prepare a verified rollback copy; never activate it automatically."""
         return self.artifact_store.prepare_rollback(capability, version)
+
+    def decide_implementation_approval(
+        self,
+        request_id: str,
+        *,
+        decision: str,
+        decided_by: str,
+        reason: str,
+    ) -> ApprovalRequest:
+        """Record a human decision after the caller authenticates the approver."""
+        return self.approvals.decide(
+            request_id,
+            decision=decision,
+            decided_by=decided_by,
+            reason=reason,
+        )
 
     @staticmethod
     def _find_discovery(
