@@ -10,6 +10,27 @@ from app.tools.executor import ToolExecutor
 
 
 @dataclass
+class LLMObjectiveCapability:
+    """A model-proposed capability; permission is validated by the caller."""
+
+    name: str
+    purpose: str
+    permission: str = "read"
+
+
+@dataclass
+class LLMObjectiveAnalysisResult:
+    """Advisory decomposition of an unfamiliar user objective."""
+
+    success: bool
+    platform: str = ""
+    intent: str = ""
+    capabilities: List[LLMObjectiveCapability] = field(default_factory=list)
+    missing_context: List[str] = field(default_factory=list)
+    error: Optional[str] = None
+
+
+@dataclass
 class LLMReasoningResult:
     """Structured engineering reasoning returned by the local LLM."""
 
@@ -129,6 +150,114 @@ class LLMReasoning:
             risks=self._string_list(parsed.get("risks")),
             missing_information=self._string_list(
                 parsed.get("missing_information")
+            ),
+        )
+
+    def analyze_objective(
+        self,
+        objective: str,
+    ) -> LLMObjectiveAnalysisResult:
+        """Decompose an unfamiliar objective into advisory capability needs.
+
+        Model output never authorizes execution. The caller validates names,
+        permission classes, registry availability, and approval requirements.
+        """
+
+        if not isinstance(objective, str) or not objective.strip():
+            raise ValueError("Objective must be a non-empty string.")
+
+        system_message = (
+            "You are Auto Engine's objective decomposition analyst. "
+            "Analyze the user's objective and return JSON only. "
+            "Identify the target platform or application when possible, "
+            "the intended outcome, and the smallest practical set of "
+            "functional capabilities required. Do not invent that an API "
+            "exists or that an action was performed. Do not authorize tools, "
+            "credentials, account access, approvals, or execution. "
+            "For each capability return name, purpose, and permission. "
+            "Permission must be one of read, draft, external_read, "
+            "external_write. Use external_write only when changing an "
+            "external account, publishing, sending, deleting, purchasing, "
+            "or otherwise causing an external side effect. "
+            "Return exactly these keys: platform, intent, capabilities, "
+            "missing_context. Capabilities must be an array of objects."
+        )
+
+        execution = self.executor.execute(
+            "llm",
+            messages=[
+                {"role": "system", "content": system_message},
+                {
+                    "role": "user",
+                    "content": json.dumps({"objective": objective}),
+                },
+            ],
+            max_tokens=768,
+            temperature=0.1,
+            enable_thinking=False,
+        )
+
+        if not execution.success:
+            return LLMObjectiveAnalysisResult(
+                success=False,
+                error=execution.error or "Objective analysis failed.",
+            )
+
+        output = execution.output
+        if not isinstance(output, dict) or not output.get("success"):
+            return LLMObjectiveAnalysisResult(
+                success=False,
+                error="LLM objective analysis returned an unsuccessful result.",
+            )
+
+        content = output.get("content", "")
+        if not isinstance(content, str) or not content.strip():
+            return LLMObjectiveAnalysisResult(
+                success=False,
+                error="LLM objective analysis returned empty content.",
+            )
+
+        try:
+            parsed = json.loads(content)
+        except json.JSONDecodeError:
+            return LLMObjectiveAnalysisResult(
+                success=False,
+                error="LLM objective analysis was not valid JSON.",
+            )
+
+        if not isinstance(parsed, dict):
+            return LLMObjectiveAnalysisResult(
+                success=False,
+                error="LLM objective analysis must be a JSON object.",
+            )
+
+        capabilities = []
+        raw_capabilities = parsed.get("capabilities", [])
+        if isinstance(raw_capabilities, list):
+            for item in raw_capabilities:
+                if not isinstance(item, dict):
+                    continue
+                name = self._string_value(item.get("name")).lower()
+                purpose = self._string_value(item.get("purpose"))
+                permission = self._string_value(item.get("permission")).lower()
+                if name and purpose and permission in {
+                    "read", "draft", "external_read", "external_write"
+                }:
+                    capabilities.append(
+                        LLMObjectiveCapability(
+                            name=name,
+                            purpose=purpose[:500],
+                            permission=permission,
+                        )
+                    )
+
+        return LLMObjectiveAnalysisResult(
+            success=True,
+            platform=self._string_value(parsed.get("platform"))[:80],
+            intent=self._string_value(parsed.get("intent"))[:120],
+            capabilities=capabilities,
+            missing_context=self._string_list(
+                parsed.get("missing_context")
             ),
         )
 
