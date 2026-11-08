@@ -189,7 +189,7 @@ class UpgradeSystemTests(unittest.TestCase):
         mock_run.return_value = SimpleNamespace(returncode=0, stdout="", stderr="")
         with tempfile.TemporaryDirectory() as artifact_dir:
             Path(artifact_dir, "adapter.py").write_text(
-                "def connect():\\n    return True\\n",
+                "def connect():\n    return True\n",
                 encoding="utf-8",
             )
             result = self.sandbox.validate(
