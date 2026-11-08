@@ -22,7 +22,7 @@ class CapabilityActivationResult:
 
 
 class CapabilityActivator:
-    """Register authorized capabilities without executing external code."""
+    """Register verified capability proposals without activating executable code."""
 
     name = "capability_activator"
 
@@ -37,10 +37,11 @@ class CapabilityActivator:
         version: str = "0.1.0",
         security_result: SecurityGateResult | None = None,
     ) -> CapabilityActivationResult:
-        """Register a verified capability as a controlled tool definition.
+        """Register a verified proposal in a disabled, approval-gated state.
 
-        This method does not install packages, contact providers, execute code,
-        or attach an executable implementation.
+        Automated security verification is not human approval. This method
+        does not install packages, contact providers, execute code, or attach
+        an executable implementation; it therefore never enables the tool.
         """
 
         normalized_capability = capability.strip().lower()
@@ -108,12 +109,12 @@ class CapabilityActivator:
                 permissions=[
                     "authorized_external_service",
                 ],
-                enabled=True,
+                enabled=False,
                 requires_approval=True,
                 metadata={
                     "solution": normalized_solution,
                     "version": version,
-                    "activation_status": "security_verified",
+                    "activation_status": "pending_human_approval",
                     "implementation_status": "not_registered",
                 },
             )
@@ -128,18 +129,18 @@ class CapabilityActivator:
                 {
                     "solution": normalized_solution,
                     "version": version,
-                    "activation_status": "security_verified",
+                    "activation_status": "pending_human_approval",
                     "implementation_status": "not_registered",
                 }
             )
-            existing.enabled = True
+            existing.enabled = False
             existing.requires_approval = True
 
         return CapabilityActivationResult(
             capability=normalized_capability,
             tool_name=tool_name,
             registered=True,
-            enabled=True,
+            enabled=False,
             implementation_ready=False,
             message=(
                 f"Capability '{normalized_capability}' was registered as "
