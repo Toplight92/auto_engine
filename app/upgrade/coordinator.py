@@ -63,6 +63,12 @@ from app.upgrade.evidence_verifier import (
     CapabilityEvidenceVerifier,
     capability_evidence_verifier,
 )
+from app.upgrade.capability_specification import (
+    CapabilityDesign,
+    CapabilitySpecification,
+    CapabilitySpecificationBuilder,
+    capability_specification_builder,
+)
 
 
 @dataclass
@@ -81,6 +87,7 @@ class UpgradePlan:
     capability: str
     audit: CapabilityAuditResult
     research: Optional[CapabilityResearchResult] = None
+    specifications: List[CapabilitySpecification] = field(default_factory=list)
     candidates: List[UpgradeCandidate] = field(default_factory=list)
     selected_solution: Optional[str] = None
     version: Optional[CapabilityVersion] = None
@@ -126,6 +133,7 @@ class UpgradeCoordinator:
         evidence_verifier: Optional[CapabilityEvidenceVerifier] = None,
         artifact_store: Optional[ArtifactStore] = None,
         approvals: Optional[ApprovalManager] = None,
+        specification_builder: Optional[CapabilitySpecificationBuilder] = None,
     ) -> None:
         self.registry = registry or tool_registry
         self.auditor = auditor or CapabilityAuditor(self.registry)
@@ -141,6 +149,9 @@ class UpgradeCoordinator:
         )
         self.artifact_store = artifact_store or default_artifact_store
         self.approvals = approvals or default_approval_manager
+        self.specification_builder = (
+            specification_builder or capability_specification_builder
+        )
 
     def plan_upgrade(
         self,
@@ -155,6 +166,7 @@ class UpgradeCoordinator:
         verification_evidence: Optional[
             CapabilityVerificationEvidence
         ] = None,
+        capability_design: Optional[CapabilityDesign] = None,
     ) -> UpgradePlan:
         """Run the automated capability upgrade security pipeline.
 
@@ -201,6 +213,18 @@ class UpgradeCoordinator:
 
         research = self.researcher.research(research_request)
         plan.research = research
+
+        # Convert each discovery into an explicit implementation contract.
+        # Missing design details remain validation errors; they are never
+        # guessed from a provider name or generic research description.
+        for discovery in research.discoveries:
+            plan.specifications.append(
+                self.specification_builder.build(
+                    research_request,
+                    discovery,
+                    capability_design,
+                )
+            )
 
         # ---------------------------------------------------------------
         # 3. Independent Verification
