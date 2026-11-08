@@ -471,7 +471,11 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
                 isolated_sandbox=runtime_sandbox,
                 versions=VersionManager(),
                 artifact_store=ArtifactStore(Path(store_dir) / "artifacts"),
-                approvals=ApprovalManager(Path(store_dir) / "approvals.json"),
+                approvals=ApprovalManager(
+                    Path(store_dir) / "approvals.json",
+                    approver_token="test-approver-secret",
+                    approver_id="test-operator",
+                ),
             )
             plan = coordinator.plan_upgrade(
                 "figma_automation",
