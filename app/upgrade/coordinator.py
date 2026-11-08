@@ -500,6 +500,14 @@ class UpgradeCoordinator:
                     registered_tool.metadata["approval_request_id"] = (
                         plan.approval_request.request_id
                     )
+                    registered_tool.metadata["artifact_digest"] = (
+                        plan.artifact_snapshot.digest
+                    )
+                    registered_tool.metadata["artifact_capability"] = capability
+                    registered_tool.metadata["artifact_version"] = proposed_version
+                    registered_tool.metadata["artifact_path"] = (
+                        plan.artifact_snapshot.path
+                    )
 
             plan.reasons.append(
                 "All deterministic pre-activation security checks passed."
