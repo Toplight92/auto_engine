@@ -353,6 +353,44 @@ class ArtifactStore:
             snapshots.append(self.verify_snapshot(capability, item.name))
         return snapshots
 
+    def _verify_staged_copy(self, snapshot_dir: Path, staging_dir: Path) -> None:
+        """Verify that a rollback staging copy exactly matches its snapshot."""
+        manifest = json.loads(
+            (snapshot_dir / "manifest.json").read_text(encoding="utf-8")
+        )
+        expected = {
+            entry["path"]: (entry["size"], entry["sha256"])
+            for entry in manifest["files"]
+        }
+        actual = set()
+
+        for current, dirs, filenames in os.walk(
+            staging_dir,
+            topdown=True,
+            followlinks=False,
+        ):
+            current_path = Path(current)
+            for directory in dirs:
+                if (current_path / directory).is_symlink():
+                    raise ValueError("Rollback staging contains a symbolic-link directory.")
+            for filename in filenames:
+                file_path = current_path / filename
+                if file_path.is_symlink() or not file_path.is_file():
+                    raise ValueError("Rollback staging contains an unsafe file.")
+                relative = file_path.relative_to(staging_dir).as_posix()
+                actual.add(relative)
+                digest = hashlib.sha256()
+                size = 0
+                with file_path.open("rb") as handle:
+                    for chunk in iter(lambda: handle.read(64 * 1024), b""):
+                        size += len(chunk)
+                        digest.update(chunk)
+                if expected.get(relative) != (size, digest.hexdigest()):
+                    raise ValueError("Rollback staging integrity verification failed.")
+
+        if actual != set(expected):
+            raise ValueError("Rollback staging file inventory does not match its snapshot.")
+
     def prepare_rollback(
         self,
         capability: str,
@@ -389,6 +427,8 @@ class ArtifactStore:
                     destination = destination_dir / filename
                     shutil.copyfile(source_file, destination)
                     os.chmod(destination, 0o600)
+
+            self._verify_staged_copy(source, staging)
 
             created_at = datetime.now(timezone.utc).isoformat()
             request = {
