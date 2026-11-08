@@ -1,0 +1,170 @@
+"""Validated capability contracts required before implementation generation."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import re
+from typing import List, Optional
+from urllib.parse import urlsplit
+
+from app.upgrade.researcher import CapabilityDiscovery, CapabilityResearchRequest
+
+
+_ALLOWED_PERMISSIONS = {"read", "draft", "external_read", "external_write"}
+_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
+
+
+@dataclass(frozen=True)
+class ContractField:
+    """One explicitly designed input or output field."""
+
+    name: str
+    data_type: str
+    description: str
+    required: bool = True
+    sensitive: bool = False
+
+
+@dataclass(frozen=True)
+class CapabilityDesign:
+    """Structured design proposal, typically produced by a planning model."""
+
+    purpose: str
+    inputs: List[ContractField] = field(default_factory=list)
+    outputs: List[ContractField] = field(default_factory=list)
+    dependencies: List[str] = field(default_factory=list)
+    permissions: List[str] = field(default_factory=list)
+    external_domains: List[str] = field(default_factory=list)
+    approval_conditions: List[str] = field(default_factory=list)
+    acceptance_tests: List[str] = field(default_factory=list)
+    rollback_strategy: str = ""
+    evidence_sources: List[str] = field(default_factory=list)
+
+
+@dataclass
+class CapabilitySpecification:
+    """Auditable implementation contract; not executable code or authorization."""
+
+    capability: str
+    solution_name: str
+    purpose: str
+    inputs: List[ContractField] = field(default_factory=list)
+    outputs: List[ContractField] = field(default_factory=list)
+    dependencies: List[str] = field(default_factory=list)
+    permissions: List[str] = field(default_factory=list)
+    external_domains: List[str] = field(default_factory=list)
+    approval_conditions: List[str] = field(default_factory=list)
+    acceptance_tests: List[str] = field(default_factory=list)
+    rollback_strategy: str = ""
+    evidence_sources: List[str] = field(default_factory=list)
+    validation_errors: List[str] = field(default_factory=list)
+
+    @property
+    def ready_for_generation(self) -> bool:
+        """Generation is permitted only when every required contract is explicit."""
+        return not self.validation_errors
+
+    @property
+    def requires_human_approval(self) -> bool:
+        return bool({"external_read", "external_write"} & set(self.permissions))
+
+
+class CapabilitySpecificationBuilder:
+    """Validate a proposed design without inventing missing implementation details."""
+
+    name = "capability_specification_builder"
+
+    def build(
+        self,
+        request: CapabilityResearchRequest,
+        discovery: CapabilityDiscovery,
+        design: Optional[CapabilityDesign] = None,
+    ) -> CapabilitySpecification:
+        capability = request.capability.strip().lower()
+        errors: List[str] = []
+
+        if not capability or capability not in discovery.capabilities:
+            errors.append("Discovery does not explicitly support the requested capability.")
+
+        if design is None:
+            errors.append("No structured capability design was supplied.")
+            design = CapabilityDesign(purpose="")
+
+        if not design.purpose.strip():
+            errors.append("A concrete capability purpose is required.")
+
+        for label, fields in (("input", design.inputs), ("output", design.outputs)):
+            if not fields:
+                errors.append(f"At least one explicit {label} contract field is required.")
+            seen = set()
+            for item in fields:
+                if not _NAME_PATTERN.fullmatch(item.name):
+                    errors.append(f"Invalid {label} field name: {item.name!r}.")
+                if item.name in seen:
+                    errors.append(f"Duplicate {label} field: {item.name}.")
+                seen.add(item.name)
+                if not item.data_type.strip() or not item.description.strip():
+                    errors.append(f"{label.title()} field {item.name!r} needs a type and description.")
+
+        for dependency in design.dependencies:
+            if not _NAME_PATTERN.fullmatch(dependency):
+                errors.append(f"Invalid dependency name: {dependency!r}.")
+
+        unknown_permissions = sorted(set(design.permissions) - _ALLOWED_PERMISSIONS)
+        if unknown_permissions:
+            errors.append("Unsupported permission scope(s): " + ", ".join(unknown_permissions) + ".")
+
+        domains = []
+        for domain in design.external_domains:
+            candidate = domain.strip().lower()
+            parsed = urlsplit(candidate if "://" in candidate else f"https://{candidate}")
+            if (
+                parsed.scheme != "https"
+                or not parsed.hostname
+                or parsed.username
+                or parsed.password
+                or parsed.path not in ("", "/")
+                or parsed.query
+                or parsed.fragment
+                or "*" in parsed.hostname
+            ):
+                errors.append(f"Invalid external domain allowlist entry: {domain!r}.")
+            elif parsed.hostname not in domains:
+                domains.append(parsed.hostname)
+
+        needs_account_access = bool({"external_read", "external_write"} & set(design.permissions))
+        if needs_account_access and not domains:
+            errors.append("External account permissions require explicit HTTPS domain allowlists.")
+        if needs_account_access and not design.approval_conditions:
+            errors.append("External account access requires explicit human-approval conditions.")
+        if "external_write" in design.permissions and not any(
+            any(word in condition.lower() for word in ("write", "publish", "send", "modify", "delete", "purchase"))
+            for condition in design.approval_conditions
+        ):
+            errors.append("External-write permissions require an explicit side-effect approval condition.")
+
+        if not design.acceptance_tests:
+            errors.append("At least one measurable acceptance test is required.")
+        if not design.rollback_strategy.strip():
+            errors.append("A rollback strategy is required.")
+        if not design.evidence_sources:
+            errors.append("At least one independent research evidence source is required.")
+
+        return CapabilitySpecification(
+            capability=capability,
+            solution_name=discovery.name,
+            purpose=design.purpose.strip(),
+            inputs=list(design.inputs),
+            outputs=list(design.outputs),
+            dependencies=list(design.dependencies),
+            permissions=list(dict.fromkeys(design.permissions)),
+            external_domains=domains,
+            approval_conditions=list(design.approval_conditions),
+            acceptance_tests=list(design.acceptance_tests),
+            rollback_strategy=design.rollback_strategy.strip(),
+            evidence_sources=list(design.evidence_sources),
+            validation_errors=errors,
+        )
+
+
+capability_specification_builder = CapabilitySpecificationBuilder()
