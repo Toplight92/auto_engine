@@ -59,3 +59,29 @@ The optional local approval API runs on loopback only:
     python -m app.api.approval_server
 
 Before starting it, configure `AUTO_ENGINE_APPROVER_TOKEN` and `AUTO_ENGINE_APPROVER_ID` through the environment or deployment secret manager. Never commit the token. The API listens on `127.0.0.1:8765`; it is not intended for direct remote exposure. In another local terminal, use `python -m app.api.approval_cli list` to review requests, then `python -m app.api.approval_cli approve <request_id> --reason "..."` or `reject` to record a decision. See [the safe-upgrade security notes](docs/SAFE_UPGRADE_SECURITY.md) for the approval, artifact, and execution boundaries.
+
+## Live capability research
+
+Auto Engine can search the public web for documentation and fetch candidate
+pages before capability design. Search snippets are never treated as evidence.
+Fetched pages are accepted only from explicitly configured HTTPS documentation
+hosts; redirects are revalidated, private-network destinations are blocked,
+and response sizes and timeouts are bounded.
+
+Configure an exact, comma-separated allowlist of official documentation hosts
+in the runtime environment (never in source control), for example:
+
+    AUTO_ENGINE_RESEARCH_TRUSTED_DOMAINS=developers.example.com,api.example.com
+
+The example domains above are placeholders. Replace them with the official
+documentation hosts for services Auto Engine is permitted to research. Do not
+use wildcard entries. With no allowlist, live research is disabled and the
+research result remains incomplete; generic candidate descriptions are only
+discovery hints, not proof that an API or integration exists.
+
+Retrieved documentation is hashed and supplied to the design model as
+untrusted reference material. The model cannot create verification evidence,
+invent verified API domains, or approve access. Independent security and
+integration verification, capability-contract validation, isolated testing,
+and human approval remain separate gates. Live research does not grant account
+access, store credentials, execute generated code, or enable new capabilities.
