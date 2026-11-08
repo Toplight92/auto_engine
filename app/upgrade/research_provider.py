@@ -10,7 +10,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from hashlib import sha256
 from typing import List, Optional, Protocol
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlencode, urljoin
+from urllib.request import Request, build_opener, HTTPRedirectHandler
+from urllib.error import HTTPError, URLError
+from html.parser import HTMLParser
+from typing import Any
 import ipaddress
 
 
@@ -188,3 +192,140 @@ class CapabilityResearchProvider:
             unresolved_questions=unresolved,
             verified_external_domains=sorted(domains),
         )
+
+
+class _SearchResultParser(HTMLParser):
+    """Extract DuckDuckGo result links without trusting result snippets."""
+    def __init__(self) -> None:
+        super().__init__()
+        self.results: List[ResearchSearchHit] = []
+        self._active = False
+        self._href = ""
+        self._text: List[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        attributes = dict(attrs)
+        if tag == "a" and "result__a" in attributes.get("class", "").split():
+            self._active = True
+            self._href = attributes.get("href", "")
+            self._text = []
+
+    def handle_data(self, data: str) -> None:
+        if self._active and data.strip():
+            self._text.append(data.strip())
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a" and self._active:
+            title = " ".join(self._text).strip()
+            if self._href and title:
+                self.results.append(ResearchSearchHit(url=self._href, title=title[:500]))
+            self._active = False
+            self._href = ""
+            self._text = []
+
+
+class _PageTextParser(HTMLParser):
+    """Extract readable page text while dropping script/style contents."""
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: List[str] = []
+        self._skip_depth = 0
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        if tag.lower() in {"script", "style", "noscript", "svg"}:
+            self._skip_depth += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() in {"script", "style", "noscript", "svg"} and self._skip_depth:
+            self._skip_depth -= 1
+
+    def handle_data(self, data: str) -> None:
+        if not self._skip_depth and data.strip():
+            self.parts.append(data.strip())
+
+
+class _RejectRedirects(HTTPRedirectHandler):
+    """Force each redirect destination through SSRF validation."""
+    def redirect_request(self, req: Request, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+        raise HTTPError(req.full_url, code, "Redirect requires validation.", headers, None)
+
+
+class DuckDuckGoSearchAdapter:
+    """Search the public web for candidate documentation URLs."""
+    ENDPOINT = "https://html.duckduckgo.com/html/"
+
+    def search(self, query: str, *, limit: int = 8) -> List[ResearchSearchHit]:
+        request = Request(
+            self.ENDPOINT + "?" + urlencode({"q": query}),
+            headers={"User-Agent": "AutoEngineResearch/1.0"},
+        )
+        with build_opener(_RejectRedirects()).open(request, timeout=12) as response:
+            body = response.read(1_000_001)
+        if len(body) > 1_000_000:
+            raise ValueError("Search response exceeded the configured size limit.")
+        parser = _SearchResultParser()
+        parser.feed(body.decode("utf-8", errors="replace"))
+        return parser.results[: max(1, min(int(limit), 20))]
+
+
+class SafeHttpsFetchAdapter:
+    """Fetch public HTTPS pages with SSRF, redirect, timeout and size limits."""
+    def fetch(self, url: str, *, max_bytes: int = 500_000) -> Optional[RetrievedPage]:
+        from app.tools.implementations.http_api import _validate_destination
+
+        current_url = url
+        opener = build_opener(_RejectRedirects())
+        for _ in range(6):
+            _validate_destination(current_url)
+            request = Request(current_url, headers={"User-Agent": "AutoEngineResearch/1.0"})
+            try:
+                response = opener.open(request, timeout=12)
+            except HTTPError as exc:
+                if exc.code not in {301, 302, 303, 307, 308}:
+                    return None
+                location = exc.headers.get("Location") if exc.headers else None
+                if not location:
+                    return None
+                current_url = urljoin(current_url, location)
+                continue
+            except (URLError, TimeoutError, OSError):
+                return None
+
+            with response:
+                content_type = response.headers.get("Content-Type", "").lower()
+                if not any(kind in content_type for kind in (
+                    "text/html", "text/plain", "application/json", "application/xhtml"
+                )):
+                    return None
+                raw = response.read(max_bytes + 1)
+                if len(raw) > max_bytes:
+                    return None
+                charset = response.headers.get_content_charset() or "utf-8"
+                decoded = raw.decode(charset, errors="replace")
+                if "html" in content_type or "xhtml" in content_type:
+                    parser = _PageTextParser()
+                    parser.feed(decoded)
+                    content = " ".join(parser.parts)
+                else:
+                    content = decoded
+                return RetrievedPage(
+                    url=response.geturl(),
+                    title=response.headers.get("X-Page-Title", ""),
+                    content=content,
+                )
+        return None
+
+
+def build_default_research_provider() -> Optional[CapabilityResearchProvider]:
+    """Build live research only when an explicit trusted-domain allowlist exists."""
+    import os
+
+    configured = os.getenv("AUTO_ENGINE_RESEARCH_TRUSTED_DOMAINS", "")
+    domains = [item.strip() for item in configured.split(",") if item.strip()]
+    if not domains:
+        return None
+    return CapabilityResearchProvider(
+        DuckDuckGoSearchAdapter(),
+        SafeHttpsFetchAdapter(),
+        trusted_documentation_domains=domains,
+    )
