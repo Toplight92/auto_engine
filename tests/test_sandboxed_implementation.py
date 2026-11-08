@@ -76,6 +76,7 @@ class SandboxedArtifactImplementationTests(unittest.TestCase):
 
         self.assertEqual(result, {"value": 42})
         command = mock_run.call_args.args[0]
+        self.assertIn("-i", command)
         self.assertIn("--network=none", command)
         self.assertIn("--read-only", command)
         self.assertIn("--cap-drop=ALL", command)
