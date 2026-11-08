@@ -320,6 +320,9 @@ class LLMReasoning:
             "independent_verification": {
                 "verified": True,
                 "source": verification.source,
+                "verified_external_domains": list(
+                    getattr(verification, "verified_external_domains", [])
+                ),
                 "notes": list(verification.notes),
             },
         }
