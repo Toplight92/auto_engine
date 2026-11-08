@@ -169,7 +169,7 @@ def create_approval_server(
     terminate TLS and authenticate at a separately reviewed reverse proxy.
     """
 
-    if host not in {"127.0.0.1", "::1", "localhost"}:
+    if host not in {"127.0.0.1", "localhost"}:
         raise ValueError("Approval API may bind only to loopback addresses.")
     if not isinstance(port, int) or port < 0 or port > 65535:
         raise ValueError("Approval API port must be between 0 and 65535.")
