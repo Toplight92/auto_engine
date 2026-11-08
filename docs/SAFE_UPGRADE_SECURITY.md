@@ -74,3 +74,20 @@ Generated capability source is not imported into the Auto Engine host process. T
 The container uses no network, a read-only root filesystem and artifact mount, no Linux capabilities, no-new-privileges, an unprivileged UID, PID/memory/CPU limits, a bounded timeout, and a small writable temporary filesystem. No host environment variables or credentials are passed into the container. The entrypoint must expose `handle(**kwargs)` and accept/return JSON-compatible values. External network integrations must use a separately reviewed and permissioned bridge; the generated container receives no direct network access.
 
 Snapshots are readable by the unprivileged container user. Their immutability is enforced by the version store and verified SHA-256 manifest rather than relying on host file permissions alone. The capability remains disabled after implementation registration; this runtime does not enable it or perform production deployment.
+
+
+## Local approval API
+
+The approval review interface is available as a standard-library HTTP server:
+
+    python -m app.api.approval_server
+
+It binds to `127.0.0.1:8765` only. The API provides:
+
+- `GET /health` — local service health.
+- `GET /approvals?status=pending` — list pending requests.
+- `POST /approvals/{request_id}/decision` — record an approval or rejection using JSON fields `decision` and `reason`.
+
+Approval listing and decisions require `Authorization: Bearer <AUTO_ENGINE_APPROVER_TOKEN>`. The operator ID is taken from `AUTO_ENGINE_APPROVER_ID`; clients cannot choose an arbitrary approver identity. The API never returns the ledger's HMAC signatures and does not log authorization headers or request bodies. Request bodies are size-limited, and responses are marked no-store.
+
+The server refuses non-loopback bind addresses. Do not expose this plain-HTTP endpoint directly to a network. Remote administration requires a separately reviewed TLS reverse proxy and authentication boundary. Recording an approval does not enable a capability or bypass the sandboxed implementation runtime.
