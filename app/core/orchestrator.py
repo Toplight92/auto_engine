@@ -92,7 +92,10 @@ class Orchestrator:
         self.capability_auditor = CapabilityAuditor()
         self.objective_capability_analyzer = ObjectiveCapabilityAnalyzer()
         self.tool_selector = ToolSelector()
-        self.upgrade_coordinator = UpgradeCoordinator()
+        self.llm_reasoning = llm_reasoning or LLMReasoning()
+        self.upgrade_coordinator = UpgradeCoordinator(
+            reasoner=self.llm_reasoning,
+        )
         self.architect_agent = ArchitectAgent(state=self.state)
         self.workflow_agent = WorkflowEngineerAgent(state=self.state)
         self.integration_agent = IntegrationEngineerAgent(state=self.state)
@@ -120,7 +123,6 @@ class Orchestrator:
             dry_run=True,
         )
         self.execution_planner = ExecutionPlanner(state=self.state)
-        self.llm_reasoning = llm_reasoning or LLMReasoning()
         self.implementation_engine = ImplementationEngine(
             state=self.state,
             project_memory=self.project_memory,
