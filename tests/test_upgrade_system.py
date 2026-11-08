@@ -385,3 +385,158 @@ class CapabilityActivatorSecurityBoundaryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
+    """Verify executable upgrade artifacts use isolated tests before registration."""
+
+    def _verification_evidence(self):
+        return CapabilityVerificationEvidence(
+            solution_name="figma_official_integration",
+            capability="figma_automation",
+            provenance_verified=True,
+            security_metadata_verified=True,
+            integration_method_verified=True,
+            provider_identity_verified=True,
+            source="independent_test_verification",
+            notes=["Test fixture represents independently verified evidence."],
+        )
+
+    def test_executable_artifact_requires_and_runs_isolated_tests(self):
+        from app.tools.registry import ToolRegistry
+        from app.upgrade.isolated_sandbox import IsolatedSandboxResult
+
+        class StaticSandbox:
+            def __init__(self):
+                self.artifact_path = None
+
+            def validate(self, *, target, artifact_path=None):
+                self.artifact_path = artifact_path
+                return SandboxValidationResult(
+                    target=target,
+                    safe=True,
+                    quarantined=False,
+                    decision="pre_activation_checks_pass",
+                )
+
+        class RuntimeSandbox:
+            def __init__(self):
+                self.called = False
+
+            def run_tests(self, artifact_dir, *, image):
+                self.called = True
+                return IsolatedSandboxResult(
+                    artifact_dir=artifact_dir,
+                    image=image,
+                    available=True,
+                    executed=True,
+                    passed=True,
+                    quarantined=False,
+                    exit_code=0,
+                    reason="Isolated test suite completed successfully.",
+                )
+
+        static_sandbox = StaticSandbox()
+        runtime_sandbox = RuntimeSandbox()
+        registry = ToolRegistry()
+        coordinator = UpgradeCoordinator(
+            registry=registry,
+            sandbox=static_sandbox,
+            isolated_sandbox=runtime_sandbox,
+            versions=VersionManager(),
+        )
+
+        with tempfile.TemporaryDirectory() as artifact_dir:
+            plan = coordinator.plan_upgrade(
+                "figma_automation",
+                artifact_dir=artifact_dir,
+                sandbox_image="python:3.12-slim@sha256:" + ("a" * 64),
+                verification_evidence=self._verification_evidence(),
+            )
+
+        self.assertTrue(runtime_sandbox.called)
+        self.assertEqual(static_sandbox.artifact_path, artifact_dir)
+        self.assertTrue(plan.automated_tests_passed)
+        self.assertTrue(plan.isolated_validation.passed)
+        self.assertFalse(plan.ready_for_activation)
+        tool = registry.get("figma_automation_platform")
+        self.assertIsNotNone(tool)
+        self.assertFalse(tool.enabled)
+
+    def test_failed_isolated_tests_quarantine_upgrade(self):
+        from app.tools.registry import ToolRegistry
+        from app.upgrade.isolated_sandbox import IsolatedSandboxResult
+
+        class StaticSandbox:
+            def validate(self, *, target, artifact_path=None):
+                return SandboxValidationResult(
+                    target=target,
+                    safe=True,
+                    quarantined=False,
+                    decision="pre_activation_checks_pass",
+                )
+
+        class RuntimeSandbox:
+            def run_tests(self, artifact_dir, *, image):
+                return IsolatedSandboxResult(
+                    artifact_dir=artifact_dir,
+                    image=image,
+                    available=True,
+                    executed=True,
+                    passed=False,
+                    quarantined=True,
+                    exit_code=1,
+                    reason="Isolated test suite failed; artifact remains quarantined.",
+                )
+
+        registry = ToolRegistry()
+        coordinator = UpgradeCoordinator(
+            registry=registry,
+            sandbox=StaticSandbox(),
+            isolated_sandbox=RuntimeSandbox(),
+            versions=VersionManager(),
+        )
+
+        with tempfile.TemporaryDirectory() as artifact_dir:
+            plan = coordinator.plan_upgrade(
+                "figma_automation",
+                artifact_dir=artifact_dir,
+                sandbox_image="python:3.12-slim@sha256:" + ("a" * 64),
+                verification_evidence=self._verification_evidence(),
+            )
+
+        self.assertTrue(plan.quarantined)
+        self.assertFalse(plan.automated_tests_passed)
+        self.assertEqual(plan.decision, "quarantine")
+        self.assertIsNone(registry.get("figma_automation_platform"))
+
+    def test_artifact_without_pinned_sandbox_image_is_quarantined(self):
+        from app.tools.registry import ToolRegistry
+
+        class StaticSandbox:
+            def validate(self, *, target, artifact_path=None):
+                return SandboxValidationResult(
+                    target=target,
+                    safe=True,
+                    quarantined=False,
+                    decision="pre_activation_checks_pass",
+                )
+
+        registry = ToolRegistry()
+        coordinator = UpgradeCoordinator(
+            registry=registry,
+            sandbox=StaticSandbox(),
+            versions=VersionManager(),
+        )
+
+        with tempfile.TemporaryDirectory() as artifact_dir:
+            plan = coordinator.plan_upgrade(
+                "figma_automation",
+                artifact_dir=artifact_dir,
+                verification_evidence=self._verification_evidence(),
+            )
+
+        self.assertTrue(plan.quarantined)
+        self.assertFalse(plan.ready_for_activation)
+        self.assertIsNone(registry.get("figma_automation_platform"))
+
