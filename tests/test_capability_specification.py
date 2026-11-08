@@ -1,0 +1,101 @@
+"""Tests for explicit, least-privilege capability specifications."""
+
+import unittest
+
+from app.upgrade.researcher import CapabilityDiscovery, CapabilityResearchRequest
+from app.upgrade.capability_specification import (
+    CapabilityDesign,
+    CapabilitySpecificationBuilder,
+    ContractField,
+)
+
+
+class CapabilitySpecificationTests(unittest.TestCase):
+    def setUp(self):
+        self.builder = CapabilitySpecificationBuilder()
+        self.request = CapabilityResearchRequest(
+            capability="linkedin_profile_analysis",
+            required_functions=["read_profile", "summarize_profile"],
+        )
+        self.discovery = CapabilityDiscovery(
+            name="linkedin_official_integration",
+            solution_type="external_platform",
+            description="Authorized LinkedIn integration candidate.",
+            capabilities=["linkedin_profile_analysis"],
+            integration_methods=["Official API"],
+            security_considerations=["Use least-privilege scopes."],
+            requires_external_service=True,
+        )
+        self.design = CapabilityDesign(
+            purpose="Analyze an authorized LinkedIn profile and return improvement recommendations.",
+            inputs=[ContractField("profile_id", "string", "Identifier of the authorized profile.")],
+            outputs=[ContractField("recommendations", "array", "Actionable profile improvement recommendations.")],
+            permissions=["external_read"],
+            external_domains=["api.linkedin.com"],
+            approval_conditions=["User must authorize LinkedIn account read access."],
+            acceptance_tests=["Reject requests without account authorization.", "Return a structured recommendation list for a valid profile."],
+            rollback_strategy="Disable the integration and revoke its OAuth grant.",
+            evidence_sources=["https://learn.microsoft.com/linkedin/"],
+        )
+
+    def test_complete_specification_is_ready_for_generation_only(self):
+        result = self.builder.build(self.request, self.discovery, self.design)
+        self.assertTrue(result.ready_for_generation)
+        self.assertTrue(result.requires_human_approval)
+        self.assertEqual(result.external_domains, ["api.linkedin.com"])
+
+    def test_missing_design_is_not_filled_with_guesses(self):
+        result = self.builder.build(self.request, self.discovery)
+        self.assertFalse(result.ready_for_generation)
+        self.assertTrue(any("No structured capability design" in item for item in result.validation_errors))
+        self.assertEqual(result.inputs, [])
+        self.assertEqual(result.outputs, [])
+
+    def test_external_write_requires_side_effect_approval(self):
+        design = CapabilityDesign(
+            **{
+                **self.design.__dict__,
+                "permissions": ["external_write"],
+                "approval_conditions": ["User must authorize account access."],
+            }
+        )
+        result = self.builder.build(self.request, self.discovery, design)
+        self.assertFalse(result.ready_for_generation)
+        self.assertTrue(any("side-effect approval" in item for item in result.validation_errors))
+
+    def test_external_permissions_require_domain_allowlist(self):
+        design = CapabilityDesign(
+            **{
+                **self.design.__dict__,
+                "external_domains": [],
+            }
+        )
+        result = self.builder.build(self.request, self.discovery, design)
+        self.assertFalse(result.ready_for_generation)
+        self.assertTrue(any("domain allowlists" in item for item in result.validation_errors))
+
+    def test_wildcard_and_non_https_domains_are_rejected(self):
+        design = CapabilityDesign(
+            **{
+                **self.design.__dict__,
+                "external_domains": ["*.linkedin.com", "http://example.com"],
+            }
+        )
+        result = self.builder.build(self.request, self.discovery, design)
+        self.assertFalse(result.ready_for_generation)
+        self.assertTrue(any("Invalid external domain" in item for item in result.validation_errors))
+
+    def test_discovery_must_match_requested_capability(self):
+        wrong = CapabilityDiscovery(
+            name="other_integration",
+            solution_type="external_platform",
+            description="Wrong capability.",
+            capabilities=["other_capability"],
+        )
+        result = self.builder.build(self.request, wrong, self.design)
+        self.assertFalse(result.ready_for_generation)
+        self.assertTrue(any("does not explicitly support" in item for item in result.validation_errors))
+
+
+if __name__ == "__main__":
+    unittest.main()
