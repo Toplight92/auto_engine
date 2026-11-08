@@ -109,18 +109,22 @@ class ObjectiveCapabilityAnalyzer:
 
         if optimizing or profile_task:
             result.intent = "profile_or_presence_optimization"
-            result.capabilities.extend([
+            result.capabilities.append(
                 ObjectiveCapability(
                     name=f"{result.platform}_profile_analysis",
                     purpose="Inspect the current profile and identify improvement opportunities.",
                     permission="read",
-                ),
+                )
+            )
+
+        if optimizing:
+            result.capabilities.append(
                 ObjectiveCapability(
                     name="content_strategy",
                     purpose="Develop audience-relevant positioning and content recommendations.",
                     permission="read",
-                ),
-            ])
+                )
+            )
 
         if content_task or optimizing:
             result.intent = result.intent or "content_optimization"
