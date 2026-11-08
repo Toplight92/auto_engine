@@ -51,3 +51,12 @@ Each immutable snapshot includes a manifest with the capability name, version, c
 Capability version metadata is also persisted atomically in `runtime/upgrade_versions.json`. Records include the version status and, when an executable artifact was tested, its snapshot digest and stored path. A newly created `VersionManager` reloads and validates this registry; malformed persisted state fails closed rather than being silently discarded.
 
 A rollback request first verifies the selected snapshot and creates a separate staging copy. The request is recorded as `pending_human_approval`. This operation does not replace a live implementation, enable a capability, or bypass the approval boundary. Promotion of a staged rollback remains unavailable until the explicit approval and implementation lifecycle is completed.
+
+
+## Durable human approval requests
+
+When a concrete executable artifact has passed static inspection, malware scanning, isolated tests, and durable snapshot storage, the coordinator creates a pending approval request. The request is bound to the exact tool target, version, action, and SHA-256 artifact digest. The request ID is recorded in the registered tool metadata for traceability.
+
+Approval requests are persisted atomically in `runtime/upgrade_approvals.json`, expire after 24 hours by default, and permit only one decision. Approved and rejected decisions record the approver label, timestamp, and reason. A decision cannot be replayed or reused for a different action, target, version, or artifact digest. Metadata-only proposals do not receive executable-implementation approval requests.
+
+**Authentication boundary:** the approval ledger is an audit and state-transition component, not an identity provider. The caller of the decision method must authenticate the human approver through a trusted interface before supplying the approver identity. Until that authenticated UI/API boundary is implemented and connected, the ledger must not be treated as proof of account identity or as authorization to execute an implementation. This stage does not install, register, enable, or execute generated code.
