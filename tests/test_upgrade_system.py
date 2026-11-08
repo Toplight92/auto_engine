@@ -427,6 +427,7 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
     def test_executable_artifact_requires_and_runs_isolated_tests(self):
         from app.tools.registry import ToolRegistry
         from app.upgrade.isolated_sandbox import IsolatedSandboxResult
+        from app.upgrade.artifact_store import ArtifactStore
 
         class StaticSandbox:
             def __init__(self):
@@ -461,19 +462,28 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
         static_sandbox = StaticSandbox()
         runtime_sandbox = RuntimeSandbox()
         registry = ToolRegistry()
-        coordinator = UpgradeCoordinator(
-            registry=registry,
-            sandbox=static_sandbox,
-            isolated_sandbox=runtime_sandbox,
-            versions=VersionManager(),
-        )
 
-        with tempfile.TemporaryDirectory() as artifact_dir:
+        with tempfile.TemporaryDirectory() as artifact_dir, tempfile.TemporaryDirectory() as store_dir:
+            coordinator = UpgradeCoordinator(
+                registry=registry,
+                sandbox=static_sandbox,
+                isolated_sandbox=runtime_sandbox,
+                versions=VersionManager(),
+                artifact_store=ArtifactStore(Path(store_dir)),
+            )
             plan = coordinator.plan_upgrade(
                 "figma_automation",
                 artifact_dir=artifact_dir,
                 sandbox_image="python:3.12-slim@sha256:" + ("a" * 64),
                 verification_evidence=self._verification_evidence(),
+            )
+            self.assertIsNotNone(plan.artifact_snapshot)
+            self.assertEqual(
+                plan.artifact_snapshot.digest,
+                coordinator.artifact_store.verify_snapshot(
+                    "figma_automation",
+                    "0.1.0",
+                ).digest,
             )
 
         self.assertTrue(runtime_sandbox.called)
