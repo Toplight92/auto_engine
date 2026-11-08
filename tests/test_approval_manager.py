@@ -160,6 +160,19 @@ class ApprovalManagerTests(unittest.TestCase):
                 approver_token="test-approver-secret",
             )
 
+    def test_tampered_ledger_fails_integrity_verification(self):
+        request = self._request()
+        payload = json.loads(self.path.read_text(encoding="utf-8"))
+        payload["requests"][0]["status"] = "approved"
+        self.path.write_text(json.dumps(payload), encoding="utf-8")
+
+        with self.assertRaisesRegex(ValueError, "integrity verification failed"):
+            ApprovalManager(
+                self.path,
+                approver_token="test-approver-secret",
+                approver_id="authorized_operator",
+            )
+
     def test_invalid_action_or_digest_is_rejected(self):
         with self.assertRaises(ValueError):
             self.manager.create_request(
