@@ -5,6 +5,8 @@ import unittest
 from pathlib import Path
 
 from app.upgrade.approval_manager import ApprovalManager
+from app.upgrade.artifact_store import ArtifactStore
+from app.upgrade.sandboxed_implementation import SandboxedArtifactImplementation
 from app.tools.executor import ImplementationApproval, ToolApproval, ToolExecutor
 from app.tools.registry import ToolDefinition, ToolRegistry
 
@@ -384,6 +386,83 @@ class ToolExecutorTests(unittest.TestCase):
             )
 
         self.assertFalse(self.executor.has_implementation("reporting_platform"))
+
+    def test_approved_sandboxed_artifact_can_be_registered(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source"
+            source.mkdir()
+            (source / "auto_engine_entrypoint.py").write_text(
+                "def handle():\\n    return 'safe'\\n",
+                encoding="utf-8",
+            )
+            store = ArtifactStore(root / "store")
+            snapshot = store.snapshot("reporting", "1.0.0", source)
+            approvals = ApprovalManager(
+                root / "approvals.json",
+                approver_token="test-secret",
+                approver_id="admin",
+            )
+            request = approvals.create_request(
+                action="register_implementation",
+                target="reporting_platform",
+                version="1.0.0",
+                artifact_digest=snapshot.digest,
+            )
+            approvals.decide(
+                request.request_id,
+                decision="approved",
+                decided_by="admin",
+                reason="Reviewed exact artifact.",
+                approver_token="test-secret",
+            )
+
+            tool = ToolDefinition(
+                name="reporting_platform",
+                description="Generated capability.",
+                category="platform",
+                enabled=False,
+                requires_approval=True,
+                metadata={
+                    "implementation_status": "not_registered",
+                    "activation_status": "pending_human_approval",
+                    "approval_request_id": request.request_id,
+                    "artifact_digest": snapshot.digest,
+                    "artifact_capability": "reporting",
+                    "artifact_version": "1.0.0",
+                },
+            )
+            self.registry.register(tool)
+            executor = ToolExecutor(
+                registry=self.registry,
+                approval_manager=approvals,
+            )
+            implementation = SandboxedArtifactImplementation(
+                tool_name="reporting_platform",
+                capability="reporting",
+                version="1.0.0",
+                artifact_digest=snapshot.digest,
+                approval_request_id=request.request_id,
+                image="python:3.12-slim@sha256:" + ("a" * 64),
+                artifact_store=store,
+                approval_manager=approvals,
+            )
+            approval = ImplementationApproval(
+                tool_name="reporting_platform",
+                status="approved",
+                approved_by="admin",
+                approval_request_id=request.request_id,
+                version="1.0.0",
+                artifact_digest=snapshot.digest,
+            )
+
+            executor.register_implementation(
+                "reporting_platform",
+                implementation,
+                approval=approval,
+            )
+
+            self.assertTrue(executor.has_implementation("reporting_platform"))
 
     def test_fabricated_implementation_approval_is_rejected(self):
         tool = ToolDefinition(
