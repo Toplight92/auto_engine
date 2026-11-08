@@ -35,22 +35,28 @@ class ToolApproval:
 
 @dataclass(frozen=True)
 class ImplementationApproval:
-    """Structured authorization for replacing a protected tool implementation."""
+    """Structured authorization for one digest-bound implementation change."""
 
     tool_name: str
     status: str
     approved_by: str
     scope: str = "register"
     reason: str = ""
+    approval_request_id: str = ""
+    version: str = ""
+    artifact_digest: str = ""
 
     def is_valid_for(self, tool_name: str) -> bool:
-        """Return True only when authorization is explicitly bound to this tool."""
+        """Check local claims; the approval ledger verifies the recorded decision."""
 
         return (
             self.tool_name == tool_name
             and self.status.strip().lower() == "approved"
             and bool(self.approved_by.strip())
             and self.scope.strip().lower() == "register"
+            and bool(self.approval_request_id.strip())
+            and bool(self.version.strip())
+            and bool(self.artifact_digest.strip())
         )
 
 
