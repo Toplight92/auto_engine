@@ -50,3 +50,12 @@ Run tests:
 ## Backup policy
 
 Source code is maintained separately from runtime client records and historical recovery copies. Sensitive project data must be backed up separately and securely.
+
+
+## Local upgrade approval service
+
+The optional local approval API runs on loopback only:
+
+    python -m app.api.approval_server
+
+Before starting it, configure `AUTO_ENGINE_APPROVER_TOKEN` and `AUTO_ENGINE_APPROVER_ID` through the environment or deployment secret manager. Never commit the token. The API listens on `127.0.0.1:8765`; it is not intended for direct remote exposure. See [the safe-upgrade security notes](docs/SAFE_UPGRADE_SECURITY.md) for the approval, artifact, and execution boundaries.
