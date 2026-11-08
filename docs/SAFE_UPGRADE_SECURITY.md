@@ -91,3 +91,12 @@ It binds to `127.0.0.1:8765` only. The API provides:
 Approval listing and decisions require `Authorization: Bearer <AUTO_ENGINE_APPROVER_TOKEN>`. The operator ID is taken from `AUTO_ENGINE_APPROVER_ID`; clients cannot choose an arbitrary approver identity. The API never returns the ledger's HMAC signatures and does not log authorization headers or request bodies. Request bodies are size-limited, and responses are marked no-store.
 
 The server refuses non-loopback bind addresses. Do not expose this plain-HTTP endpoint directly to a network. Remote administration requires a separately reviewed TLS reverse proxy and authentication boundary. Recording an approval does not enable a capability or bypass the sandboxed implementation runtime.
+
+
+The local command-line reviewer uses the same loopback API and reads the bearer token from `AUTO_ENGINE_APPROVER_TOKEN`:
+
+    python -m app.api.approval_cli list
+    python -m app.api.approval_cli approve <request_id> --reason "Reviewed the exact artifact."
+    python -m app.api.approval_cli reject <request_id> --reason "Explain why this upgrade is not accepted."
+
+The CLI never accepts the secret as a command-line argument and does not print it. Run the approval server in a separate local terminal session.
