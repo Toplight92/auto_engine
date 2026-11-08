@@ -236,6 +236,20 @@ class ApprovalManager:
             self._persist()
         return record
 
+    @property
+    def authorized_approver_id(self) -> str:
+        """Return the configured operator identity without exposing its secret."""
+        return self._approver_id
+
+    def authenticate_approver(self, token: str) -> bool:
+        """Authenticate the single configured operator using the shared secret."""
+        if not self._approver_token or not self._approver_id:
+            return False
+        return hmac.compare_digest(
+            str(token).encode("utf-8"),
+            self._approver_token.encode("utf-8"),
+        )
+
     def decide(
         self,
         request_id: str,
@@ -256,10 +270,7 @@ class ApprovalManager:
             raise PermissionError(
                 "No authorized approver is configured; approval is disabled."
             )
-        if not hmac.compare_digest(
-            str(approver_token).encode("utf-8"),
-            self._approver_token.encode("utf-8"),
-        ):
+        if not self.authenticate_approver(approver_token):
             raise PermissionError("Approver authentication failed.")
         if actor != self._approver_id:
             raise PermissionError("Approver identity is not authorized.")
