@@ -115,7 +115,8 @@ class ObjectiveCapabilityAnalyzer:
                 ObjectiveCapability(
                     name=f"{result.platform}_profile_analysis",
                     purpose="Inspect the current profile and identify improvement opportunities.",
-                    permission="read",
+                    permission="external_read",
+                    requires_user_approval=True,
                 )
             )
 
@@ -144,7 +145,8 @@ class ObjectiveCapabilityAnalyzer:
                 ObjectiveCapability(
                     name=f"{result.platform}_performance_analytics",
                     purpose="Measure platform performance and identify improvement opportunities.",
-                    permission="read",
+                    permission="external_read",
+                    requires_user_approval=True,
                 )
             )
 
@@ -202,11 +204,10 @@ class ObjectiveCapabilityAnalyzer:
                 ObjectiveCapability(
                     name=name,
                     purpose=purpose.strip()[:500],
-                    permission=(
-                        "write" if permission in {"draft", "external_write"}
-                        else "read"
-                    ),
-                    requires_user_approval=permission == "external_write",
+                    permission=permission,
+                    requires_user_approval=permission in {
+                        "external_read", "external_write"
+                    },
                 )
             )
 
