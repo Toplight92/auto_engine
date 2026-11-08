@@ -48,4 +48,6 @@ Executable artifacts that pass static inspection, ClamAV, and isolated tests are
 
 Each immutable snapshot includes a manifest with the capability name, version, creation time, file inventory, per-file SHA-256 hashes, total size, and a digest over the canonical file inventory. The store rejects unsafe capability/version path components, symbolic links, non-regular files, oversized files, excessive file counts, and artifacts that change while being copied. A version cannot be overwritten with different content. Snapshot verification rechecks every file and rejects missing, unexpected, or modified content.
 
+Capability version metadata is also persisted atomically in `runtime/upgrade_versions.json`. Records include the version status and, when an executable artifact was tested, its snapshot digest and stored path. A newly created `VersionManager` reloads and validates this registry; malformed persisted state fails closed rather than being silently discarded.
+
 A rollback request first verifies the selected snapshot and creates a separate staging copy. The request is recorded as `pending_human_approval`. This operation does not replace a live implementation, enable a capability, or bypass the approval boundary. Promotion of a staged rollback remains unavailable until the explicit approval and implementation lifecycle is completed.
