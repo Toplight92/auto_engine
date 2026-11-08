@@ -40,7 +40,11 @@ class ObjectiveCapabilityAnalyzerTests(unittest.TestCase):
             result.required_capabilities,
             ["linkedin_profile_analysis"],
         )
-        self.assertEqual(result.approval_required_capabilities, [])
+        # Read-only access to an external account still requires user consent.
+        self.assertEqual(
+            result.approval_required_capabilities,
+            ["linkedin_profile_analysis"],
+        )
 
     def test_unknown_platform_is_not_guessed(self):
         result = self.analyzer.analyze("Optimize my professional presence.")
@@ -83,7 +87,7 @@ class ObjectiveCapabilityAnalyzerTests(unittest.TestCase):
         self.assertIn("notion_page_creation", result.required_capabilities)
         self.assertEqual(
             result.approval_required_capabilities,
-            ["notion_page_creation"],
+            ["notion_page_analysis", "notion_page_creation"],
         )
         self.assertFalse(result.needs_clarification)
 
