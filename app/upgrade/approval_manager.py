@@ -215,11 +215,11 @@ class ApprovalManager:
                 "No authorized approver is configured; approval is disabled."
             )
         if not hmac.compare_digest(
-            str(approver_token),
-            self._approver_token,
+            str(approver_token).encode("utf-8"),
+            self._approver_token.encode("utf-8"),
         ):
             raise PermissionError("Approver authentication failed.")
-        if not hmac.compare_digest(actor, self._approver_id):
+        if actor != self._approver_id:
             raise PermissionError("Approver identity is not authorized.")
 
         with self._lock:
