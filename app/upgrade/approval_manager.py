@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import hmac
 from pathlib import Path
 import re
 import tempfile
@@ -52,6 +53,8 @@ class ApprovalManager:
         storage_path: Optional[Path] = None,
         *,
         request_ttl_hours: int = 24,
+        approver_token: Optional[str] = None,
+        approver_id: Optional[str] = None,
     ) -> None:
         if request_ttl_hours < 1 or request_ttl_hours > 168:
             raise ValueError("Approval request lifetime must be between 1 and 168 hours.")
@@ -66,6 +69,16 @@ class ApprovalManager:
         if self.storage_path.is_symlink() or self.storage_path.parent.is_symlink():
             raise ValueError("Approval ledger path must not be a symbolic link.")
         self.request_ttl = timedelta(hours=request_ttl_hours)
+        self._approver_token = (
+            approver_token
+            if approver_token is not None
+            else os.getenv("AUTO_ENGINE_APPROVER_TOKEN", "")
+        )
+        self._approver_id = (
+            approver_id
+            if approver_id is not None
+            else os.getenv("AUTO_ENGINE_APPROVER_ID", "")
+        )
         self._lock = threading.RLock()
         self._requests: Dict[str, ApprovalRequest] = {}
         self._load()
@@ -188,6 +201,7 @@ class ApprovalManager:
         decision: str,
         decided_by: str,
         reason: str,
+        approver_token: str,
     ) -> ApprovalRequest:
         """Record one explicit human decision; pending requests cannot be replayed."""
 
@@ -196,6 +210,17 @@ class ApprovalManager:
             raise ValueError("Decision must be approved or rejected.")
         actor = self._required(decided_by, "Approver")
         decision_reason = self._required(reason, "Decision reason")
+        if not self._approver_token or not self._approver_id:
+            raise PermissionError(
+                "No authorized approver is configured; approval is disabled."
+            )
+        if not hmac.compare_digest(
+            str(approver_token),
+            self._approver_token,
+        ):
+            raise PermissionError("Approver authentication failed.")
+        if not hmac.compare_digest(actor, self._approver_id):
+            raise PermissionError("Approver identity is not authorized.")
 
         with self._lock:
             current = self._requests.get(request_id)
