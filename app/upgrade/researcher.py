@@ -8,6 +8,7 @@ from typing import List, Optional
 from app.upgrade.research_provider import (
     CapabilityResearchEvidence,
     CapabilityResearchProvider,
+    build_default_research_provider,
 )
 
 
@@ -65,7 +66,9 @@ class CapabilityResearcher:
         self,
         provider: Optional[CapabilityResearchProvider] = None,
     ) -> None:
-        self.provider = provider
+        self.provider = (
+            provider if provider is not None else build_default_research_provider()
+        )
 
     def research(
         self,
