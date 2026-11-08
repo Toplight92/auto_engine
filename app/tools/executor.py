@@ -10,6 +10,7 @@ from app.upgrade.approval_manager import (
     ApprovalManager,
     approval_manager as default_approval_manager,
 )
+from app.upgrade.sandboxed_implementation import SandboxedArtifactImplementation
 
 
 @dataclass(frozen=True)
@@ -125,6 +126,31 @@ class ToolExecutor:
         requires_protected_replacement_approval = (
             existing is not None and tool.protected
         )
+
+        if requires_lifecycle_approval and not isinstance(
+            implementation,
+            SandboxedArtifactImplementation,
+        ):
+            raise TypeError(
+                "Generated capabilities must use SandboxedArtifactImplementation; "
+                "host-process callables are not accepted."
+            )
+
+        if requires_lifecycle_approval:
+            expected_wrapper_values = {
+                "tool_name": tool_name,
+                "capability": tool.metadata.get("artifact_capability"),
+                "version": tool.metadata.get("artifact_version"),
+                "artifact_digest": tool.metadata.get("artifact_digest"),
+                "approval_request_id": tool.metadata.get("approval_request_id"),
+            }
+            if any(
+                getattr(implementation, field) != expected
+                for field, expected in expected_wrapper_values.items()
+            ):
+                raise PermissionError(
+                    "Sandboxed implementation does not match the registered artifact metadata."
+                )
 
         if requires_lifecycle_approval or requires_protected_replacement_approval:
             expected_action = (
