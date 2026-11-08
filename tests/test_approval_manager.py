@@ -173,6 +173,18 @@ class ApprovalManagerTests(unittest.TestCase):
                 approver_id="authorized_operator",
             )
 
+    def test_missing_operator_configuration_disables_request_creation(self):
+        unconfigured = ApprovalManager(
+            Path(self.temp_dir.name) / "unconfigured.json",
+        )
+        with self.assertRaisesRegex(PermissionError, "must be configured"):
+            unconfigured.create_request(
+                action="register_implementation",
+                target="reporting_platform",
+                version="1.2.0",
+                artifact_digest="a" * 64,
+            )
+
     def test_invalid_action_or_digest_is_rejected(self):
         with self.assertRaises(ValueError):
             self.manager.create_request(
