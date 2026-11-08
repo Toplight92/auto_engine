@@ -344,7 +344,9 @@ class ArtifactStore:
         if request_root.is_symlink():
             raise ValueError("Rollback staging directory is unsafe.")
 
-        staging = request_root / request_id
+        request_dir = request_root / request_id
+        request_dir.mkdir(mode=0o700)
+        staging = request_dir / "artifact"
         staging.mkdir(mode=0o700)
         source = Path(snapshot.path)
         try:
@@ -377,7 +379,7 @@ class ArtifactStore:
                 "status": "pending_human_approval",
                 "created_at": created_at,
             }
-            request_path = staging / "rollback_request.json"
+            request_path = request_dir / "rollback_request.json"
             with request_path.open("x", encoding="utf-8") as handle:
                 json.dump(request, handle, indent=2, ensure_ascii=False)
                 handle.flush()
@@ -385,7 +387,7 @@ class ArtifactStore:
 
             return RollbackPreparation(**request)
         except Exception:
-            shutil.rmtree(staging, ignore_errors=True)
+            shutil.rmtree(request_dir, ignore_errors=True)
             raise
 
 
