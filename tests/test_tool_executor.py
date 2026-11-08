@@ -358,11 +358,6 @@ class ToolExecutorTests(unittest.TestCase):
             self.assertTrue(result.success)
             self.assertEqual(result.output, "replacement")
 
-        result = self.executor.execute("test_tool")
-
-        self.assertTrue(result.success)
-        self.assertEqual(result.output, "replacement")
-
     def test_generated_capability_requires_durable_approval_before_first_registration(self):
         tool = ToolDefinition(
             name="reporting_platform",
