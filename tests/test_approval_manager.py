@@ -1,0 +1,151 @@
+"""Tests for durable, scoped approval requests and decisions."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from app.upgrade.approval_manager import ApprovalManager
+
+
+class ApprovalManagerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.path = Path(self.temp_dir.name) / "runtime" / "approvals.json"
+        self.manager = ApprovalManager(self.path)
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def _request(self):
+        return self.manager.create_request(
+            action="register_implementation",
+            target="reporting_platform",
+            version="1.2.0",
+            artifact_digest="a" * 64,
+            requested_by="upgrade_coordinator",
+        )
+
+    def test_request_is_persisted_and_reloaded(self):
+        request = self._request()
+        restored = ApprovalManager(self.path).get_request(request.request_id)
+
+        self.assertIsNotNone(restored)
+        self.assertEqual(restored.status, "pending")
+        self.assertEqual(restored.artifact_digest, "a" * 64)
+        self.assertEqual(restored.action, "register_implementation")
+
+    def test_approval_is_bound_to_exact_action_target_version_and_digest(self):
+        request = self._request()
+        decision = self.manager.decide(
+            request.request_id,
+            decision="approved",
+            decided_by="authorized_operator",
+            reason="Reviewed the tested implementation.",
+        )
+
+        self.assertEqual(decision.status, "approved")
+        self.assertTrue(self.manager.is_approved_for(
+            request.request_id,
+            action="register_implementation",
+            target="reporting_platform",
+            version="1.2.0",
+            artifact_digest="a" * 64,
+        ))
+        self.assertFalse(self.manager.is_approved_for(
+            request.request_id,
+            action="replace_implementation",
+            target="reporting_platform",
+            version="1.2.0",
+            artifact_digest="a" * 64,
+        ))
+        self.assertFalse(self.manager.is_approved_for(
+            request.request_id,
+            action="register_implementation",
+            target="reporting_platform",
+            version="1.2.0",
+            artifact_digest="b" * 64,
+        ))
+
+    def test_decision_survives_manager_recreation(self):
+        request = self._request()
+        self.manager.decide(
+            request.request_id,
+            decision="rejected",
+            decided_by="authorized_operator",
+            reason="The requested permissions are excessive.",
+        )
+
+        restored = ApprovalManager(self.path)
+        record = restored.get_request(request.request_id)
+
+        self.assertEqual(record.status, "rejected")
+        self.assertEqual(record.decided_by, "authorized_operator")
+        self.assertFalse(restored.is_approved_for(
+            request.request_id,
+            action="register_implementation",
+            target="reporting_platform",
+            version="1.2.0",
+            artifact_digest="a" * 64,
+        ))
+
+    def test_completed_request_cannot_be_replayed(self):
+        request = self._request()
+        self.manager.decide(
+            request.request_id,
+            decision="approved",
+            decided_by="authorized_operator",
+            reason="Reviewed.",
+        )
+
+        with self.assertRaisesRegex(PermissionError, "already been decided"):
+            self.manager.decide(
+                request.request_id,
+                decision="rejected",
+                decided_by="another_operator",
+                reason="Attempted second decision.",
+            )
+
+    def test_missing_approver_or_reason_is_rejected(self):
+        request = self._request()
+        with self.assertRaisesRegex(ValueError, "Approver"):
+            self.manager.decide(
+                request.request_id,
+                decision="approved",
+                decided_by=" ",
+                reason="Reviewed.",
+            )
+        with self.assertRaisesRegex(ValueError, "Decision reason"):
+            self.manager.decide(
+                request.request_id,
+                decision="approved",
+                decided_by="authorized_operator",
+                reason=" ",
+            )
+
+    def test_invalid_action_or_digest_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.manager.create_request(
+                action="activate_everything",
+                target="reporting_platform",
+                version="1.2.0",
+                artifact_digest="a" * 64,
+            )
+        with self.assertRaises(ValueError):
+            self.manager.create_request(
+                action="register_implementation",
+                target="reporting_platform",
+                version="1.2.0",
+                artifact_digest="not-a-digest",
+            )
+
+    def test_corrupt_ledger_fails_closed(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text("{broken", encoding="utf-8")
+
+        with self.assertRaisesRegex(ValueError, "ledger is invalid"):
+            ApprovalManager(self.path)
+
+
+if __name__ == "__main__":
+    unittest.main()
