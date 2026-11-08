@@ -51,8 +51,17 @@ class CapabilitySearchAdapter(Protocol):
         """Return candidate URLs. Results are untrusted until fetched."""
 
 
+@dataclass(frozen=True)
+class RetrievedPage:
+    """Fetched page text and the final URL after redirects."""
+
+    url: str
+    title: str
+    content: str
+
+
 class CapabilityFetchAdapter(Protocol):
-    def fetch(self, url: str, *, max_bytes: int = 500_000) -> Optional[ResearchSearchHit]:
+    def fetch(self, url: str, *, max_bytes: int = 500_000) -> Optional[RetrievedPage]:
         """Fetch a URL and return final URL plus page text.
 
         Implementations MUST enforce HTTPS, block private/loopback/link-local
@@ -149,7 +158,7 @@ class CapabilityResearchProvider:
             official = self._is_trusted_host(final_host)
             if not official:
                 continue
-            content = fetched.snippet.strip()
+            content = fetched.content.strip()
             if not content:
                 continue
             content = content[: self.max_content_chars]
