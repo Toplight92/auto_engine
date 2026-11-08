@@ -76,6 +76,26 @@ class ArtifactStore:
             raise ValueError(f"Invalid {label}.")
         return normalized
 
+    def _assert_no_symlink_components(self, path: Path) -> None:
+        """Reject paths that escape the store or traverse symbolic links."""
+        try:
+            relative = Path(path).relative_to(self.base_dir)
+        except ValueError as exc:
+            raise ValueError("Artifact store path escapes its configured root.") from exc
+
+        current = self.base_dir
+        for part in relative.parts:
+            current = current / part
+            if current.is_symlink():
+                raise ValueError("Artifact store paths must not traverse symbolic links.")
+
+    def _ensure_directory(self, path: Path) -> None:
+        self._assert_no_symlink_components(path)
+        path.mkdir(parents=True, exist_ok=True)
+        self._assert_no_symlink_components(path)
+        if not path.is_dir():
+            raise ValueError("Artifact store path is not a directory.")
+
     def _capability_dir(self, capability: str) -> Path:
         safe_capability = self._component(capability, "capability")
         return self.base_dir / "snapshots" / safe_capability
@@ -128,7 +148,8 @@ class ArtifactStore:
         if source == self.base_dir or self.base_dir in source.parents or source in self.base_dir.parents:
             raise ValueError("Artifact source and store directories must be separate.")
 
-        target.parent.mkdir(parents=True, exist_ok=True)
+        self._ensure_directory(target.parent)
+        self._assert_no_symlink_components(target)
         staging = Path(tempfile.mkdtemp(prefix=".snapshot-", dir=target.parent))
         entries: List[Dict[str, Any]] = []
         total_bytes = 0
@@ -231,7 +252,8 @@ class ArtifactStore:
         """Verify the manifest and every stored file before returning a snapshot."""
 
         snapshot_dir = self._snapshot_dir(capability, version)
-        if snapshot_dir.is_symlink() or not snapshot_dir.is_dir():
+        self._assert_no_symlink_components(snapshot_dir)
+        if not snapshot_dir.is_dir():
             raise FileNotFoundError("Artifact snapshot does not exist.")
 
         manifest_path = snapshot_dir / "manifest.json"
@@ -318,14 +340,15 @@ class ArtifactStore:
         """List valid snapshots for one capability in version-name order."""
 
         capability_dir = self._capability_dir(capability)
+        self._assert_no_symlink_components(capability_dir)
         if not capability_dir.exists():
             return []
-        if capability_dir.is_symlink() or not capability_dir.is_dir():
+        if not capability_dir.is_dir():
             raise ValueError("Capability snapshot directory is unsafe.")
 
         snapshots = []
         for item in sorted(capability_dir.iterdir(), key=lambda path: path.name):
-            if item.is_symlink() or not item.is_dir():
+            if item.name.startswith(".") or item.is_symlink() or not item.is_dir():
                 continue
             snapshots.append(self.verify_snapshot(capability, item.name))
         return snapshots
@@ -340,9 +363,7 @@ class ArtifactStore:
         snapshot = self.verify_snapshot(capability, version)
         request_id = uuid.uuid4().hex
         request_root = self.base_dir / "rollback_staging" / snapshot.capability
-        request_root.mkdir(parents=True, exist_ok=True)
-        if request_root.is_symlink():
-            raise ValueError("Rollback staging directory is unsafe.")
+        self._ensure_directory(request_root)
 
         request_dir = request_root / request_id
         request_dir.mkdir(mode=0o700)
