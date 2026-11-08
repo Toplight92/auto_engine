@@ -36,7 +36,10 @@ class ObjectiveCapabilityAnalyzerTests(unittest.TestCase):
     def test_read_only_profile_review_does_not_request_write_permission(self):
         result = self.analyzer.analyze("Analyze my LinkedIn profile.")
 
-        self.assertIn("linkedin_profile_analysis", result.required_capabilities)
+        self.assertEqual(
+            result.required_capabilities,
+            ["linkedin_profile_analysis"],
+        )
         self.assertEqual(result.approval_required_capabilities, [])
 
     def test_unknown_platform_is_not_guessed(self):
