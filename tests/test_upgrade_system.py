@@ -61,6 +61,17 @@ class UpgradeSystemTests(unittest.TestCase):
         )
         self.assertIsNotNone(plan.version)
         self.assertEqual(plan.version.status, "security_verified")
+        self.assertTrue(plan.specifications)
+        self.assertTrue(
+            all(not item.ready_for_generation for item in plan.specifications)
+        )
+        self.assertTrue(
+            any(
+                "No structured capability design" in error
+                for item in plan.specifications
+                for error in item.validation_errors
+            )
+        )
 
     def test_restricted_internal_solution_is_quarantined(self):
         """Internal implementations must not pass automatic activation."""
