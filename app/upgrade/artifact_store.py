@@ -200,7 +200,9 @@ class ArtifactStore:
                             writer.write(chunk)
                     if copied != size:
                         raise ValueError("Artifact changed while it was being snapshotted.")
-                    os.chmod(destination, 0o600)
+                    # The sandbox runs as an unprivileged UID; snapshots
+                    # must be readable there while remaining mounted read-only.
+                    os.chmod(destination, 0o644)
                     entries.append({
                         "path": relative,
                         "size": copied,
@@ -225,6 +227,11 @@ class ArtifactStore:
                 json.dump(manifest, handle, indent=2, ensure_ascii=False)
                 handle.flush()
                 os.fsync(handle.fileno())
+            os.chmod(manifest_path, 0o644)
+            for current, dirs, _filenames in os.walk(staging, topdown=False):
+                for directory in dirs:
+                    os.chmod(Path(current) / directory, 0o755)
+                os.chmod(Path(current), 0o755)
 
             if target.exists():
                 existing = self.verify_snapshot(capability, version)
@@ -418,6 +425,7 @@ class ArtifactStore:
                     if source_dir.is_symlink():
                         raise ValueError("Snapshot contains a symbolic-link directory.")
                     (destination_dir / directory).mkdir(exist_ok=True)
+                    os.chmod(destination_dir / directory, 0o755)
                 for filename in filenames:
                     source_file = current_path / filename
                     if source_file == source / "manifest.json":
@@ -426,8 +434,12 @@ class ArtifactStore:
                         raise ValueError("Snapshot contains an unsafe file.")
                     destination = destination_dir / filename
                     shutil.copyfile(source_file, destination)
-                    os.chmod(destination, 0o600)
+                    os.chmod(destination, 0o644)
 
+            for current, dirs, _filenames in os.walk(staging, topdown=False):
+                for directory in dirs:
+                    os.chmod(Path(current) / directory, 0o755)
+                os.chmod(Path(current), 0o755)
             self._verify_staged_copy(source, staging)
 
             created_at = datetime.now(timezone.utc).isoformat()
