@@ -317,6 +317,20 @@ class LLMReasoning:
                 "security_considerations": list(discovery.security_considerations),
                 "requires_external_service": discovery.requires_external_service,
             },
+            "retrieved_documentation": [
+                {
+                    "url": source.final_url,
+                    "title": source.title,
+                    "host": source.host,
+                    "sha256": source.content_sha256,
+                    "content": source.content[:12000],
+                }
+                for source in (
+                    getattr(request, "research_evidence", None).sources
+                    if getattr(request, "research_evidence", None) is not None
+                    else []
+                )[:8]
+            ],
             "independent_verification": {
                 "verified": True,
                 "source": verification.source,
