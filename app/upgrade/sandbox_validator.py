@@ -8,6 +8,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+import shutil
+import subprocess
+import tempfile
 from typing import List, Optional
 
 
@@ -83,6 +86,7 @@ class SandboxValidator:
         self._check_forbidden_patterns(result, source_text)
         self._check_restricted_imports(result, source_text)
         self._check_path_safety(result, artifact_path)
+        self._check_malware_scan(result, artifact_path, source_text)
 
         result.safe = (
             bool(result.checks)
@@ -90,8 +94,11 @@ class SandboxValidator:
         )
 
         if result.safe:
-            result.decision = "sandbox_pass"
+            result.decision = "pre_activation_checks_pass"
             result.quarantined = False
+            result.warnings.append(
+                "Static analysis and malware scanning do not replace isolated runtime testing or human approval."
+            )
         else:
             result.decision = "quarantine"
             result.quarantined = True
@@ -274,6 +281,96 @@ class SandboxValidator:
             True,
             "No restricted imports detected.",
         )
+
+    def _check_malware_scan(
+        self,
+        result: SandboxValidationResult,
+        artifact_path: Optional[str],
+        source_text: Optional[str],
+    ) -> None:
+        """Scan supplied executable artifacts with ClamAV.
+
+        Metadata-only proposals have no executable artifact to scan. When
+        source or a file is supplied, absence or failure of ClamAV fails
+        closed and keeps the artifact quarantined.
+        """
+
+        if not artifact_path and source_text is None:
+            self._add_check(
+                result,
+                "malware_scan",
+                True,
+                "No executable artifact supplied; malware scan is not applicable.",
+            )
+            return
+
+        scanner = shutil.which("clamscan")
+        if not scanner:
+            self._add_check(
+                result,
+                "malware_scan",
+                False,
+                "ClamAV (clamscan) is unavailable; executable artifact remains quarantined.",
+            )
+            return
+
+        temporary_path = None
+        scan_target = artifact_path
+
+        try:
+            if not scan_target and source_text is not None:
+                with tempfile.NamedTemporaryFile(
+                    mode="w",
+                    encoding="utf-8",
+                    suffix=".py",
+                    delete=False,
+                ) as temporary_file:
+                    temporary_file.write(source_text)
+                    temporary_path = temporary_file.name
+                scan_target = temporary_path
+
+            completed = subprocess.run(
+                [scanner, "--no-summary", scan_target],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+
+            if completed.returncode == 0:
+                self._add_check(
+                    result,
+                    "malware_scan",
+                    True,
+                    "ClamAV completed the scan and reported no detection.",
+                )
+            elif completed.returncode == 1:
+                self._add_check(
+                    result,
+                    "malware_scan",
+                    False,
+                    "ClamAV detected a potentially malicious artifact; quarantine is required.",
+                )
+            else:
+                self._add_check(
+                    result,
+                    "malware_scan",
+                    False,
+                    "ClamAV could not complete the scan; artifact remains quarantined.",
+                )
+        except (OSError, subprocess.TimeoutExpired):
+            self._add_check(
+                result,
+                "malware_scan",
+                False,
+                "ClamAV scan failed or timed out; artifact remains quarantined.",
+            )
+        finally:
+            if temporary_path:
+                try:
+                    Path(temporary_path).unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     def _check_path_safety(
         self,
