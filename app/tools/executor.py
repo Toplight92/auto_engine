@@ -6,6 +6,10 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Optional
 
 from app.tools.registry import ToolRegistry, tool_registry
+from app.upgrade.approval_manager import (
+    ApprovalManager,
+    approval_manager as default_approval_manager,
+)
 
 
 @dataclass(frozen=True)
@@ -69,8 +73,10 @@ class ToolExecutor:
     def __init__(
         self,
         registry: Optional[ToolRegistry] = None,
+        approval_manager: Optional[ApprovalManager] = None,
     ) -> None:
         self.registry = registry or tool_registry
+        self.approval_manager = approval_manager or default_approval_manager
         self._implementations: Dict[str, Callable[..., Any]] = {}
 
     def register_implementation(
@@ -106,11 +112,34 @@ class ToolExecutor:
                 "Use replace=True for an intentional replacement."
             )
 
-        if existing is not None and tool.protected:
-            if approval is None or not approval.is_valid_for(tool_name):
+        requires_lifecycle_approval = (
+            tool.metadata.get("implementation_status") == "not_registered"
+            or tool.metadata.get("activation_status") == "pending_human_approval"
+        )
+        requires_protected_replacement_approval = (
+            existing is not None and tool.protected
+        )
+
+        if requires_lifecycle_approval or requires_protected_replacement_approval:
+            expected_action = (
+                "replace_implementation"
+                if existing is not None
+                else "register_implementation"
+            )
+            if (
+                approval is None
+                or not approval.is_valid_for(tool_name)
+                or not self.approval_manager.is_approved_for(
+                    approval.approval_request_id,
+                    action=expected_action,
+                    target=tool_name,
+                    version=approval.version,
+                    artifact_digest=approval.artifact_digest,
+                )
+            ):
                 raise PermissionError(
-                    "Valid implementation authorization is required before "
-                    f"replacing a protected tool implementation: {tool_name}"
+                    "A matching, durable human approval decision is required "
+                    f"before registering or replacing this implementation: {tool_name}"
                 )
 
         self._implementations[tool_name] = implementation
