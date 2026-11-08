@@ -3,7 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import List, Optional
+
+from app.upgrade.artifact_store import (
+    ArtifactSnapshot,
+    ArtifactStore,
+    artifact_store as default_artifact_store,
+)
 
 from app.tools.registry import ToolRegistry, tool_registry
 from app.upgrade.capability_audit import (
@@ -77,6 +84,7 @@ class UpgradePlan:
     security_gate: Optional[SecurityGateResult] = None
     sandbox_validation: Optional[SandboxValidationResult] = None
     isolated_validation: Optional[IsolatedSandboxResult] = None
+    artifact_snapshot: Optional[ArtifactSnapshot] = None
     automated_tests_passed: bool = False
 
     # Final automated decision state.
@@ -110,6 +118,7 @@ class UpgradeCoordinator:
         isolated_sandbox: Optional[IsolatedSandboxRunner] = None,
         activator: Optional[CapabilityActivator] = None,
         evidence_verifier: Optional[CapabilityEvidenceVerifier] = None,
+        artifact_store: Optional[ArtifactStore] = None,
     ) -> None:
         self.registry = registry or tool_registry
         self.auditor = auditor or CapabilityAuditor(self.registry)
@@ -123,6 +132,7 @@ class UpgradeCoordinator:
         self.evidence_verifier = (
             evidence_verifier or capability_evidence_verifier
         )
+        self.artifact_store = artifact_store or default_artifact_store
 
     def plan_upgrade(
         self,
@@ -385,6 +395,27 @@ class UpgradeCoordinator:
                     return plan
 
                 plan.automated_tests_passed = True
+
+                # Preserve the exact tested artifact before registering its
+                # version. A persistence failure is a quarantine decision.
+                try:
+                    plan.artifact_snapshot = self.artifact_store.snapshot(
+                        capability,
+                        proposed_version,
+                        Path(artifact_dir),
+                    )
+                except (OSError, ValueError) as exc:
+                    plan.decision = "quarantine"
+                    plan.status = "quarantined"
+                    plan.quarantined = True
+                    plan.reasons.append(
+                        f"Durable artifact snapshot failed: {exc}"
+                    )
+                    plan.message = (
+                        f"Upgrade candidate '{discovery.name}' was quarantined "
+                        "because its tested artifact could not be stored safely."
+                    )
+                    return plan
             else:
                 plan.automated_tests_passed = False
 
@@ -408,6 +439,12 @@ class UpgradeCoordinator:
                         else "No executable artifact was supplied; isolated execution tests remain pending."
                     ),
                     "Human approval and a separately registered executable implementation are still required.",
+                    (
+                        "Durable artifact snapshot SHA-256: "
+                        f"{plan.artifact_snapshot.digest}."
+                        if plan.artifact_snapshot
+                        else "No executable artifact snapshot was supplied."
+                    ),
                     "No untrusted code was executed.",
                 ],
             )
@@ -474,6 +511,10 @@ class UpgradeCoordinator:
         )
 
         return plan
+
+    def prepare_rollback(self, capability: str, version: str):
+        """Prepare a verified rollback copy; never activate it automatically."""
+        return self.artifact_store.prepare_rollback(capability, version)
 
     @staticmethod
     def _find_discovery(
