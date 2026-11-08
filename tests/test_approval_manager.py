@@ -110,13 +110,14 @@ class ApprovalManagerTests(unittest.TestCase):
             decision="approved",
             decided_by="authorized_operator",
             reason="Reviewed.",
+            approver_token="test-approver-secret",
         )
 
         with self.assertRaisesRegex(PermissionError, "already been decided"):
             self.manager.decide(
                 request.request_id,
                 decision="rejected",
-                decided_by="another_operator",
+                decided_by="authorized_operator",
                 reason="Attempted second decision.",
                 approver_token="test-approver-secret",
             )
@@ -137,6 +138,25 @@ class ApprovalManagerTests(unittest.TestCase):
                 decision="approved",
                 decided_by="authorized_operator",
                 reason=" ",
+                approver_token="test-approver-secret",
+            )
+
+    def test_invalid_approver_token_or_identity_is_rejected(self):
+        request = self._request()
+        with self.assertRaisesRegex(PermissionError, "authentication failed"):
+            self.manager.decide(
+                request.request_id,
+                decision="approved",
+                decided_by="authorized_operator",
+                reason="Attempted without the secret.",
+                approver_token="wrong-secret",
+            )
+        with self.assertRaisesRegex(PermissionError, "identity is not authorized"):
+            self.manager.decide(
+                request.request_id,
+                decision="approved",
+                decided_by="different_operator",
+                reason="Attempted as a different operator.",
                 approver_token="test-approver-secret",
             )
 
@@ -162,10 +182,10 @@ class ApprovalManagerTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "ledger is invalid"):
             ApprovalManager(
-            self.path,
-            approver_token="test-approver-secret",
-            approver_id="authorized_operator",
-        )
+                self.path,
+                approver_token="test-approver-secret",
+                approver_id="authorized_operator",
+            )
 
 
 if __name__ == "__main__":
