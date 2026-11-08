@@ -30,6 +30,7 @@ class CapabilityDesign:
     """Structured design proposal, typically produced by a planning model."""
 
     purpose: str
+    solution_name: str = ""
     inputs: List[ContractField] = field(default_factory=list)
     outputs: List[ContractField] = field(default_factory=list)
     dependencies: List[str] = field(default_factory=list)
@@ -48,6 +49,8 @@ class CapabilitySpecification:
     capability: str
     solution_name: str
     purpose: str
+    required_functions: List[str] = field(default_factory=list)
+    constraints: List[str] = field(default_factory=list)
     inputs: List[ContractField] = field(default_factory=list)
     outputs: List[ContractField] = field(default_factory=list)
     dependencies: List[str] = field(default_factory=list)
@@ -92,6 +95,14 @@ class CapabilitySpecificationBuilder:
 
         if not design.purpose.strip():
             errors.append("A concrete capability purpose is required.")
+        if design.solution_name and design.solution_name.strip() != discovery.name:
+            errors.append("Capability design is bound to a different researched solution.")
+        if not request.required_functions:
+            errors.append("At least one required function must be specified.")
+        if any(not item.strip() for item in request.required_functions):
+            errors.append("Required function names cannot be empty.")
+        if any(not item.strip() for item in request.constraints):
+            errors.append("Constraint entries cannot be empty.")
 
         for label, fields in (("input", design.inputs), ("output", design.outputs)):
             if not fields:
@@ -149,11 +160,22 @@ class CapabilitySpecificationBuilder:
             errors.append("A rollback strategy is required.")
         if not design.evidence_sources:
             errors.append("At least one independent research evidence source is required.")
+        for source in design.evidence_sources:
+            parsed_source = urlsplit(source.strip())
+            if (
+                parsed_source.scheme != "https"
+                or not parsed_source.hostname
+                or parsed_source.username
+                or parsed_source.password
+            ):
+                errors.append(f"Evidence source must be an HTTPS URL: {source!r}.")
 
         return CapabilitySpecification(
             capability=capability,
             solution_name=discovery.name,
             purpose=design.purpose.strip(),
+            required_functions=list(request.required_functions),
+            constraints=list(request.constraints),
             inputs=list(design.inputs),
             outputs=list(design.outputs),
             dependencies=list(design.dependencies),
