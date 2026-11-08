@@ -25,24 +25,27 @@ from app.upgrade.artifact_store import (
 
 
 _BOOTSTRAP = r"""
+import contextlib
 import importlib.util
 import json
 import sys
 
-spec = importlib.util.spec_from_file_location(
-    "_auto_engine_approved_capability",
-    "/workspace/auto_engine_entrypoint.py",
-)
-if spec is None or spec.loader is None:
-    raise RuntimeError("Capability entrypoint is unavailable.")
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
-handler = getattr(module, "handle", None)
-if not callable(handler):
-    raise RuntimeError("Capability entrypoint must expose handle(**kwargs).")
-request = json.load(sys.stdin)
-result = handler(**request.get("kwargs", {}))
-json.dump({"ok": True, "result": result}, sys.stdout, ensure_ascii=False)
+response_stream = sys.stdout
+with contextlib.redirect_stdout(sys.stderr):
+    spec = importlib.util.spec_from_file_location(
+        "_auto_engine_approved_capability",
+        "/workspace/auto_engine_entrypoint.py",
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Capability entrypoint is unavailable.")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    handler = getattr(module, "handle", None)
+    if not callable(handler):
+        raise RuntimeError("Capability entrypoint must expose handle(**kwargs).")
+    request = json.load(sys.stdin)
+    result = handler(**request.get("kwargs", {}))
+json.dump({"ok": True, "result": result}, response_stream, ensure_ascii=False)
 """
 
 
@@ -145,6 +148,7 @@ class SandboxedArtifactImplementation:
         command = [
             docker,
             "run",
+            "-i",
             "--rm",
             "--pull=never",
             "--network=none",
