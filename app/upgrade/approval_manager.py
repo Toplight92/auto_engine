@@ -1,0 +1,272 @@
+"""Durable approval requests and decisions for capability lifecycle actions.
+
+This ledger records scoped human decisions and prevents replay or mutation of
+completed requests. It is not an identity provider: callers must authenticate
+the approver before invoking decide().
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+import threading
+import uuid
+from typing import Dict, List, Optional
+
+
+@dataclass(frozen=True)
+class ApprovalRequest:
+    request_id: str
+    action: str
+    target: str
+    version: str
+    artifact_digest: str
+    requested_by: str
+    requested_at: str
+    expires_at: str
+    status: str = "pending"
+    decided_by: Optional[str] = None
+    decided_at: Optional[str] = None
+    decision_reason: str = ""
+
+
+class ApprovalManager:
+    """Persist immutable, digest-bound approval requests and human decisions."""
+
+    name = "approval_manager"
+    SCHEMA_VERSION = 1
+    ALLOWED_ACTIONS = {
+        "register_implementation",
+        "replace_implementation",
+        "rollback_implementation",
+    }
+    DIGEST_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+
+    def __init__(
+        self,
+        storage_path: Optional[Path] = None,
+        *,
+        request_ttl_hours: int = 24,
+    ) -> None:
+        if request_ttl_hours < 1 or request_ttl_hours > 168:
+            raise ValueError("Approval request lifetime must be between 1 and 168 hours.")
+
+        self.storage_path = (
+            Path(storage_path).expanduser()
+            if storage_path is not None
+            else Path(__file__).resolve().parents[2]
+            / "runtime"
+            / "upgrade_approvals.json"
+        )
+        if self.storage_path.is_symlink() or self.storage_path.parent.is_symlink():
+            raise ValueError("Approval ledger path must not be a symbolic link.")
+        self.request_ttl = timedelta(hours=request_ttl_hours)
+        self._lock = threading.RLock()
+        self._requests: Dict[str, ApprovalRequest] = {}
+        self._load()
+
+    @staticmethod
+    def _required(value: str, label: str) -> str:
+        normalized = str(value).strip()
+        if not normalized:
+            raise ValueError(f"{label} cannot be empty.")
+        if len(normalized) > 256:
+            raise ValueError(f"{label} is too long.")
+        return normalized
+
+    def _load(self) -> None:
+        if not self.storage_path.exists():
+            return
+        try:
+            payload = json.loads(self.storage_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError("Persisted approval ledger is invalid.") from exc
+
+        if (
+            not isinstance(payload, dict)
+            or payload.get("schema_version") != self.SCHEMA_VERSION
+            or not isinstance(payload.get("requests"), list)
+        ):
+            raise ValueError("Unsupported approval ledger format.")
+
+        loaded: Dict[str, ApprovalRequest] = {}
+        for item in payload["requests"]:
+            if not isinstance(item, dict):
+                raise ValueError("Approval ledger contains an invalid record.")
+            try:
+                record = ApprovalRequest(**item)
+            except TypeError as exc:
+                raise ValueError("Approval ledger record schema is invalid.") from exc
+            if record.request_id in loaded:
+                raise ValueError("Approval ledger contains duplicate request IDs.")
+            if record.action not in self.ALLOWED_ACTIONS:
+                raise ValueError("Approval ledger contains an unsupported action.")
+            if record.status not in {"pending", "approved", "rejected", "expired"}:
+                raise ValueError("Approval ledger contains an invalid status.")
+            if not self.DIGEST_PATTERN.fullmatch(record.artifact_digest):
+                raise ValueError("Approval ledger contains an invalid artifact digest.")
+            loaded[record.request_id] = record
+        self._requests = loaded
+
+    def _persist(self) -> None:
+        path = self.storage_path
+        if path.is_symlink() or path.parent.is_symlink():
+            raise ValueError("Approval ledger path must not traverse symbolic links.")
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+        payload = {
+            "schema_version": self.SCHEMA_VERSION,
+            "requests": [
+                asdict(record)
+                for record in sorted(
+                    self._requests.values(),
+                    key=lambda item: item.requested_at,
+                )
+            ],
+        }
+        temporary_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=path.parent,
+                prefix=".approvals-",
+                suffix=".tmp",
+                delete=False,
+            ) as handle:
+                temporary_path = Path(handle.name)
+                json.dump(payload, handle, indent=2, ensure_ascii=False)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(temporary_path, 0o600)
+            os.replace(temporary_path, path)
+        finally:
+            if temporary_path is not None and temporary_path.exists():
+                temporary_path.unlink(missing_ok=True)
+
+    def create_request(
+        self,
+        *,
+        action: str,
+        target: str,
+        version: str,
+        artifact_digest: str,
+        requested_by: str = "system",
+    ) -> ApprovalRequest:
+        """Create a pending request bound to one exact artifact digest."""
+
+        if action not in self.ALLOWED_ACTIONS:
+            raise ValueError("Unsupported approval action.")
+        if not self.DIGEST_PATTERN.fullmatch(str(artifact_digest)):
+            raise ValueError("A lowercase SHA-256 artifact digest is required.")
+
+        now = datetime.now(timezone.utc)
+        record = ApprovalRequest(
+            request_id=uuid.uuid4().hex,
+            action=action,
+            target=self._required(target, "Approval target"),
+            version=self._required(version, "Artifact version"),
+            artifact_digest=artifact_digest,
+            requested_by=self._required(requested_by, "Requester"),
+            requested_at=now.isoformat(),
+            expires_at=(now + self.request_ttl).isoformat(),
+        )
+        with self._lock:
+            self._requests[record.request_id] = record
+            self._persist()
+        return record
+
+    def decide(
+        self,
+        request_id: str,
+        *,
+        decision: str,
+        decided_by: str,
+        reason: str,
+    ) -> ApprovalRequest:
+        """Record one explicit human decision; pending requests cannot be replayed."""
+
+        normalized_decision = decision.strip().lower()
+        if normalized_decision not in {"approved", "rejected"}:
+            raise ValueError("Decision must be approved or rejected.")
+        actor = self._required(decided_by, "Approver")
+        decision_reason = self._required(reason, "Decision reason")
+
+        with self._lock:
+            current = self._requests.get(request_id)
+            if current is None:
+                raise KeyError("Approval request was not found.")
+            if current.status != "pending":
+                raise PermissionError("Approval request has already been decided.")
+            now = datetime.now(timezone.utc)
+            if now >= datetime.fromisoformat(current.expires_at):
+                expired = ApprovalRequest(
+                    **{
+                        **asdict(current),
+                        "status": "expired",
+                    }
+                )
+                self._requests[request_id] = expired
+                self._persist()
+                raise PermissionError("Approval request has expired.")
+
+            updated = ApprovalRequest(
+                **{
+                    **asdict(current),
+                    "status": normalized_decision,
+                    "decided_by": actor,
+                    "decided_at": now.isoformat(),
+                    "decision_reason": decision_reason,
+                }
+            )
+            self._requests[request_id] = updated
+            self._persist()
+            return updated
+
+    def get_request(self, request_id: str) -> Optional[ApprovalRequest]:
+        with self._lock:
+            return self._requests.get(request_id)
+
+    def list_requests(
+        self,
+        *,
+        status: Optional[str] = None,
+    ) -> List[ApprovalRequest]:
+        with self._lock:
+            records = list(self._requests.values())
+        if status is not None:
+            records = [record for record in records if record.status == status]
+        return sorted(records, key=lambda item: item.requested_at)
+
+    def is_approved_for(
+        self,
+        request_id: str,
+        *,
+        action: str,
+        target: str,
+        version: str,
+        artifact_digest: str,
+    ) -> bool:
+        """Check a completed decision against its exact requested scope."""
+
+        record = self.get_request(request_id)
+        if record is None or record.status != "approved":
+            return False
+        if datetime.now(timezone.utc) >= datetime.fromisoformat(record.expires_at):
+            return False
+        return (
+            record.action == action
+            and record.target == target
+            and record.version == version
+            and record.artifact_digest == artifact_digest
+            and bool(record.decided_by)
+            and bool(record.decided_at)
+        )
+
+
+approval_manager = ApprovalManager()
