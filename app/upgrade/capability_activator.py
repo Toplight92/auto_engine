@@ -144,7 +144,7 @@ class CapabilityActivator:
             implementation_ready=False,
             message=(
                 f"Capability '{normalized_capability}' was registered as "
-                f"'{tool_name}'. No executable implementation is attached."
+                f"'{tool_name}' in a disabled, approval-gated state. No executable implementation is attached."
             ),
         )
 
