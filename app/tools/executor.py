@@ -167,6 +167,7 @@ class ToolExecutor:
                     target=tool_name,
                     version=approval.version,
                     artifact_digest=approval.artifact_digest,
+                    approved_by=approval.approved_by,
                 )
             ):
                 raise PermissionError(
