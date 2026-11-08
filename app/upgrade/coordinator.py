@@ -32,6 +32,11 @@ from app.upgrade.sandbox_validator import (
     SandboxValidator,
     sandbox_validator,
 )
+from app.upgrade.isolated_sandbox import (
+    IsolatedSandboxResult,
+    IsolatedSandboxRunner,
+    isolated_sandbox_runner,
+)
 from app.upgrade.version_manager import (
     CapabilityVersion,
     VersionManager,
@@ -71,6 +76,7 @@ class UpgradePlan:
     # Automated security pipeline results.
     security_gate: Optional[SecurityGateResult] = None
     sandbox_validation: Optional[SandboxValidationResult] = None
+    isolated_validation: Optional[IsolatedSandboxResult] = None
     automated_tests_passed: bool = False
 
     # Final automated decision state.
@@ -101,6 +107,7 @@ class UpgradeCoordinator:
         versions: Optional[VersionManager] = None,
         security_gate: Optional[AutomatedUpgradeGate] = None,
         sandbox: Optional[SandboxValidator] = None,
+        isolated_sandbox: Optional[IsolatedSandboxRunner] = None,
         activator: Optional[CapabilityActivator] = None,
         evidence_verifier: Optional[CapabilityEvidenceVerifier] = None,
     ) -> None:
@@ -111,6 +118,7 @@ class UpgradeCoordinator:
         self.versions = versions or version_manager
         self.security_gate = security_gate or automated_upgrade_gate
         self.sandbox = sandbox or sandbox_validator
+        self.isolated_sandbox = isolated_sandbox or isolated_sandbox_runner
         self.activator = activator or CapabilityActivator(self.registry)
         self.evidence_verifier = (
             evidence_verifier or capability_evidence_verifier
@@ -124,6 +132,8 @@ class UpgradeCoordinator:
         required_functions: Optional[List[str]] = None,
         constraints: Optional[List[str]] = None,
         proposed_version: str = "0.1.0",
+        artifact_dir: Optional[str] = None,
+        sandbox_image: Optional[str] = None,
         verification_evidence: Optional[
             CapabilityVerificationEvidence
         ] = None,
@@ -319,8 +329,22 @@ class UpgradeCoordinator:
 
                 continue
 
+            if bool(artifact_dir) != bool(sandbox_image):
+                plan.decision = "quarantine"
+                plan.status = "quarantined"
+                plan.quarantined = True
+                plan.reasons.append(
+                    "Executable artifact validation requires both an artifact directory and a digest-pinned sandbox image."
+                )
+                plan.message = (
+                    f"Upgrade candidate '{discovery.name}' was quarantined "
+                    "because isolated validation was not fully configured."
+                )
+                return plan
+
             sandbox_result = self.sandbox.validate(
                 target=discovery.name,
+                artifact_path=artifact_dir,
             )
 
             plan.sandbox_validation = sandbox_result
@@ -339,12 +363,31 @@ class UpgradeCoordinator:
                 )
                 return plan
 
-            # The current sandbox is a static/pre-activation validator.
-            # It intentionally does not execute untrusted code.
-            #
-            # Static validation is NOT functional testing. Do not represent
-            # sandbox success as automated tests having passed.
-            plan.automated_tests_passed = False
+            # Executable artifacts must pass the isolated Docker test runner.
+            # Metadata-only provider proposals have no executable artifact;
+            # they remain disabled and must not be represented as tested.
+            if artifact_dir and sandbox_image:
+                isolated_result = self.isolated_sandbox.run_tests(
+                    artifact_dir,
+                    image=sandbox_image,
+                )
+                plan.isolated_validation = isolated_result
+
+                if not isolated_result.passed:
+                    plan.decision = "quarantine"
+                    plan.status = "quarantined"
+                    plan.quarantined = True
+                    plan.reasons.append(isolated_result.reason)
+                    plan.message = (
+                        f"Upgrade candidate '{discovery.name}' was quarantined "
+                        "because isolated execution tests did not pass."
+                    )
+                    return plan
+
+                plan.automated_tests_passed = True
+            else:
+                plan.automated_tests_passed = False
+
             plan.selected_solution = candidate.solution_name
 
             # -----------------------------------------------------------
@@ -358,8 +401,13 @@ class UpgradeCoordinator:
                 notes=[
                     "Created by UpgradeCoordinator.",
                     "Automated security gate passed.",
-                    "Sandbox pre-activation validation passed.",
-                    "Human approval and a tested executable implementation are still required.",
+                    "Static analysis and malware scanning passed.",
+                    (
+                        "Isolated execution tests passed."
+                        if plan.automated_tests_passed
+                        else "No executable artifact was supplied; isolated execution tests remain pending."
+                    ),
+                    "Human approval and a separately registered executable implementation are still required.",
                     "No untrusted code was executed.",
                 ],
             )
@@ -388,8 +436,12 @@ class UpgradeCoordinator:
                 "Security-verified capability was registered in the controlled tool registry."
             )
             plan.reasons.append(
-                "Executable implementation is not registered; functional testing is pending."
+                "Executable implementation is not registered."
             )
+            if not plan.automated_tests_passed:
+                plan.reasons.append(
+                    "Functional and isolated execution testing remain pending because no executable artifact was supplied."
+                )
             plan.reasons.append(
                 "Capability remains disabled until explicit human approval and implementation readiness are established."
             )
@@ -398,8 +450,8 @@ class UpgradeCoordinator:
                 f"Upgrade security verification completed for '{capability}'. "
                 f"Selected solution: {candidate.solution_name}. "
                 f"Version {proposed_version} is security_verified and "
-                "the capability remains disabled. Explicit human approval, "
-                "an executable implementation, and functional testing are still required."
+                "the capability remains disabled. Explicit human approval and "
+                "separate executable implementation registration are still required."
             )
 
             return plan
