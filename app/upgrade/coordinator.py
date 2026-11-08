@@ -429,6 +429,16 @@ class UpgradeCoordinator:
                 proposed_version,
                 status="security_verified",
                 source=candidate.solution_name,
+                artifact_digest=(
+                    plan.artifact_snapshot.digest
+                    if plan.artifact_snapshot
+                    else None
+                ),
+                artifact_path=(
+                    plan.artifact_snapshot.path
+                    if plan.artifact_snapshot
+                    else None
+                ),
                 notes=[
                     "Created by UpgradeCoordinator.",
                     "Automated security gate passed.",
