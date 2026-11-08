@@ -488,26 +488,35 @@ class UpgradeCoordinator:
             # tested artifact. Metadata-only proposals cannot be approved as
             # executable implementations.
             if plan.artifact_snapshot is not None:
-                plan.approval_request = self.approvals.create_request(
-                    action="register_implementation",
-                    target=activation.tool_name,
-                    version=proposed_version,
-                    artifact_digest=plan.artifact_snapshot.digest,
-                    requested_by="upgrade_coordinator",
-                )
-                registered_tool = self.registry.get(activation.tool_name)
-                if registered_tool is not None:
-                    registered_tool.metadata["approval_request_id"] = (
-                        plan.approval_request.request_id
+                try:
+                    plan.approval_request = self.approvals.create_request(
+                        action="register_implementation",
+                        target=activation.tool_name,
+                        version=proposed_version,
+                        artifact_digest=plan.artifact_snapshot.digest,
+                        requested_by="upgrade_coordinator",
                     )
-                    registered_tool.metadata["artifact_digest"] = (
-                        plan.artifact_snapshot.digest
+                except PermissionError as exc:
+                    # Keep the proposal registered but disabled. An operator
+                    # credential must be configured before an approval request
+                    # can be created or any implementation can be attached.
+                    plan.reasons.append(
+                        f"Human approval request unavailable: {exc}"
                     )
-                    registered_tool.metadata["artifact_capability"] = capability
-                    registered_tool.metadata["artifact_version"] = proposed_version
-                    registered_tool.metadata["artifact_path"] = (
-                        plan.artifact_snapshot.path
-                    )
+                if plan.approval_request is not None:
+                    registered_tool = self.registry.get(activation.tool_name)
+                    if registered_tool is not None:
+                        registered_tool.metadata["approval_request_id"] = (
+                            plan.approval_request.request_id
+                        )
+                        registered_tool.metadata["artifact_digest"] = (
+                            plan.artifact_snapshot.digest
+                        )
+                        registered_tool.metadata["artifact_capability"] = capability
+                        registered_tool.metadata["artifact_version"] = proposed_version
+                        registered_tool.metadata["artifact_path"] = (
+                            plan.artifact_snapshot.path
+                        )
 
             plan.reasons.append(
                 "All deterministic pre-activation security checks passed."
