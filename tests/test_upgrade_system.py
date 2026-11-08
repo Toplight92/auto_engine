@@ -145,7 +145,7 @@ class UpgradeSystemTests(unittest.TestCase):
         mock_run.return_value = SimpleNamespace(returncode=0, stdout="", stderr="")
         result = self.sandbox.validate(
             target="safe_test_artifact",
-            source_text="def hello():\\n    return 'hello'\\n",
+            source_text="def hello():\n    return 'hello'\n",
         )
 
         self.assertTrue(result.safe)
@@ -159,7 +159,7 @@ class UpgradeSystemTests(unittest.TestCase):
 
         result = self.sandbox.validate(
             target="unscanned_artifact",
-            source_text="def hello():\\n    return 'hello'\\n",
+            source_text="def hello():\n    return 'hello'\n",
         )
 
         self.assertFalse(result.safe)
@@ -174,7 +174,7 @@ class UpgradeSystemTests(unittest.TestCase):
         mock_run.return_value = SimpleNamespace(returncode=1, stdout="FOUND", stderr="")
         result = self.sandbox.validate(
             target="detected_artifact",
-            source_text="def hello():\\n    return 'hello'\\n",
+            source_text="def hello():\n    return 'hello'\n",
         )
 
         self.assertFalse(result.safe)
