@@ -19,6 +19,7 @@ class CapabilityResearchRequest:
     project_context: str = ""
     required_functions: List[str] = field(default_factory=list)
     constraints: List[str] = field(default_factory=list)
+    research_evidence: Optional[CapabilityResearchEvidence] = None
 
 
 @dataclass
@@ -112,6 +113,8 @@ class CapabilityResearcher:
                 "No live documentation research provider is configured; "
                 "candidate descriptions are unverified discovery hints only."
             ]
+
+        request.research_evidence = evidence
 
         recommendations = []
 
