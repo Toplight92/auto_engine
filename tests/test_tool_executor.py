@@ -318,7 +318,11 @@ class ToolExecutorTests(unittest.TestCase):
         )
 
         with tempfile.TemporaryDirectory() as temp_dir:
-            approvals = ApprovalManager(Path(temp_dir) / "approvals.json")
+            approvals = ApprovalManager(
+                Path(temp_dir) / "approvals.json",
+                approver_token="test-approver-secret",
+                approver_id="admin",
+            )
             request = approvals.create_request(
                 action="replace_implementation",
                 target="test_tool",
@@ -331,6 +335,7 @@ class ToolExecutorTests(unittest.TestCase):
                 decision="approved",
                 decided_by="admin",
                 reason="Authorized implementation replacement.",
+                approver_token="test-approver-secret",
             )
             executor = ToolExecutor(
                 registry=self.registry,
