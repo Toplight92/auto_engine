@@ -558,13 +558,15 @@ class UpgradeCoordinator:
         decision: str,
         decided_by: str,
         reason: str,
+        approver_token: str,
     ) -> ApprovalRequest:
-        """Record a human decision after the caller authenticates the approver."""
+        """Record a decision after configured-operator authentication."""
         return self.approvals.decide(
             request_id,
             decision=decision,
             decided_by=decided_by,
             reason=reason,
+            approver_token=approver_token,
         )
 
     @staticmethod
