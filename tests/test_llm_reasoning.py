@@ -2,6 +2,8 @@ import unittest
 
 from app.core.llm_reasoning import LLMReasoning
 from app.tools.executor import ToolExecutionResult
+from app.upgrade.researcher import CapabilityDiscovery, CapabilityResearchRequest
+from app.upgrade.evidence_verifier import CapabilityVerificationResult
 
 
 class FakeExecutor:
@@ -84,6 +86,95 @@ class LLMReasoningTests(unittest.TestCase):
             ["external_read", "external_write"],
         )
         self.assertEqual(len(executor.calls), 1)
+
+    def test_capability_design_is_built_from_verified_research(self):
+        executor = FakeExecutor(
+            ToolExecutionResult(
+                success=True,
+                tool_name="llm",
+                output={
+                    "success": True,
+                    "content": (
+                        '{"purpose":"Analyze an authorized profile.",'
+                        '"inputs":[{"name":"profile_id","data_type":"string",'
+                        '"description":"Profile identifier.","required":true}],'
+                        '"outputs":[{"name":"summary","data_type":"object",'
+                        '"description":"Profile analysis result."}],'
+                        '"dependencies":[],"permissions":["external_read"],'
+                        '"external_domains":["api.linkedin.com"],'
+                        '"approval_conditions":["User authorizes account read access."],'
+                        '"acceptance_tests":["Reject unauthorized profile reads."],'
+                        '"rollback_strategy":"Disable integration and revoke access.",'
+                        '"constraints":[]}'
+                    ),
+                },
+            )
+        )
+        reasoning = LLMReasoning(executor=executor)
+        request = CapabilityResearchRequest(
+            capability="linkedin_profile_analysis",
+            required_functions=["read_profile"],
+        )
+        discovery = CapabilityDiscovery(
+            name="linkedin_official_integration",
+            solution_type="external_platform",
+            description="LinkedIn integration candidate.",
+            capabilities=["linkedin_profile_analysis"],
+            integration_methods=["Official API"],
+            requires_external_service=True,
+        )
+        verification = CapabilityVerificationResult(
+            solution_name=discovery.name,
+            capability=request.capability,
+            provenance_verified=True,
+            security_metadata_verified=True,
+            integration_method_verified=True,
+            provider_identity_verified=True,
+            verified=True,
+            source="https://learn.microsoft.com/linkedin/",
+            notes=["Verified independently."],
+        )
+
+        design = reasoning.design_capability(request, discovery, verification)
+
+        self.assertIsNotNone(design)
+        self.assertEqual(design.solution_name, discovery.name)
+        self.assertEqual(design.permissions, ["external_read"])
+        self.assertEqual(design.evidence_sources, [verification.source])
+        self.assertEqual(len(design.inputs), 1)
+        self.assertEqual([call[0] for call in executor.calls], ["llm"])
+
+    def test_capability_design_refuses_unverified_research(self):
+        executor = FakeExecutor(
+            ToolExecutionResult(
+                success=True,
+                tool_name="llm",
+                output={"success": True, "content": "{}"},
+            )
+        )
+        reasoning = LLMReasoning(executor=executor)
+        request = CapabilityResearchRequest(capability="new_capability")
+        discovery = CapabilityDiscovery(
+            name="candidate",
+            solution_type="internal",
+            description="Candidate.",
+            capabilities=["new_capability"],
+        )
+        verification = CapabilityVerificationResult(
+            solution_name="candidate",
+            capability="new_capability",
+            provenance_verified=False,
+            security_metadata_verified=False,
+            integration_method_verified=False,
+            provider_identity_verified=False,
+            verified=False,
+            source="",
+        )
+
+        self.assertIsNone(
+            reasoning.design_capability(request, discovery, verification)
+        )
+        self.assertEqual(executor.calls, [])
 
     def test_invalid_json_is_rejected(self):
         executor = FakeExecutor(
