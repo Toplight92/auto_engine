@@ -7,6 +7,8 @@ from app.upgrade.research_provider import (
     CapabilityResearchProvider,
     ResearchSearchHit,
     RetrievedPage,
+    _SearchResultParser,
+    _PageTextParser,
 )
 
 
@@ -101,6 +103,28 @@ class CapabilityResearchProviderTests(unittest.TestCase):
         provider = self.provider([], {})
         with self.assertRaises(ValueError):
             provider.research("  ")
+
+    def test_search_parser_extracts_real_destination_not_search_redirect(self):
+        parser = _SearchResultParser()
+        parser.feed(
+            '<a class="result__a" href="//duckduckgo.com/l/?uddg='
+            'https%3A%2F%2Fdocs.example.com%2Foauth">OAuth docs</a>'
+        )
+        self.assertEqual(
+            parser.results[0].url,
+            "https://docs.example.com/oauth",
+        )
+
+    def test_page_parser_excludes_script_and_style_content(self):
+        parser = _PageTextParser()
+        parser.feed(
+            '<html><style>hidden style</style><body>Visible docs'
+            '<script>secret script</script></body></html>'
+        )
+        text = " ".join(parser.parts)
+        self.assertIn("Visible docs", text)
+        self.assertNotIn("hidden style", text)
+        self.assertNotIn("secret script", text)
 
 
 if __name__ == "__main__":
