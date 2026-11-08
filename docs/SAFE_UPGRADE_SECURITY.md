@@ -40,3 +40,12 @@ A missing image, Docker failure, timeout, or failing test keeps the artifact qua
 Passing static checks, ClamAV, and isolated tests does **not** activate an upgrade. The capability remains disabled until a human approval workflow and a separately registered executable implementation are in place.
 
 The current system does not yet provide a complete generated-code lifecycle, durable artifact snapshots, or automatic rollback to a previous executable version. Production deployment remains disabled. Do not treat a registered proposal as an executable integration.
+
+
+## Durable artifact versions and rollback preparation
+
+Executable artifacts that pass static inspection, ClamAV, and isolated tests are copied into the local runtime artifact store before their capability version is registered. The default store is `runtime/upgrade_artifacts/`; this directory is local runtime state and must not be committed to source control.
+
+Each immutable snapshot includes a manifest with the capability name, version, creation time, file inventory, per-file SHA-256 hashes, total size, and a digest over the canonical file inventory. The store rejects unsafe capability/version path components, symbolic links, non-regular files, oversized files, excessive file counts, and artifacts that change while being copied. A version cannot be overwritten with different content. Snapshot verification rechecks every file and rejects missing, unexpected, or modified content.
+
+A rollback request first verifies the selected snapshot and creates a separate staging copy. The request is recorded as `pending_human_approval`. This operation does not replace a live implementation, enable a capability, or bypass the approval boundary. Promotion of a staged rollback remains unavailable until the explicit approval and implementation lifecycle is completed.
