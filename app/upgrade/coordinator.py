@@ -130,11 +130,12 @@ class UpgradeCoordinator:
     ) -> UpgradePlan:
         """Run the automated capability upgrade security pipeline.
 
-        No human approval is required.
+        Automated checks do not constitute human approval.
 
         The coordinator does not install packages, execute downloaded code,
-        or activate an unregistered implementation. Failed security checks
-        are quarantined.
+        or activate an unregistered implementation. Capability proposals remain
+        disabled until a human approves them and an executable implementation
+        is separately registered and tested. Failed security checks are quarantined.
         """
 
         capability = capability.strip().lower()
@@ -358,7 +359,7 @@ class UpgradeCoordinator:
                     "Created by UpgradeCoordinator.",
                     "Automated security gate passed.",
                     "Sandbox pre-activation validation passed.",
-                    "No human approval is required.",
+                    "Human approval and a tested executable implementation are still required.",
                     "No untrusted code was executed.",
                 ],
             )
@@ -389,13 +390,16 @@ class UpgradeCoordinator:
             plan.reasons.append(
                 "Executable implementation is not registered; functional testing is pending."
             )
+            plan.reasons.append(
+                "Capability remains disabled until explicit human approval and implementation readiness are established."
+            )
 
             plan.message = (
                 f"Upgrade security verification completed for '{capability}'. "
                 f"Selected solution: {candidate.solution_name}. "
                 f"Version {proposed_version} is security_verified and "
-                "the capability is registered, but execution remains unavailable "
-                "until an implementation is attached and functionally tested."
+                "the capability remains disabled. Explicit human approval, "
+                "an executable implementation, and functional testing are still required."
             )
 
             return plan
