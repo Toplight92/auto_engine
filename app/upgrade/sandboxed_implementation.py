@@ -296,9 +296,13 @@ class SandboxedArtifactImplementation:
         if image_check.returncode != 0:
             raise RuntimeError("The pinned capability runtime image is not available locally.")
 
+        # Registration approval authorizes attaching an artifact, not
+        # external writes. Only the distinct per-execution ToolApproval type
+        # may authorize write requests through the host broker.
+        from app.tools.executor import ToolApproval
+
         write_authorized = bool(
-            execution_approval
-            and callable(getattr(execution_approval, "is_valid_for", None))
+            isinstance(execution_approval, ToolApproval)
             and execution_approval.is_valid_for(self.tool_name)
         )
         broker_context = self._start_broker_server(
