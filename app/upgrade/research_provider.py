@@ -205,7 +205,10 @@ class CapabilityResearchProvider:
             domains.add(final_host)
             answered_queries.update(hit_queries.get(hit.url, set()))
 
-        questions_answered = sorted(answered_queries)
+        questions_answered = [
+            query for query in normalized_queries
+            if query in answered_queries
+        ]
         unresolved = [
             query for query in normalized_queries
             if query not in answered_queries
