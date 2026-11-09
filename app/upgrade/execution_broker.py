@@ -54,6 +54,8 @@ class CapabilityExecutionBroker:
         allowed_endpoints: List[str],
         permissions: List[str],
         credential_refs: Optional[List[str]] = None,
+        credential_headers: Optional[Dict[str, str]] = None,
+        credential_prefixes: Optional[Dict[str, str]] = None,
         credential_provider: Optional[Callable[[str], Optional[str]]] = None,
         connection_factory: Optional[Callable[..., Any]] = None,
         timeout_seconds: int = 12,
@@ -123,6 +125,41 @@ class CapabilityExecutionBroker:
         self.credential_refs = set(credential_refs or [])
         if any(not self.ALIAS_PATTERN.fullmatch(item) for item in self.credential_refs):
             raise ValueError("Credential references must be safe aliases.")
+
+        blocked_credential_headers = {
+            "cookie", "set-cookie", "host", "proxy-authorization",
+            "connection", "content-length", "transfer-encoding",
+            "proxy-connection", "upgrade", "te", "trailer",
+        }
+        self.credential_headers: Dict[str, str] = {}
+        used_headers = set()
+        for alias, header_name in (credential_headers or {}).items():
+            normalized_alias = str(alias).strip().lower()
+            candidate_header = str(header_name).strip()
+            normalized_header = candidate_header.lower()
+            if (
+                normalized_alias not in self.credential_refs
+                or not re.fullmatch(r"[A-Za-z][A-Za-z0-9-]{0,63}", candidate_header)
+                or normalized_header in blocked_credential_headers
+                or normalized_header in used_headers
+            ):
+                raise ValueError("Credential header mappings must reference declared aliases and safe unique headers.")
+            self.credential_headers[normalized_alias] = candidate_header
+            used_headers.add(normalized_header)
+
+        self.credential_prefixes: Dict[str, str] = {}
+        for alias, prefix in (credential_prefixes or {}).items():
+            normalized_alias = str(alias).strip().lower()
+            if (
+                normalized_alias not in self.credential_refs
+                or not isinstance(prefix, str)
+                or len(prefix) > 64
+                or "\r" in prefix
+                or "\n" in prefix
+            ):
+                raise ValueError("Credential prefixes must be bounded and reference declared aliases.")
+            self.credential_prefixes[normalized_alias] = prefix
+
         self.credential_provider = credential_provider or self._environment_credential
         self.connection_factory = connection_factory or _PinnedHTTPSConnection
         self.timeout_seconds = timeout_seconds
@@ -226,7 +263,10 @@ class CapabilityExecutionBroker:
             token = self.credential_provider(credential_ref)
             if not isinstance(token, str) or not token.strip():
                 raise PermissionError("The configured credential is unavailable.")
-            headers["Authorization"] = "Bearer " + token.strip()
+            header_name = self.credential_headers.get(credential_ref, "Authorization")
+            default_prefix = "Bearer " if header_name.lower() == "authorization" else ""
+            prefix = self.credential_prefixes.get(credential_ref, default_prefix)
+            headers[header_name] = prefix + token.strip()
 
         body = params.get("body")
         if body is None:
