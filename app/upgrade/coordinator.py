@@ -69,6 +69,10 @@ from app.upgrade.capability_specification import (
     CapabilitySpecificationBuilder,
     capability_specification_builder,
 )
+from app.upgrade.code_generator import (
+    CapabilityCodeGenerator,
+    CapabilityGenerationResult,
+)
 
 
 @dataclass
@@ -96,6 +100,7 @@ class UpgradePlan:
     security_gate: Optional[SecurityGateResult] = None
     sandbox_validation: Optional[SandboxValidationResult] = None
     isolated_validation: Optional[IsolatedSandboxResult] = None
+    generation_result: Optional[CapabilityGenerationResult] = None
     artifact_snapshot: Optional[ArtifactSnapshot] = None
     approval_request: Optional[ApprovalRequest] = None
     automated_tests_passed: bool = False
@@ -134,6 +139,7 @@ class UpgradeCoordinator:
         artifact_store: Optional[ArtifactStore] = None,
         approvals: Optional[ApprovalManager] = None,
         specification_builder: Optional[CapabilitySpecificationBuilder] = None,
+        code_generator: Optional[CapabilityCodeGenerator] = None,
         reasoner: Optional[object] = None,
     ) -> None:
         self.registry = registry or tool_registry
@@ -153,6 +159,7 @@ class UpgradeCoordinator:
         self.specification_builder = (
             specification_builder or capability_specification_builder
         )
+        self.code_generator = code_generator
         self.reasoner = reasoner
 
     def plan_upgrade(
@@ -169,6 +176,8 @@ class UpgradeCoordinator:
             CapabilityVerificationEvidence
         ] = None,
         capability_design: Optional[CapabilityDesign] = None,
+        generate_implementation: bool = False,
+        generated_artifact_dir: Optional[str] = None,
     ) -> UpgradePlan:
         """Run the automated capability upgrade security pipeline.
 
@@ -184,6 +193,18 @@ class UpgradeCoordinator:
 
         if not capability:
             raise ValueError("Capability cannot be empty.")
+        if generate_implementation and artifact_dir:
+            raise ValueError(
+                "Supply either an existing artifact_dir or request generation, not both."
+            )
+        if generate_implementation and not generated_artifact_dir:
+            raise ValueError(
+                "A fresh generated_artifact_dir is required when generation is requested."
+            )
+        if not generate_implementation and generated_artifact_dir:
+            raise ValueError(
+                "generated_artifact_dir requires generate_implementation=True."
+            )
 
         # ---------------------------------------------------------------
         # 1. Capability Audit
@@ -385,6 +406,78 @@ class UpgradeCoordinator:
                     return plan
 
                 continue
+
+            if generate_implementation:
+                if not sandbox_image:
+                    plan.decision = "quarantine"
+                    plan.status = "quarantined"
+                    plan.quarantined = True
+                    plan.reasons.append(
+                        "Generated executable validation requires a digest-pinned sandbox image."
+                    )
+                    plan.message = (
+                        f"Upgrade candidate '{discovery.name}' was quarantined "
+                        "because generated code cannot be tested without a pinned sandbox."
+                    )
+                    return plan
+
+                matching_specification = next(
+                    (
+                        item for item in plan.specifications
+                        if item.capability == capability
+                        and item.solution_name == candidate.solution_name
+                    ),
+                    None,
+                )
+                if (
+                    matching_specification is None
+                    or not matching_specification.ready_for_generation
+                ):
+                    plan.decision = "quarantine"
+                    plan.status = "quarantined"
+                    plan.quarantined = True
+                    plan.reasons.append(
+                        "Code generation blocked: the selected solution has no complete, independently verified capability contract."
+                    )
+                    plan.message = (
+                        f"Upgrade candidate '{discovery.name}' was quarantined "
+                        "because its capability contract is not generation-ready."
+                    )
+                    return plan
+
+                generator = self.code_generator or CapabilityCodeGenerator()
+                plan.generation_result = generator.generate(
+                    matching_specification,
+                    research_evidence=research.evidence,
+                )
+                if not plan.generation_result.success:
+                    plan.decision = "quarantine"
+                    plan.status = "quarantined"
+                    plan.quarantined = True
+                    plan.reasons.extend(plan.generation_result.errors)
+                    plan.message = (
+                        f"Upgrade candidate '{discovery.name}' was quarantined "
+                        "because contract-driven code generation did not pass validation."
+                    )
+                    return plan
+
+                try:
+                    artifact_dir = generator.write_artifact(
+                        plan.generation_result,
+                        generated_artifact_dir,
+                    )
+                except (OSError, ValueError) as exc:
+                    plan.decision = "quarantine"
+                    plan.status = "quarantined"
+                    plan.quarantined = True
+                    plan.reasons.append(
+                        f"Generated artifact staging failed: {exc}"
+                    )
+                    plan.message = (
+                        f"Upgrade candidate '{discovery.name}' was quarantined "
+                        "because generated source could not be staged safely."
+                    )
+                    return plan
 
             if bool(artifact_dir) != bool(sandbox_image):
                 plan.decision = "quarantine"
