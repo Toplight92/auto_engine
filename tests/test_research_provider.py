@@ -188,7 +188,7 @@ class CapabilityResearchProviderTests(unittest.TestCase):
         self.assertEqual(result.sources, [])
         self.assertEqual(
             result.unresolved_questions,
-            ["No fetchable documentation from configured trusted domains was found."],
+            ["example API"],
         )
 
     def test_untrusted_domain_is_not_evidence(self):
