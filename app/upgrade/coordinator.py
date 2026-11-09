@@ -738,6 +738,41 @@ class UpgradeCoordinator:
 
         return plan
 
+    def register_approved_request(
+        self,
+        request_id: str,
+        *,
+        runtime_image: str,
+        registered_by: str,
+    ) -> SandboxedArtifactImplementation:
+        """Resolve an approved request from the ledger and register its exact snapshot."""
+        record = self.approvals.get_request(request_id)
+        if record is None:
+            raise KeyError("Approval request was not found.")
+        if record.status != "approved" or record.action != "register_implementation":
+            raise PermissionError("Only an approved implementation-registration request can be registered.")
+
+        tool = self.registry.get(record.target)
+        if tool is None:
+            raise PermissionError("The approved target is not present in the tool registry.")
+        metadata = tool.metadata
+        capability = str(metadata.get("artifact_capability") or "")
+        version = str(metadata.get("artifact_version") or "")
+        if (
+            metadata.get("approval_request_id") != request_id
+            or metadata.get("artifact_digest") != record.artifact_digest
+            or version != record.version
+            or f"{capability}_platform" != record.target
+        ):
+            raise PermissionError("The approval record is not bound to the current registered artifact.")
+
+        return self.register_approved_implementation(
+            capability,
+            version=version,
+            runtime_image=runtime_image,
+            registered_by=registered_by,
+        )
+
     def prepare_rollback(self, capability: str, version: str):
         """Prepare a verified rollback copy; never activate it automatically."""
         return self.artifact_store.prepare_rollback(capability, version)
@@ -785,6 +820,11 @@ class UpgradeCoordinator:
             raise ValueError("The approved capability is not registered in the tool catalog.")
 
         metadata = tool.metadata
+        if (
+            metadata.get("implementation_status") == "registered"
+            or self.executor.has_implementation(tool_name)
+        ):
+            raise PermissionError("This capability already has a registered implementation.")
         request_id = str(metadata.get("approval_request_id") or "")
         artifact_digest = str(metadata.get("artifact_digest") or "")
         if (
