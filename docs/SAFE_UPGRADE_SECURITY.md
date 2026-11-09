@@ -81,14 +81,14 @@ Generated containers retain `--network=none`. For contracts with external permis
 
 The broker enforces all of the following:
 
-- HTTPS on port 443 only, with exact verified hostnames and explicit endpoint path prefixes from the capability contract.
+- HTTPS on port 443 only, with exact verified hostnames and exact HTTPS API route templates from the capability contract. Templates may contain named single-segment parameters such as `/v1/files/{file_key}`; wildcards, trailing slashes, query strings, and fragments are rejected.
 - DNS resolution rejects private, loopback, link-local, reserved, multicast, and unspecified addresses; the TCP connection is pinned to the validated public IP while TLS verifies the original hostname.
 - `GET` and `HEAD` require `external_read`. `POST`, `PUT`, `PATCH`, and `DELETE` require `external_write` and a valid per-execution human approval.
 - Redirects are not followed automatically. A redirect target must be submitted as a new request and pass the same host and endpoint checks.
 - Generated code cannot supply Authorization, Cookie, API-key, token, or other authentication headers. Credential aliases in the contract are resolved only by the host from environment variables named `AUTO_ENGINE_CREDENTIAL_<ALIAS>`; the secret is injected into the outbound request and never sent into the container.
 - Request bodies are limited to 64 KB, responses to 1 MB, each invocation to 20 broker requests, and network requests to a bounded timeout.
 
-Credential aliases are identifiers, not secrets. Configure the matching environment variables through the deployment's secret-management mechanism. Never put credential values in prompts, capability contracts, generated files, or source control. A capability must declare exact domains, endpoint prefixes, permission scopes, and any credential aliases before it can be generated and approved.
+Credential aliases are identifiers, not secrets. Configure the matching environment variables through the deployment's secret-management mechanism. Never put credential values in prompts, capability contracts, generated files, or source control. A capability must declare exact domains, endpoint route templates, permission scopes, and any credential aliases before it can be generated and approved.
 
 ## Sandboxed approved implementation runtime
 
