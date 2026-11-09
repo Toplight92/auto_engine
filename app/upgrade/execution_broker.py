@@ -8,7 +8,7 @@ capability contract before opening a pinned connection.
 from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 import os
 import re
 import ssl
@@ -77,6 +77,7 @@ class CapabilityExecutionBroker:
             except (ValueError, UnicodeError):
                 raise ValueError("External endpoint allowlist entry is invalid.")
             endpoint_path = parsed_endpoint.path or "/"
+            decoded_endpoint_path = unquote(endpoint_path)
             if (
                 parsed_endpoint.scheme.lower() != "https"
                 or not endpoint_host
@@ -88,7 +89,9 @@ class CapabilityExecutionBroker:
                 or parsed_endpoint.fragment
                 or not endpoint_path.startswith("/")
                 or endpoint_path.startswith("//")
-                or any(part in {".", ".."} for part in endpoint_path.split("/"))
+                or "\\" in decoded_endpoint_path
+                or any(part in {".", ".."} for part in decoded_endpoint_path.split("/"))
+                or re.search(r"%(?:2e|2f|5c)", endpoint_path, re.IGNORECASE)
                 or "*" in endpoint_path
             ):
                 raise ValueError("External endpoints must be exact HTTPS paths on allowlisted domains.")
@@ -164,10 +167,17 @@ class CapabilityExecutionBroker:
         if port != 443:
             raise PermissionError("Only the standard HTTPS port is permitted.")
         request_path = parsed.path or "/"
+        decoded_request_path = unquote(request_path)
+        if (
+            "\\" in decoded_request_path
+            or any(part in {".", ".."} for part in decoded_request_path.split("/"))
+            or re.search(r"%(?:2e|2f|5c)", request_path, re.IGNORECASE)
+        ):
+            raise PermissionError("The requested API path contains an unsafe path component.")
         allowed_paths = self.allowed_endpoints.get(host, [])
         if not any(
-            request_path == prefix
-            or request_path.startswith(prefix.rstrip("/") + "/")
+            decoded_request_path == prefix
+            or decoded_request_path.startswith(prefix.rstrip("/") + "/")
             for prefix in allowed_paths
         ):
             raise PermissionError("The requested API path is outside the capability endpoint allowlist.")
