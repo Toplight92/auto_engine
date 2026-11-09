@@ -360,6 +360,8 @@ class SafeHttpsFetchAdapter:
                     return None
                 host = parsed.hostname.encode("idna").decode("ascii").lower().rstrip(".")
                 port = parsed.port or 443
+                if port != 443:
+                    return None
                 pinned_ip = self._resolve_public_ip(host, port)
                 connection = self.connection_factory(
                     host,
