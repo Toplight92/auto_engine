@@ -718,15 +718,15 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
 
         generated = {
             "entrypoint_source": (
-                "def normalize_name(value):\\n"
-                "    return value.strip().title()\\n\\n"
-                "def handle(**kwargs):\\n"
-                "    return {'normalized_name': normalize_name(kwargs['name'])}\\n"
+                "def normalize_name(value):\n"
+                "    return value.strip().title()\n\n"
+                "def handle(**kwargs):\n"
+                "    return {'normalized_name': normalize_name(kwargs['name'])}\n"
             ),
             "test_source": (
-                "from auto_engine_entrypoint import handle\\n\\n"
-                "def test_handle_normalizes_name():\\n"
-                "    assert handle(name='ada') == {'normalized_name': 'Ada'}\\n"
+                "from auto_engine_entrypoint import handle\n\n"
+                "def test_handle_normalizes_name():\n"
+                "    assert handle(name='ada') == {'normalized_name': 'Ada'}\n"
             ),
         }
 
