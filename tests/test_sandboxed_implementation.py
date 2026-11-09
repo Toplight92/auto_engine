@@ -1,5 +1,7 @@
 """Tests for running approved artifacts outside the Auto Engine host process."""
 
+import json
+import socket
 import tempfile
 import unittest
 from pathlib import Path
@@ -85,6 +87,70 @@ class SandboxedArtifactImplementationTests(unittest.TestCase):
         self.assertTrue(any("readonly" in item for item in command))
         self.assertIn("-I", command)
         self.assertEqual(mock_run.call_args.kwargs["input"], '{"kwargs":{"value":42}}')
+
+    @patch("app.upgrade.sandboxed_implementation.subprocess.run")
+    @patch("app.upgrade.sandboxed_implementation.shutil.which", return_value="/usr/bin/docker")
+    def test_external_requests_use_the_mounted_host_broker_socket(self, _which, mock_run):
+        class FakeBroker:
+            def __init__(self):
+                self.calls = []
+
+            def handle(self, action, *, write_authorized=False, **params):
+                self.calls.append((action, write_authorized, params))
+                return {"status_code": 200, "body": "broker response"}
+
+        broker = FakeBroker()
+        self.implementation.execution_broker = broker
+
+        def fake_run(command, **kwargs):
+            if command[1] == "image":
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            mount = next(
+                item for item in command
+                if item.startswith("type=bind,source=")
+                and item.endswith("target=/run/auto_engine_broker")
+            )
+            directory = mount.split("source=", 1)[1].split(",target=", 1)[0]
+            client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            client.connect(str(Path(directory) / "broker.sock"))
+            stream = client.makefile("rwb")
+            stream.write(
+                json.dumps({
+                    "action": "http_request",
+                    "params": {
+                        "method": "GET",
+                        "url": "https://api.example.com/v1/items",
+                    },
+                }).encode("utf-8") + b"\\n"
+            )
+            stream.flush()
+            reply = json.loads(stream.readline().decode("utf-8"))
+            stream.close()
+            client.close()
+            self.assertTrue(reply["ok"])
+            return SimpleNamespace(
+                returncode=0,
+                stdout='{"ok": true, "result": {"value": 42}}',
+                stderr="",
+            )
+
+        mock_run.side_effect = fake_run
+        result = self.implementation(value=42)
+
+        self.assertEqual(result, {"value": 42})
+        self.assertEqual(len(broker.calls), 1)
+        self.assertEqual(broker.calls[0][0], "http_request")
+        self.assertFalse(broker.calls[0][1])
+        self.assertEqual(
+            broker.calls[0][2]["url"],
+            "https://api.example.com/v1/items",
+        )
+        command = mock_run.call_args.args[0]
+        self.assertIn("--network=none", command)
+        self.assertTrue(
+            any(item.endswith("target=/run/auto_engine_broker") for item in command)
+        )
 
     @patch("app.upgrade.sandboxed_implementation.subprocess.run")
     @patch("app.upgrade.sandboxed_implementation.shutil.which", return_value="/usr/bin/docker")
