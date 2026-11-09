@@ -122,7 +122,7 @@ class SandboxedArtifactImplementationTests(unittest.TestCase):
                         "method": "GET",
                         "url": "https://api.example.com/v1/items",
                     },
-                }).encode("utf-8") + b"\\n"
+                }).encode("utf-8") + b"\n"
             )
             stream.flush()
             reply = json.loads(stream.readline().decode("utf-8"))
