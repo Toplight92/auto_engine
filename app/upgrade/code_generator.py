@@ -96,6 +96,7 @@ class CapabilityCodeGenerator:
             "required_functions": list(specification.required_functions),
             "permissions": list(specification.permissions),
             "external_domains": list(specification.external_domains),
+            "allowed_endpoints": list(specification.allowed_endpoints),
             "credential_refs": list(specification.credential_refs),
             "constraints": list(specification.constraints),
             "inputs": [
