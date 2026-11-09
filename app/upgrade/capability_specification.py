@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import re
 from typing import List, Optional
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from app.upgrade.researcher import CapabilityDiscovery, CapabilityResearchRequest
 from app.upgrade.evidence_verifier import CapabilityVerificationResult
@@ -193,23 +193,31 @@ class CapabilitySpecificationBuilder:
 
         allowed_endpoints = []
         for endpoint in design.allowed_endpoints:
-            parsed_endpoint = urlsplit(endpoint.strip())
-            endpoint_host = (
-                parsed_endpoint.hostname.lower().rstrip(".").encode("idna").decode("ascii")
-                if parsed_endpoint.hostname else ""
-            )
+            try:
+                parsed_endpoint = urlsplit(str(endpoint).strip())
+                endpoint_host = (
+                    parsed_endpoint.hostname.lower().rstrip(".").encode("idna").decode("ascii")
+                    if parsed_endpoint.hostname else ""
+                )
+                endpoint_port = parsed_endpoint.port
+            except (ValueError, UnicodeError):
+                errors.append(f"Invalid HTTPS API endpoint allowlist entry: {endpoint!r}.")
+                continue
             endpoint_path = parsed_endpoint.path or "/"
+            decoded_endpoint_path = unquote(endpoint_path)
             if (
                 parsed_endpoint.scheme.lower() != "https"
                 or not endpoint_host
                 or parsed_endpoint.username
                 or parsed_endpoint.password
-                or parsed_endpoint.port not in (None, 443)
+                or endpoint_port not in (None, 443)
                 or parsed_endpoint.query
                 or parsed_endpoint.fragment
                 or not endpoint_path.startswith("/")
                 or endpoint_path.startswith("//")
-                or any(part in {".", ".."} for part in endpoint_path.split("/"))
+                or "\\" in decoded_endpoint_path
+                or any(part in {".", ".."} for part in decoded_endpoint_path.split("/"))
+                or re.search(r"%(?:2e|2f|5c)", endpoint_path, re.IGNORECASE)
                 or "*" in endpoint_path
             ):
                 errors.append(f"Invalid HTTPS API endpoint allowlist entry: {endpoint!r}.")
