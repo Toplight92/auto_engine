@@ -208,7 +208,7 @@ class CapabilitySpecificationBuilder:
             valid_segments = bool(endpoint_segments) and all(
                 segment not in {"", ".", ".."}
                 and bool(re.fullmatch(
-                    r"[A-Za-z0-9._~-]+|\\{[a-z][a-z0-9_]{0,63}\\}",
+                    r"[A-Za-z0-9._~-]+|\{[a-z][a-z0-9_]{0,63}\}",
                     segment,
                 ))
                 for segment in endpoint_segments

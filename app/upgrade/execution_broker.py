@@ -94,7 +94,7 @@ class CapabilityExecutionBroker:
                 or any(
                     segment in {"", ".", ".."}
                     or not re.fullmatch(
-                        r"[A-Za-z0-9._~-]+|\\{[a-z][a-z0-9_]{0,63}\\}",
+                        r"[A-Za-z0-9._~-]+|\{[a-z][a-z0-9_]{0,63}\}",
                         segment,
                     )
                     for segment in segments
@@ -106,7 +106,7 @@ class CapabilityExecutionBroker:
                     "External endpoints must be HTTPS route templates on allowlisted domains."
                 )
             route_pattern = "^" + "/".join(
-                "[^/]+" if re.fullmatch(r"\\{[a-z][a-z0-9_]{0,63}\\}", segment)
+                "[^/]+" if re.fullmatch(r"\{[a-z][a-z0-9_]{0,63}\}", segment)
                 else re.escape(segment)
                 for segment in segments
             ) + "$"
