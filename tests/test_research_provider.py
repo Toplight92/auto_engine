@@ -119,6 +119,34 @@ class CapabilityResearchProviderTests(unittest.TestCase):
         self.assertEqual(result.sources, [])
         self.assertTrue(result.unresolved_questions)
 
+    def test_subdomain_is_not_trusted_by_parent_domain_entry(self):
+        search = FakeSearch([
+            ResearchSearchHit(
+                url="https://attacker.example.com/docs",
+                title="Untrusted subdomain",
+            )
+        ])
+        fetch = FakeFetch({
+            "https://attacker.example.com/docs": RetrievedPage(
+                url="https://attacker.example.com/docs",
+                title="Untrusted subdomain",
+                content="This must not be treated as official evidence.",
+            )
+        })
+        provider = CapabilityResearchProvider(
+            search,
+            fetch,
+            trusted_documentation_domains=["example.com"],
+        )
+
+        result = provider.research("example API")
+
+        self.assertEqual(result.sources, [])
+        self.assertEqual(
+            result.unresolved_questions,
+            ["No fetchable documentation from configured trusted domains was found."],
+        )
+
     def test_untrusted_domain_is_not_evidence(self):
         url = "https://random-blog.example/article"
         page = RetrievedPage(url, "Blog", "Claims an API exists.")

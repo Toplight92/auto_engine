@@ -133,8 +133,9 @@ class CapabilityResearchProvider:
             return None
 
     def _is_trusted_host(self, host: str) -> bool:
-        return any(host == domain or host.endswith("." + domain)
-                   for domain in self.trusted_domains)
+        # Trust only the exact host configured by the operator. A trusted
+        # parent domain must not silently authorize every subdomain.
+        return host in self.trusted_domains
 
     def research(self, query: str) -> CapabilityResearchEvidence:
         """Search, fetch and hash sources; fail closed on unsafe or weak results."""
