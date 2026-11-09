@@ -1,17 +1,22 @@
-"""Execute approved capability artifacts inside a restricted Docker container.
+"""Execute approved capability artifacts in a restricted Docker container.
 
 Generated Python is never imported into the Auto Engine host process. The
-artifact snapshot is verified before each invocation and mounted read-only
-into a digest-pinned, network-isolated container.
+artifact snapshot is verified before each invocation and mounted read-only.
+Optional external requests cross a narrow Unix-socket broker; the container
+has no network access and never receives provider credentials.
 """
 
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import subprocess
+import tempfile
+import threading
 from typing import Any, Dict, Optional
 
 from app.upgrade.approval_manager import (
@@ -28,9 +33,40 @@ _BOOTSTRAP = r"""
 import contextlib
 import importlib.util
 import json
+import socket
 import sys
 
 response_stream = sys.stdout
+broker_socket = None
+broker_stream = None
+try:
+    broker_socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    broker_socket.connect("/run/auto_engine_broker/broker.sock")
+    broker_stream = broker_socket.makefile("rwb")
+except OSError:
+    if broker_socket is not None:
+        broker_socket.close()
+    broker_socket = None
+    broker_stream = None
+
+def host_request(action, **params):
+    if broker_stream is None:
+        raise RuntimeError("The host execution broker is unavailable.")
+    message = json.dumps(
+        {"action": action, "params": params},
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8") + b"\n"
+    broker_stream.write(message)
+    broker_stream.flush()
+    line = broker_stream.readline()
+    if not line:
+        raise RuntimeError("The host execution broker closed the connection.")
+    response = json.loads(line.decode("utf-8"))
+    if not isinstance(response, dict) or response.get("ok") is not True:
+        raise RuntimeError("The host execution broker denied the request.")
+    return response.get("result")
+
 with contextlib.redirect_stdout(sys.stderr):
     spec = importlib.util.spec_from_file_location(
         "_auto_engine_approved_capability",
@@ -44,7 +80,17 @@ with contextlib.redirect_stdout(sys.stderr):
     if not callable(handler):
         raise RuntimeError("Capability entrypoint must expose handle(**kwargs).")
     request = json.load(sys.stdin)
-    result = handler(**request.get("kwargs", {}))
+    kwargs = request.get("kwargs", {})
+    if not isinstance(kwargs, dict) or "host_request" in kwargs:
+        raise ValueError("Capability input is invalid.")
+    if broker_stream is not None:
+        kwargs["host_request"] = host_request
+    result = handler(**kwargs)
+
+if broker_stream is not None:
+    broker_stream.close()
+if broker_socket is not None:
+    broker_socket.close()
 json.dump({"ok": True, "result": result}, response_stream, ensure_ascii=False)
 """
 
@@ -55,6 +101,7 @@ class SandboxedArtifactImplementation:
     IMAGE_DIGEST = re.compile(r"^.+@sha256:[0-9a-f]{64}$")
     MAX_INPUT_BYTES = 64 * 1024
     MAX_OUTPUT_BYTES = 1024 * 1024
+    MAX_BROKER_MESSAGE_BYTES = 1_100_000
 
     def __init__(
         self,
@@ -67,6 +114,7 @@ class SandboxedArtifactImplementation:
         image: str,
         artifact_store: Optional[ArtifactStore] = None,
         approval_manager: Optional[ApprovalManager] = None,
+        execution_broker: Optional[Any] = None,
         timeout_seconds: int = 30,
     ) -> None:
         if not self.IMAGE_DIGEST.fullmatch(image.strip()):
@@ -84,6 +132,7 @@ class SandboxedArtifactImplementation:
         self.image = image.strip()
         self.artifact_store = artifact_store or default_artifact_store
         self.approval_manager = approval_manager or default_approval_manager
+        self.execution_broker = execution_broker
         self.timeout_seconds = timeout_seconds
 
         if not all((
@@ -94,8 +143,102 @@ class SandboxedArtifactImplementation:
         )):
             raise ValueError("Tool, capability, version, and approval request are required.")
 
-    def __call__(self, **kwargs: Any) -> Any:
+    def _start_broker_server(self, *, write_authorized: bool):
+        """Expose only the contract broker through a per-invocation Unix socket."""
+        if self.execution_broker is None:
+            return None
+
+        directory = tempfile.TemporaryDirectory(prefix="auto-engine-broker-")
+        os.chmod(directory.name, 0o755)
+        socket_path = str(Path(directory.name) / "broker.sock")
+        if "," in socket_path:
+            directory.cleanup()
+            raise RuntimeError("Broker socket path contains an unsupported Docker mount character.")
+
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            server.bind(socket_path)
+            os.chmod(socket_path, 0o666)
+            server.listen(1)
+            server.settimeout(self.timeout_seconds + 5)
+        except OSError:
+            server.close()
+            directory.cleanup()
+            raise
+
+        def serve() -> None:
+            try:
+                connection, _ = server.accept()
+            except (OSError, TimeoutError):
+                return
+            with connection:
+                stream = connection.makefile("rwb")
+                while True:
+                    try:
+                        line = stream.readline(self.MAX_BROKER_MESSAGE_BYTES + 1)
+                        if not line:
+                            break
+                        if len(line) > self.MAX_BROKER_MESSAGE_BYTES:
+                            response = {
+                                "ok": False,
+                                "error": "Broker message exceeds the configured size limit.",
+                            }
+                        else:
+                            try:
+                                message = json.loads(line.decode("utf-8"))
+                                if not isinstance(message, dict):
+                                    raise ValueError("Invalid broker request.")
+                                action = message.get("action")
+                                params = message.get("params", {})
+                                if not isinstance(params, dict):
+                                    raise ValueError("Invalid broker parameters.")
+                                result = self.execution_broker.handle(
+                                    action,
+                                    write_authorized=write_authorized,
+                                    **params,
+                                )
+                                response = {"ok": True, "result": result}
+                            except Exception:
+                                response = {
+                                    "ok": False,
+                                    "error": "External request denied or failed.",
+                                }
+                        encoded = json.dumps(
+                            response,
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                        ).encode("utf-8") + b"\n"
+                        stream.write(encoded)
+                        stream.flush()
+                    except (OSError, ValueError):
+                        break
+                stream.close()
+
+        thread = threading.Thread(target=serve, name="auto-engine-broker", daemon=True)
+        thread.start()
+        return directory, server, thread, directory.name
+
+    @staticmethod
+    def _stop_broker_server(context) -> None:
+        if context is None:
+            return
+        directory, server, thread, _ = context
+        try:
+            server.close()
+        except OSError:
+            pass
+        thread.join(timeout=2)
+        directory.cleanup()
+
+    def __call__(
+        self,
+        *,
+        execution_approval: Optional[Any] = None,
+        **kwargs: Any,
+    ) -> Any:
         """Invoke the approved entrypoint without loading it into the host."""
+        if "host_request" in kwargs:
+            raise ValueError("host_request is reserved for the sandbox broker.")
 
         if not self.approval_manager.is_approved_for(
             self.approval_request_id,
@@ -145,6 +288,14 @@ class SandboxedArtifactImplementation:
         if image_check.returncode != 0:
             raise RuntimeError("The pinned capability runtime image is not available locally.")
 
+        write_authorized = bool(
+            execution_approval
+            and callable(getattr(execution_approval, "is_valid_for", None))
+            and execution_approval.is_valid_for(self.tool_name)
+        )
+        broker_context = self._start_broker_server(
+            write_authorized=write_authorized,
+        )
         command = [
             docker,
             "run",
@@ -165,12 +316,20 @@ class SandboxedArtifactImplementation:
             "--workdir=/workspace",
             "--env=HOME=/tmp",
             "--env=PYTHONDONTWRITEBYTECODE=1",
+        ]
+        if broker_context is not None:
+            broker_directory = broker_context[3]
+            command.extend([
+                "--mount",
+                f"type=bind,source={broker_directory},target=/run/auto_engine_broker",
+            ])
+        command.extend([
             self.image,
             "python",
             "-I",
             "-c",
             _BOOTSTRAP,
-        ]
+        ])
 
         try:
             completed = subprocess.run(
@@ -185,6 +344,8 @@ class SandboxedArtifactImplementation:
             raise RuntimeError("Approved capability execution timed out.") from exc
         except OSError as exc:
             raise RuntimeError("Docker could not start the approved capability.") from exc
+        finally:
+            self._stop_broker_server(broker_context)
 
         if completed.returncode != 0:
             raise RuntimeError("Approved capability execution failed inside the sandbox.")

@@ -229,7 +229,13 @@ class ToolExecutor:
             )
 
         try:
-            output = implementation(**kwargs)
+            if isinstance(implementation, SandboxedArtifactImplementation):
+                output = implementation(
+                    execution_approval=approval,
+                    **kwargs,
+                )
+            else:
+                output = implementation(**kwargs)
 
             approval_valid = bool(
                 approval and approval.is_valid_for(tool_name)
