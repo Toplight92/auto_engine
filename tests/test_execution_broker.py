@@ -49,7 +49,7 @@ class CapabilityExecutionBrokerTests(unittest.TestCase):
         FakeConnection.requests = []
         self.broker = CapabilityExecutionBroker(
             allowed_domains=["api.example.com"],
-            allowed_endpoints=["https://api.example.com/v1/items"],
+            allowed_endpoints=["https://api.example.com/v1/items/{item_id}"],
             permissions=["external_read"],
             credential_refs=["example_token"],
             credential_provider=lambda alias: "host-secret-token",
@@ -66,7 +66,7 @@ class CapabilityExecutionBrokerTests(unittest.TestCase):
         result = self.broker.handle(
             "http_request",
             method="GET",
-            url="https://api.example.com/v1/items?limit=2",
+            url="https://api.example.com/v1/items/42?limit=2",
         )
 
         self.assertEqual(result["status_code"], 200)
@@ -110,7 +110,7 @@ class CapabilityExecutionBrokerTests(unittest.TestCase):
                 self.broker.handle(
                     "http_request",
                     method="GET",
-                    url="https://api.example.com/v1/items",
+                    url="https://api.example.com/v1/items/42",
                 )
         self.assertEqual(FakeConnection.calls, [])
 
@@ -119,12 +119,12 @@ class CapabilityExecutionBrokerTests(unittest.TestCase):
             self.broker.handle(
                 "http_request",
                 method="POST",
-                url="https://api.example.com/v1/items",
+                url="https://api.example.com/v1/items/42",
                 body="{}",
             )
         write_broker = CapabilityExecutionBroker(
             allowed_domains=["api.example.com"],
-            allowed_endpoints=["https://api.example.com/v1/items"],
+            allowed_endpoints=["https://api.example.com/v1/items/{item_id}"],
             permissions=["external_write"],
             connection_factory=FakeConnection,
         )
@@ -132,13 +132,13 @@ class CapabilityExecutionBrokerTests(unittest.TestCase):
             write_broker.handle(
                 "http_request",
                 method="POST",
-                url="https://api.example.com/v1/items",
+                url="https://api.example.com/v1/items/42",
                 body="{}",
             )
         result = write_broker.handle(
             "http_request",
             method="POST",
-            url="https://api.example.com/v1/items",
+            url="https://api.example.com/v1/items/42",
             body="{}",
             write_authorized=True,
         )
@@ -148,7 +148,7 @@ class CapabilityExecutionBrokerTests(unittest.TestCase):
         result = self.broker.handle(
             "http_request",
             method="GET",
-            url="https://api.example.com/v1/items",
+            url="https://api.example.com/v1/items/42",
             credential_ref="example_token",
         )
         request_headers = FakeConnection.requests[-1][3]
@@ -164,7 +164,7 @@ class CapabilityExecutionBrokerTests(unittest.TestCase):
             self.broker.handle(
                 "http_request",
                 method="GET",
-                url="https://api.example.com/v1/items",
+                url="https://api.example.com/v1/items/42",
                 headers={"Authorization": "Bearer attacker-token"},
             )
 
@@ -173,7 +173,7 @@ class CapabilityExecutionBrokerTests(unittest.TestCase):
             self.broker.handle(
                 "http_request",
                 method="GET",
-                url="https://api.example.com/v1/items",
+                url="https://api.example.com/v1/items/42",
                 credential_ref="admin_token",
             )
 
@@ -181,14 +181,14 @@ class CapabilityExecutionBrokerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             write_broker = CapabilityExecutionBroker(
                 allowed_domains=["api.example.com"],
-                allowed_endpoints=["https://api.example.com/v1/items"],
+                allowed_endpoints=["https://api.example.com/v1/items/{item_id}"],
                 permissions=["external_write"],
                 connection_factory=FakeConnection,
             )
             write_broker.handle(
                 "http_request",
                 method="POST",
-                url="https://api.example.com/v1/items",
+                url="https://api.example.com/v1/items/42",
                 body="x" * (CapabilityExecutionBroker.MAX_BODY_BYTES + 1),
                 write_authorized=True,
             )

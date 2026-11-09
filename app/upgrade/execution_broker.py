@@ -187,6 +187,7 @@ class CapabilityExecutionBroker:
             "\\" in decoded_request_path
             or any(part in {".", ".."} for part in decoded_request_path.split("/"))
             or re.search(r"%(?:2e|2f|5c)", request_path, re.IGNORECASE)
+            or re.search(r"%(?:2e|2f|5c)", decoded_request_path, re.IGNORECASE)
         ):
             raise PermissionError("The requested API path contains an unsafe path component.")
         allowed_patterns = self.allowed_endpoints.get(host, [])

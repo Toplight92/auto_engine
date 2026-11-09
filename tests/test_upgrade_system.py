@@ -569,7 +569,7 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
             dependencies=["http_client"],
             permissions=["external_read"],
             external_domains=["api.figma.com"],
-            allowed_endpoints=["https://api.figma.com/v1/files/"],
+            allowed_endpoints=["https://api.figma.com/v1/files/{file_key}"],
             approval_conditions=["The user must authorize read access to the selected Figma file."],
             acceptance_tests=[
                 "Reject access without an authorized account.",
