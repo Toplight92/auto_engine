@@ -37,6 +37,7 @@ class CapabilityDesign:
     dependencies: List[str] = field(default_factory=list)
     permissions: List[str] = field(default_factory=list)
     external_domains: List[str] = field(default_factory=list)
+    allowed_endpoints: List[str] = field(default_factory=list)
     credential_refs: List[str] = field(default_factory=list)
     approval_conditions: List[str] = field(default_factory=list)
     acceptance_tests: List[str] = field(default_factory=list)
@@ -58,6 +59,7 @@ class CapabilitySpecification:
     dependencies: List[str] = field(default_factory=list)
     permissions: List[str] = field(default_factory=list)
     external_domains: List[str] = field(default_factory=list)
+    allowed_endpoints: List[str] = field(default_factory=list)
     credential_refs: List[str] = field(default_factory=list)
     approval_conditions: List[str] = field(default_factory=list)
     acceptance_tests: List[str] = field(default_factory=list)
@@ -189,6 +191,37 @@ class CapabilitySpecificationBuilder:
                     f"External domain {domain!r} is not independently verified."
                 )
 
+        allowed_endpoints = []
+        for endpoint in design.allowed_endpoints:
+            parsed_endpoint = urlsplit(endpoint.strip())
+            endpoint_host = (
+                parsed_endpoint.hostname.lower().rstrip(".").encode("idna").decode("ascii")
+                if parsed_endpoint.hostname else ""
+            )
+            endpoint_path = parsed_endpoint.path or "/"
+            if (
+                parsed_endpoint.scheme.lower() != "https"
+                or not endpoint_host
+                or parsed_endpoint.username
+                or parsed_endpoint.password
+                or parsed_endpoint.port not in (None, 443)
+                or parsed_endpoint.query
+                or parsed_endpoint.fragment
+                or not endpoint_path.startswith("/")
+                or endpoint_path.startswith("//")
+                or any(part in {".", ".."} for part in endpoint_path.split("/"))
+                or "*" in endpoint_path
+            ):
+                errors.append(f"Invalid HTTPS API endpoint allowlist entry: {endpoint!r}.")
+            elif endpoint_host not in domains:
+                errors.append(
+                    f"API endpoint host {endpoint_host!r} is not in the external domain allowlist."
+                )
+            else:
+                normalized_endpoint = f"https://{endpoint_host}{endpoint_path}"
+                if normalized_endpoint not in allowed_endpoints:
+                    allowed_endpoints.append(normalized_endpoint)
+
         credential_refs = []
         for reference in design.credential_refs:
             candidate = reference.strip().lower()
@@ -202,6 +235,8 @@ class CapabilitySpecificationBuilder:
             errors.append("Credential references require an explicit external domain allowlist.")
 
         needs_account_access = bool({"external_read", "external_write"} & set(design.permissions))
+        if needs_account_access and not allowed_endpoints:
+            errors.append("External account permissions require explicit HTTPS API endpoint allowlists.")
         if needs_account_access and not domains:
             errors.append("External account permissions require explicit HTTPS domain allowlists.")
         if needs_account_access and not design.approval_conditions:
@@ -239,6 +274,7 @@ class CapabilitySpecificationBuilder:
             dependencies=list(design.dependencies),
             permissions=list(dict.fromkeys(design.permissions)),
             external_domains=domains,
+            allowed_endpoints=allowed_endpoints,
             credential_refs=credential_refs,
             approval_conditions=list(design.approval_conditions),
             acceptance_tests=list(design.acceptance_tests),
