@@ -272,40 +272,136 @@ class DuckDuckGoSearchAdapter:
         return parser.results[: max(1, min(int(limit), 20))]
 
 
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS connection that pins the TCP peer to an already-validated IP."""
+
+    def __init__(self, host: str, *, pinned_ip: str, **kwargs: Any) -> None:
+        self._pinned_ip = pinned_ip
+        super().__init__(host, **kwargs)
+
+    def connect(self) -> None:
+        # Connect to the exact address that was checked, while retaining the
+        # original hostname for the HTTP Host header and TLS certificate/SNI.
+        sock = socket.create_connection(
+            (self._pinned_ip, self.port),
+            self.timeout,
+            self.source_address,
+        )
+        if self._tunnel_host:
+            self.sock = sock
+            self._tunnel()
+        self.sock = self._context.wrap_socket(
+            sock if not self._tunnel_host else self.sock,
+            server_hostname=self.host,
+        )
+
+
 class SafeHttpsFetchAdapter:
-    """Fetch public HTTPS pages with SSRF, redirect, timeout and size limits."""
+    """Fetch public HTTPS pages with DNS pinning, SSRF and redirect controls."""
+
+    def __init__(
+        self,
+        *,
+        connection_factory: Optional[Callable[..., Any]] = None,
+    ) -> None:
+        self.connection_factory = connection_factory or _PinnedHTTPSConnection
+
+    @staticmethod
+    def _resolve_public_ip(host: str, port: int) -> str:
+        """Resolve once, reject unsafe answers, and return the pinned peer IP."""
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            pass
+        else:
+            raise ValueError("IP-literal research destinations are not allowed.")
+
+        try:
+            answers = socket.getaddrinfo(
+                host,
+                port,
+                type=socket.SOCK_STREAM,
+            )
+        except socket.gaierror as exc:
+            raise ValueError("Research destination could not be resolved.") from exc
+
+        addresses = []
+        for answer in answers:
+            address = ipaddress.ip_address(answer[4][0])
+            if (
+                address.is_loopback
+                or address.is_private
+                or address.is_link_local
+                or address.is_multicast
+                or address.is_reserved
+                or address.is_unspecified
+            ):
+                raise ValueError("Research destination resolves to a blocked network address.")
+            if str(address) not in addresses:
+                addresses.append(str(address))
+
+        if not addresses:
+            raise ValueError("Research destination could not be resolved.")
+        return addresses[0]
+
     def fetch(self, url: str, *, max_bytes: int = 500_000) -> Optional[RetrievedPage]:
-        from app.tools.implementations.http_api import _validate_destination
-
         current_url = url
-        opener = build_opener(_RejectRedirects())
         for _ in range(6):
-            _validate_destination(current_url)
-            request = Request(current_url, headers={"User-Agent": "AutoEngineResearch/1.0"})
             try:
-                response = opener.open(request, timeout=12)
-            except HTTPError as exc:
-                if exc.code not in {301, 302, 303, 307, 308}:
+                parsed = urlsplit(current_url)
+                if (
+                    parsed.scheme.lower() != "https"
+                    or not parsed.hostname
+                    or parsed.username
+                    or parsed.password
+                ):
                     return None
-                location = exc.headers.get("Location") if exc.headers else None
-                if not location:
-                    return None
-                current_url = urljoin(current_url, location)
-                continue
-            except (URLError, TimeoutError, OSError):
-                return None
+                host = parsed.hostname.encode("idna").decode("ascii").lower().rstrip(".")
+                port = parsed.port or 443
+                pinned_ip = self._resolve_public_ip(host, port)
+                connection = self.connection_factory(
+                    host,
+                    port=port,
+                    pinned_ip=pinned_ip,
+                    timeout=12,
+                    context=ssl.create_default_context(),
+                )
+                path = parsed.path or "/"
+                if parsed.query:
+                    path += "?" + parsed.query
+                connection.request(
+                    "GET",
+                    path,
+                    headers={"Host": host, "User-Agent": "AutoEngineResearch/1.0"},
+                )
+                response = connection.getresponse()
+                if response.status in {301, 302, 303, 307, 308}:
+                    location = response.getheader("Location")
+                    response.read(4096)
+                    connection.close()
+                    if not location:
+                        return None
+                    current_url = urljoin(current_url, location)
+                    continue
 
-            with response:
-                content_type = response.headers.get("Content-Type", "").lower()
+                content_type = (response.getheader("Content-Type") or "").lower()
                 if not any(kind in content_type for kind in (
                     "text/html", "text/plain", "application/json", "application/xhtml"
                 )):
+                    connection.close()
                     return None
                 raw = response.read(max_bytes + 1)
                 if len(raw) > max_bytes:
+                    connection.close()
                     return None
-                charset = response.headers.get_content_charset() or "utf-8"
+                charset = "utf-8"
+                for part in content_type.split(";")[1:]:
+                    key, _, value = part.strip().partition("=")
+                    if key.lower() == "charset" and value.strip():
+                        charset = value.strip().strip('"').strip("'")
                 decoded = raw.decode(charset, errors="replace")
+                title = response.getheader("X-Page-Title") or ""
+                connection.close()
                 if "html" in content_type or "xhtml" in content_type:
                     parser = _PageTextParser()
                     parser.feed(decoded)
@@ -313,10 +409,16 @@ class SafeHttpsFetchAdapter:
                 else:
                     content = decoded
                 return RetrievedPage(
-                    url=response.geturl(),
-                    title=response.headers.get("X-Page-Title", ""),
+                    url=current_url,
+                    title=title,
                     content=content,
                 )
+            except (OSError, TimeoutError, ValueError, UnicodeError):
+                try:
+                    connection.close()
+                except (UnboundLocalError, AttributeError, OSError):
+                    pass
+                return None
         return None
 
 

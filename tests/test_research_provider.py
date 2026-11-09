@@ -2,8 +2,11 @@
 
 import unittest
 from hashlib import sha256
+from email.message import Message
+from unittest.mock import patch
 
 from app.upgrade.research_provider import (
+    SafeHttpsFetchAdapter,
     CapabilityResearchProvider,
     ResearchSearchHit,
     RetrievedPage,
@@ -37,6 +40,57 @@ class CapabilityResearchProviderTests(unittest.TestCase):
             FetchAdapter(pages),
             trusted_documentation_domains=domains or ["docs.example.com"],
         )
+
+    def test_fetch_uses_the_exact_public_ip_that_was_validated(self):
+        url = "https://docs.example.com/api"
+        resolved = [(2, 1, 6, "", ("93.184.216.34", 443))]
+
+        class FakeResponse:
+            status = 200
+
+            def __init__(self):
+                self.headers = Message()
+                self.headers["Content-Type"] = "text/plain; charset=utf-8"
+                self.headers["X-Page-Title"] = "Pinned docs"
+
+            def getheader(self, name):
+                return self.headers.get(name)
+
+            def read(self, limit):
+                return b"validated content"
+
+        class FakeConnection:
+            calls = []
+
+            def __init__(self, host, *, port, pinned_ip, timeout, context):
+                self.calls.append((host, port, pinned_ip))
+            def request(self, method, path, *, headers):
+                self.request_data = (method, path, headers)
+            def getresponse(self):
+                return FakeResponse()
+            def close(self):
+                pass
+
+        adapter = SafeHttpsFetchAdapter(connection_factory=FakeConnection)
+        with patch("app.upgrade.research_provider.socket.getaddrinfo", return_value=resolved):
+            page = adapter.fetch(url)
+
+        self.assertIsNotNone(page)
+        self.assertEqual(FakeConnection.calls, [("docs.example.com", 443, "93.184.216.34")])
+        self.assertEqual(page.content, "validated content")
+
+    def test_fetch_rejects_private_dns_answers_before_connecting(self):
+        class NeverConnect:
+            def __init__(self, *args, **kwargs):
+                raise AssertionError("Connection must not be attempted.")
+
+        adapter = SafeHttpsFetchAdapter(connection_factory=NeverConnect)
+        private_answer = [(2, 1, 6, "", ("127.0.0.1", 443))]
+        with patch(
+            "app.upgrade.research_provider.socket.getaddrinfo",
+            return_value=private_answer,
+        ):
+            self.assertIsNone(adapter.fetch("https://docs.example.com/private"))
 
     def test_fetches_official_content_and_hashes_exact_text(self):
         url = "https://docs.example.com/api/auth"
