@@ -166,10 +166,39 @@ class SandboxedArtifactImplementationTests(unittest.TestCase):
 
         broker = FakeBroker()
         self.implementation.execution_broker = broker
-        mock_run.side_effect = [
-            SimpleNamespace(returncode=0, stdout="", stderr=""),
-            SimpleNamespace(returncode=0, stdout='{"ok": true, "result": {}}', stderr=""),
-        ]
+        def fake_run(command, **kwargs):
+            if command[1] == "image":
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            mount = next(
+                item for item in command
+                if item.startswith("type=bind,source=")
+                and item.endswith("target=/run/auto_engine_broker")
+            )
+            directory = mount.split("source=", 1)[1].split(",target=", 1)[0]
+            client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            client.connect(str(Path(directory) / "broker.sock"))
+            stream = client.makefile("rwb")
+            stream.write(
+                json.dumps({
+                    "action": "http_request",
+                    "params": {
+                        "method": "POST",
+                        "url": "https://api.example.com/v1/items",
+                        "body": "{}",
+                    },
+                }).encode("utf-8") + b"\\n"
+            )
+            stream.flush()
+            reply = json.loads(stream.readline().decode("utf-8"))
+            stream.close()
+            client.close()
+            self.assertTrue(reply["ok"])
+            return SimpleNamespace(
+                returncode=0,
+                stdout='{"ok": true, "result": {}}',
+                stderr="",
+            )
+        mock_run.side_effect = fake_run
         approval = ToolApproval(
             tool_name="reporting_platform",
             status="approved",
@@ -195,10 +224,39 @@ class SandboxedArtifactImplementationTests(unittest.TestCase):
 
         broker = FakeBroker()
         self.implementation.execution_broker = broker
-        mock_run.side_effect = [
-            SimpleNamespace(returncode=0, stdout="", stderr=""),
-            SimpleNamespace(returncode=0, stdout='{"ok": true, "result": {}}', stderr=""),
-        ]
+        def fake_run(command, **kwargs):
+            if command[1] == "image":
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            mount = next(
+                item for item in command
+                if item.startswith("type=bind,source=")
+                and item.endswith("target=/run/auto_engine_broker")
+            )
+            directory = mount.split("source=", 1)[1].split(",target=", 1)[0]
+            client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            client.connect(str(Path(directory) / "broker.sock"))
+            stream = client.makefile("rwb")
+            stream.write(
+                json.dumps({
+                    "action": "http_request",
+                    "params": {
+                        "method": "POST",
+                        "url": "https://api.example.com/v1/items",
+                        "body": "{}",
+                    },
+                }).encode("utf-8") + b"\\n"
+            )
+            stream.flush()
+            reply = json.loads(stream.readline().decode("utf-8"))
+            stream.close()
+            client.close()
+            self.assertTrue(reply["ok"])
+            return SimpleNamespace(
+                returncode=0,
+                stdout='{"ok": true, "result": {}}',
+                stderr="",
+            )
+        mock_run.side_effect = fake_run
         registration_approval = ImplementationApproval(
             tool_name="reporting_platform",
             status="approved",
