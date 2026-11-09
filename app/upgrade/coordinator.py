@@ -674,6 +674,15 @@ class UpgradeCoordinator:
                         registered_tool.metadata["artifact_path"] = (
                             plan.artifact_snapshot.path
                         )
+                        registered_tool.metadata["external_domains"] = list(
+                            matching_specification.external_domains
+                        )
+                        registered_tool.metadata["permissions"] = list(
+                            matching_specification.permissions
+                        )
+                        registered_tool.metadata["credential_refs"] = list(
+                            matching_specification.credential_refs
+                        )
             elif plan.artifact_snapshot is not None:
                 plan.reasons.append(
                     "Implementation approval blocked: the matching "
@@ -808,6 +817,17 @@ class UpgradeCoordinator:
         if snapshot.digest != artifact_digest:
             raise PermissionError("The stored artifact does not match the approved digest.")
 
+        permissions = list(metadata.get("permissions") or [])
+        execution_broker = None
+        if {"external_read", "external_write"}.intersection(permissions):
+            from app.upgrade.execution_broker import CapabilityExecutionBroker
+
+            execution_broker = CapabilityExecutionBroker(
+                allowed_domains=list(metadata.get("external_domains") or []),
+                permissions=permissions,
+                credential_refs=list(metadata.get("credential_refs") or []),
+            )
+
         implementation = SandboxedArtifactImplementation(
             tool_name=tool_name,
             capability=normalized_capability,
@@ -817,6 +837,7 @@ class UpgradeCoordinator:
             image=runtime_image,
             artifact_store=self.artifact_store,
             approval_manager=self.approvals,
+            execution_broker=execution_broker,
         )
         approval = ImplementationApproval(
             tool_name=tool_name,
