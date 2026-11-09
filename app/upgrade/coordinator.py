@@ -18,6 +18,12 @@ from app.upgrade.approval_manager import (
 )
 
 from app.tools.registry import ToolRegistry, tool_registry
+from app.tools.executor import (
+    ImplementationApproval,
+    ToolExecutor,
+    tool_executor,
+)
+from app.upgrade.sandboxed_implementation import SandboxedArtifactImplementation
 from app.upgrade.capability_audit import (
     CapabilityAuditResult,
     CapabilityAuditor,
@@ -140,6 +146,7 @@ class UpgradeCoordinator:
         approvals: Optional[ApprovalManager] = None,
         specification_builder: Optional[CapabilitySpecificationBuilder] = None,
         code_generator: Optional[CapabilityCodeGenerator] = None,
+        executor: Optional[ToolExecutor] = None,
         reasoner: Optional[object] = None,
     ) -> None:
         self.registry = registry or tool_registry
@@ -160,6 +167,14 @@ class UpgradeCoordinator:
             specification_builder or capability_specification_builder
         )
         self.code_generator = code_generator
+        self.executor = executor or (
+            tool_executor
+            if registry is None and approvals is None
+            else ToolExecutor(
+                registry=self.registry,
+                approval_manager=self.approvals,
+            )
+        )
         self.reasoner = reasoner
 
     def plan_upgrade(
@@ -732,6 +747,99 @@ class UpgradeCoordinator:
             reason=reason,
             approver_token=approver_token,
         )
+
+    def register_approved_implementation(
+        self,
+        capability: str,
+        *,
+        version: str,
+        runtime_image: str,
+        registered_by: str,
+    ) -> SandboxedArtifactImplementation:
+        """Attach an exact approved snapshot through the restricted sandbox proxy.
+
+        This method is the only coordinator path from an approved ledger record
+        to a registered executable wrapper. It never imports generated code.
+        """
+        normalized_capability = capability.strip().lower()
+        normalized_version = version.strip()
+        actor = registered_by.strip()
+        if not normalized_capability or not normalized_version or not actor:
+            raise ValueError("Capability, version, and registering operator are required.")
+
+        tool_name = f"{normalized_capability}_platform"
+        tool = self.registry.get(tool_name)
+        if tool is None:
+            raise ValueError("The approved capability is not registered in the tool catalog.")
+
+        metadata = tool.metadata
+        request_id = str(metadata.get("approval_request_id") or "")
+        artifact_digest = str(metadata.get("artifact_digest") or "")
+        if (
+            metadata.get("artifact_capability") != normalized_capability
+            or metadata.get("artifact_version") != normalized_version
+            or not request_id
+            or not artifact_digest
+        ):
+            raise PermissionError(
+                "Tool metadata is not bound to the requested capability artifact."
+            )
+
+        if not self.approvals.is_approved_for(
+            request_id,
+            action="register_implementation",
+            target=tool_name,
+            version=normalized_version,
+            artifact_digest=artifact_digest,
+            approved_by=actor,
+        ):
+            raise PermissionError(
+                "A current human approval for this exact artifact and operator is required."
+            )
+
+        record = self.approvals.get_request(request_id)
+        if record is None or record.decided_by != actor:
+            raise PermissionError("The approval record does not match the registering operator.")
+
+        snapshot = self.artifact_store.verify_snapshot(
+            normalized_capability,
+            normalized_version,
+        )
+        if snapshot.digest != artifact_digest:
+            raise PermissionError("The stored artifact does not match the approved digest.")
+
+        implementation = SandboxedArtifactImplementation(
+            tool_name=tool_name,
+            capability=normalized_capability,
+            version=normalized_version,
+            artifact_digest=artifact_digest,
+            approval_request_id=request_id,
+            image=runtime_image,
+            artifact_store=self.artifact_store,
+            approval_manager=self.approvals,
+        )
+        approval = ImplementationApproval(
+            tool_name=tool_name,
+            status="approved",
+            approved_by=actor,
+            scope="register",
+            reason=record.decision_reason,
+            approval_request_id=request_id,
+            version=normalized_version,
+            artifact_digest=artifact_digest,
+        )
+        self.executor.register_implementation(
+            tool_name,
+            implementation,
+            approval=approval,
+        )
+
+        tool.metadata["implementation_status"] = "registered"
+        tool.metadata["activation_status"] = "active"
+        tool.metadata["registered_by"] = actor
+        tool.enabled = True
+        tool.requires_approval = True
+        return implementation
 
     @staticmethod
     def _find_discovery(
