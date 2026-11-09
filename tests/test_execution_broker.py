@@ -1,5 +1,6 @@
 """Tests for the host-mediated external execution broker."""
 
+import json
 import unittest
 from unittest.mock import patch
 
@@ -21,6 +22,7 @@ class FakeResponse:
 
 class FakeConnection:
     calls = []
+    requests = []
 
     def __init__(self, host, *, port, pinned_ip, timeout, context):
         self.calls.append({
@@ -32,6 +34,7 @@ class FakeConnection:
 
     def request(self, method, path, *, body=None, headers=None):
         self.request_data = (method, path, body, headers)
+        self.requests.append(self.request_data)
 
     def getresponse(self):
         return FakeResponse()
@@ -43,8 +46,10 @@ class FakeConnection:
 class CapabilityExecutionBrokerTests(unittest.TestCase):
     def setUp(self):
         FakeConnection.calls = []
+        FakeConnection.requests = []
         self.broker = CapabilityExecutionBroker(
             allowed_domains=["api.example.com"],
+            allowed_endpoints=["https://api.example.com/v1/items"],
             permissions=["external_read"],
             credential_refs=["example_token"],
             credential_provider=lambda alias: "host-secret-token",
@@ -78,6 +83,15 @@ class CapabilityExecutionBrokerTests(unittest.TestCase):
             )
         self.assertEqual(FakeConnection.calls, [])
 
+    def test_unlisted_api_path_is_rejected_before_connection(self):
+        with self.assertRaises(PermissionError):
+            self.broker.handle(
+                "http_request",
+                method="GET",
+                url="https://api.example.com/v1/users",
+            )
+        self.assertEqual(FakeConnection.calls, [])
+
     def test_private_dns_answer_is_rejected_before_connection(self):
         with patch(
             "app.upgrade.research_provider.socket.getaddrinfo",
@@ -101,6 +115,7 @@ class CapabilityExecutionBrokerTests(unittest.TestCase):
             )
         write_broker = CapabilityExecutionBroker(
             allowed_domains=["api.example.com"],
+            allowed_endpoints=["https://api.example.com/v1/items"],
             permissions=["external_write"],
             connection_factory=FakeConnection,
         )
@@ -127,9 +142,13 @@ class CapabilityExecutionBrokerTests(unittest.TestCase):
             url="https://api.example.com/v1/items",
             credential_ref="example_token",
         )
-        headers = FakeConnection.calls[-1]
+        request_headers = FakeConnection.requests[-1][3]
         self.assertEqual(result["status_code"], 200)
-        self.assertEqual(headers["host"], "api.example.com")
+        self.assertEqual(
+            request_headers["Authorization"],
+            "Bearer host-secret-token",
+        )
+        self.assertNotIn("host-secret-token", json.dumps(result))
 
     def test_generated_code_cannot_supply_its_own_authorization_header(self):
         with self.assertRaises(PermissionError):
@@ -153,6 +172,7 @@ class CapabilityExecutionBrokerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             write_broker = CapabilityExecutionBroker(
                 allowed_domains=["api.example.com"],
+                allowed_endpoints=["https://api.example.com/v1/items"],
                 permissions=["external_write"],
                 connection_factory=FakeConnection,
             )
