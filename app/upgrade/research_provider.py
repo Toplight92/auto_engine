@@ -9,13 +9,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from hashlib import sha256
-from typing import List, Optional, Protocol
+from typing import Any, Callable, List, Optional, Protocol
 from urllib.parse import urlsplit, urlencode, urljoin, parse_qs
 from urllib.request import Request, build_opener, HTTPRedirectHandler
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from html.parser import HTMLParser
-from typing import Any
+import http.client
 import ipaddress
+import socket
+import ssl
 
 
 @dataclass(frozen=True)
