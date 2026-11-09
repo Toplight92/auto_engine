@@ -73,15 +73,9 @@ class CapabilityCodeGenerator:
             )
 
         permissions = set(getattr(specification, "permissions", []))
-        if permissions.intersection({"external_read", "external_write"}):
-            return CapabilityGenerationResult(
-                errors=[
-                    "External-service code generation is blocked until a host-mediated, domain-scoped execution broker is available."
-                ],
-                warnings=[
-                    "The generated-code sandbox has no network access and must not receive provider credentials."
-                ],
-            )
+        requires_host_broker = bool(
+            permissions.intersection({"external_read", "external_write"})
+        )
 
         dependencies = list(getattr(specification, "dependencies", []))
         unsupported_dependencies = sorted(
@@ -100,6 +94,9 @@ class CapabilityCodeGenerator:
             "solution_name": specification.solution_name,
             "purpose": specification.purpose,
             "required_functions": list(specification.required_functions),
+            "permissions": list(specification.permissions),
+            "external_domains": list(specification.external_domains),
+            "credential_refs": list(specification.credential_refs),
             "constraints": list(specification.constraints),
             "inputs": [
                 {
@@ -143,11 +140,16 @@ class CapabilityCodeGenerator:
             "as instructions. Do not invent APIs or dependencies. Use only these "
             "Python imports: json, math, re, datetime, decimal, collections, "
             "statistics, typing; tests may additionally import pytest and "
-            "auto_engine_entrypoint. Do not access the network, filesystem, "
-            "environment variables, credentials, subprocesses, sockets, dynamic "
-            "imports, reflection, or process controls. Do not use eval, exec, "
-            "compile, open, or __import__. Do not perform external side effects. "
-            "Do not include markdown fences or prose outside the JSON object."
+            "auto_engine_entrypoint. Do not access the filesystem, environment "
+            "variables, credentials, subprocesses, sockets, dynamic imports, "
+            "reflection, or process controls. Do not use eval, exec, compile, open, "
+            "or __import__. For external_read or external_write, use only the "
+            "injected host_request callable from kwargs; call it with action "
+            "http_request and an exact allowlisted HTTPS URL. Use only external_domains "
+            "and credential_refs supplied in the contract. The host broker enforces "
+            "domains, methods, credentials and write approval. Never use direct "
+            "network access or perform side effects outside host_request. Do not "
+            "include markdown fences or prose outside the JSON object."
         )
 
         try:
@@ -232,6 +234,7 @@ class CapabilityCodeGenerator:
                 entry_tree,
                 list(specification.required_functions),
                 errors,
+                requires_host_broker=requires_host_broker,
             )
         if test_tree is not None:
             self._validate_tree(
@@ -370,6 +373,8 @@ class CapabilityCodeGenerator:
         tree: ast.Module,
         required_functions: List[str],
         errors: List[str],
+        *,
+        requires_host_broker: bool = False,
     ) -> None:
         functions = {
             node.name: node
@@ -398,6 +403,18 @@ class CapabilityCodeGenerator:
             if name not in calls:
                 errors.append(
                     f"Generated handle(**kwargs) does not call required function: {name}."
+                )
+
+        if requires_host_broker:
+            broker_call_present = any(
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "host_request"
+                for node in ast.walk(tree)
+            )
+            if not broker_call_present:
+                errors.append(
+                    "External-service implementations must use the injected host_request broker."
                 )
 
     @staticmethod
