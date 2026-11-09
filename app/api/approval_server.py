@@ -4,19 +4,23 @@ from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-from typing import Any, Dict
+import os
+from typing import Any, Dict, Optional
 from urllib.parse import parse_qs, urlsplit
 
 from app.upgrade.approval_manager import (
     ApprovalManager,
     approval_manager,
 )
+from app.upgrade.coordinator import UpgradeCoordinator
 
 
 class ApprovalRequestHandler(BaseHTTPRequestHandler):
     """Small authenticated API; the approval secret is accepted only in headers."""
 
     approvals: ApprovalManager = approval_manager
+    coordinator: Optional[UpgradeCoordinator] = None
+    runtime_image: str = ""
     MAX_BODY_BYTES = 8192
 
     def _send_json(self, status: int, payload: Dict[str, Any]) -> None:
@@ -87,12 +91,55 @@ class ApprovalRequestHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         parsed = urlsplit(self.path)
         parts = parsed.path.split("/")
-        if len(parts) != 4 or parts[1] != "approvals" or parts[3] != "decision":
+        if len(parts) != 4 or parts[1] != "approvals":
             self._send_json(404, {"error": "Not found."})
             return
 
         token = self._authorized()
         if token is None:
+            return
+
+        if parts[3] == "register":
+            if self.coordinator is None or not self.runtime_image:
+                self._send_json(
+                    503,
+                    {"error": "Approved implementation registration is not configured."},
+                )
+                return
+            content_length = self.headers.get("Content-Length", "0")
+            if content_length not in {"", "0"}:
+                self._send_json(400, {"error": "Registration requests must not contain a body."})
+                return
+            try:
+                implementation = self.coordinator.register_approved_request(
+                    parts[2],
+                    runtime_image=self.runtime_image,
+                    registered_by=self.approvals.authorized_approver_id,
+                )
+            except KeyError:
+                self._send_json(404, {"error": "Approval request was not found."})
+                return
+            except PermissionError as exc:
+                self._send_json(409, {"error": str(exc)})
+                return
+            except ValueError as exc:
+                self._send_json(400, {"error": str(exc)})
+                return
+            except (OSError, RuntimeError):
+                self._send_json(503, {"error": "Approved implementation registration failed safely."})
+                return
+            self._send_json(
+                200,
+                {
+                    "registered": True,
+                    "tool_name": implementation.tool_name,
+                    "status": "enabled_requires_approval",
+                },
+            )
+            return
+
+        if parts[3] != "decision":
+            self._send_json(404, {"error": "Not found."})
             return
 
         try:
@@ -162,6 +209,8 @@ def create_approval_server(
     port: int = 8765,
     *,
     manager: ApprovalManager = approval_manager,
+    coordinator: Optional[UpgradeCoordinator] = None,
+    runtime_image: Optional[str] = None,
 ) -> ApprovalHTTPServer:
     """Create a loopback-only approval API server.
 
@@ -174,8 +223,18 @@ def create_approval_server(
     if not isinstance(port, int) or port < 0 or port > 65535:
         raise ValueError("Approval API port must be between 0 and 65535.")
 
+    if coordinator is None and manager is approval_manager:
+        coordinator = UpgradeCoordinator()
+    configured_runtime_image = (
+        runtime_image
+        if runtime_image is not None
+        else os.getenv("AUTO_ENGINE_SANDBOX_IMAGE", "")
+    )
+
     class BoundApprovalRequestHandler(ApprovalRequestHandler):
         approvals = manager
+        coordinator = coordinator
+        runtime_image = configured_runtime_image
 
     return ApprovalHTTPServer((host, port), BoundApprovalRequestHandler)
 
