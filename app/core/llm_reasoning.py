@@ -303,8 +303,8 @@ class LLMReasoning:
             "such as /v1/files/{file_key}; do not use wildcards, trailing slashes, "
             "queries, fragments, or unverified routes. "
             "Return exactly: purpose, inputs, outputs, dependencies, permissions, "
-            "external_domains, allowed_endpoints, credential_refs, "
-            "approval_conditions, acceptance_tests, rollback_strategy, constraints. Inputs and outputs "
+            "external_domains, allowed_endpoints, credential_refs, credential_headers, "
+            "credential_prefixes, approval_conditions, acceptance_tests, rollback_strategy, constraints. Inputs and outputs "
             "are arrays of objects with name, data_type, description, required, "
             "sensitive. Credential refs are non-secret aliases only; never return "
             "credential values or claim a secret is configured."
@@ -409,6 +409,8 @@ class LLMReasoning:
             external_domains=self._string_list(parsed.get("external_domains"))[:20],
             allowed_endpoints=self._string_list(parsed.get("allowed_endpoints"))[:40],
             credential_refs=self._string_list(parsed.get("credential_refs"))[:20],
+            credential_headers=self._string_mapping(parsed.get("credential_headers")),
+            credential_prefixes=self._string_mapping(parsed.get("credential_prefixes")),
             approval_conditions=self._string_list(parsed.get("approval_conditions"))[:20],
             acceptance_tests=self._string_list(parsed.get("acceptance_tests"))[:30],
             rollback_strategy=self._string_value(parsed.get("rollback_strategy"))[:1000],
@@ -439,6 +441,18 @@ class LLMReasoning:
     @staticmethod
     def _string_value(value: Any) -> str:
         return value.strip() if isinstance(value, str) else ""
+
+    @staticmethod
+    def _string_mapping(value: Any) -> Dict[str, str]:
+        if not isinstance(value, dict):
+            return {}
+        return {
+            key.strip().lower(): item.strip()
+            for key, item in value.items()
+            if isinstance(key, str)
+            and key.strip()
+            and isinstance(item, str)
+        }
 
     @staticmethod
     def _string_list(value: Any) -> List[str]:
