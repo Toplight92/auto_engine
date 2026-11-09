@@ -194,6 +194,25 @@ class CapabilityCodeGeneratorTests(unittest.TestCase):
         self.assertEqual(payload[0]["url"], "https://docs.example.com/api")
         self.assertEqual(payload[0]["content"], content)
 
+    def test_malformed_research_source_url_is_ignored_safely(self):
+        source = RetrievedResearchSource(
+            url="https://docs.example.com/api",
+            final_url="https://[invalid",
+            title="Malformed",
+            content="Documentation",
+            content_sha256=sha256(b"Documentation").hexdigest(),
+            official=True,
+            host="docs.example.com",
+        )
+        evidence = CapabilityResearchEvidence(
+            sources=[source],
+            verified_external_domains=["docs.example.com"],
+        )
+        self.assertEqual(
+            CapabilityCodeGenerator._evidence_payload(self.specification, evidence),
+            [],
+        )
+
     def test_unapproved_import_is_rejected_without_execution(self):
         malicious = dict(self.generated)
         malicious["entrypoint_source"] = (

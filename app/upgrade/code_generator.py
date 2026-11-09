@@ -299,20 +299,28 @@ class CapabilityCodeGenerator:
                     parsed.hostname.lower().rstrip(".").encode("idna").decode("ascii")
                     if parsed.hostname else ""
                 )
+                port = parsed.port
+                normalized_source_host = (
+                    source_host.strip().lower().rstrip(".")
+                    .encode("idna").decode("ascii")
+                )
+            except (AttributeError, UnicodeError, ValueError):
+                continue
+            if not host:
+                continue
+            try:
                 ipaddress.ip_address(host)
                 is_ip_literal = True
             except ValueError:
                 is_ip_literal = False
-            except (AttributeError, UnicodeError):
-                continue
             if (
                 parsed.scheme.lower() != "https"
-                or not host
+                or port not in (None, 443)
                 or parsed.username
                 or parsed.password
                 or parsed.fragment
                 or is_ip_literal
-                or host != source_host.strip().lower().rstrip(".")
+                or host != normalized_source_host
                 or host not in verified_domains
                 or sha256(content.encode("utf-8")).hexdigest() != digest
                 or final_url in seen_urls
