@@ -656,10 +656,10 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
             tool.metadata.get("artifact_digest"),
             plan.artifact_snapshot.digest,
         )
-        self.assertFalse(tool.enabled)
+        self.assertTrue(tool.enabled)
         self.assertEqual(
             tool.metadata.get("implementation_status"),
-            "not_registered",
+            "registered",
         )
         self.assertFalse(plan.ready_for_activation)
 
