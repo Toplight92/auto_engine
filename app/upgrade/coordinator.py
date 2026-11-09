@@ -677,6 +677,9 @@ class UpgradeCoordinator:
                         registered_tool.metadata["external_domains"] = list(
                             matching_specification.external_domains
                         )
+                        registered_tool.metadata["allowed_endpoints"] = list(
+                            matching_specification.allowed_endpoints
+                        )
                         registered_tool.metadata["permissions"] = list(
                             matching_specification.permissions
                         )
@@ -824,6 +827,7 @@ class UpgradeCoordinator:
 
             execution_broker = CapabilityExecutionBroker(
                 allowed_domains=list(metadata.get("external_domains") or []),
+                allowed_endpoints=list(metadata.get("allowed_endpoints") or []),
                 permissions=permissions,
                 credential_refs=list(metadata.get("credential_refs") or []),
             )
