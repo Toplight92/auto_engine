@@ -112,16 +112,41 @@ class CapabilityCodeGeneratorTests(unittest.TestCase):
         self.assertTrue(result.errors)
         self.assertEqual(executor.calls, [])
 
-    def test_external_account_permissions_are_blocked_until_broker_exists(self):
-        executor = FakeExecutor(json.dumps(self.generated))
-        generator = CapabilityCodeGenerator(executor=executor)
+    def test_external_permissions_require_host_broker_usage(self):
+        external_source = {
+            "entrypoint_source": (
+                "def normalize_name(value, host_request):\\n"
+                "    return host_request('http_request', method='GET', "
+                "url='https://api.example.com/v1/names/' + value, "
+                "credential_ref='example_token')\\n\\n"
+                "def handle(**kwargs):\\n"
+                "    return normalize_name(kwargs['name'], kwargs['host_request'])\\n"
+            ),
+            "test_source": (
+                "from auto_engine_entrypoint import handle\\n\\n"
+                "def test_handle_uses_host_request():\\n"
+                "    def fake_host_request(action, **params):\\n"
+                "        assert action == 'http_request'\\n"
+                "        return {'status_code': 200}\\n"
+                "    assert handle(name='ada', host_request=fake_host_request) == {'status_code': 200}\\n"
+            ),
+        }
         self.specification.permissions = ["external_read"]
+        self.specification.external_domains = ["api.example.com"]
+        self.specification.credential_refs = ["example_token"]
+        self.specification.approval_conditions = [
+            "The user must authorize external profile reads."
+        ]
+        executor = FakeExecutor(json.dumps(external_source))
+        generator = CapabilityCodeGenerator(executor=executor)
 
         result = generator.generate(self.specification)
 
-        self.assertFalse(result.success)
-        self.assertIn("host-mediated", result.errors[0])
-        self.assertEqual(executor.calls, [])
+        self.assertTrue(result.success, result.errors)
+        self.assertIn("host_request", result.entrypoint_source)
+        prompt = executor.calls[0][1]["messages"][0]["content"]
+        self.assertIn("host_request", prompt)
+        self.assertIn("credential_refs", executor.calls[0][1]["messages"][1]["content"])
 
     def test_unapproved_import_is_rejected_without_execution(self):
         malicious = dict(self.generated)
