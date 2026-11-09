@@ -634,6 +634,180 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
         )
         self.assertFalse(plan.ready_for_activation)
 
+    def test_coordinator_generates_stages_tests_and_requests_approval(self):
+        import json
+        from app.tools.registry import ToolRegistry
+        from app.tools.executor import ToolExecutionResult
+        from app.upgrade.isolated_sandbox import IsolatedSandboxResult
+        from app.upgrade.artifact_store import ArtifactStore
+        from app.upgrade.approval_manager import ApprovalManager
+        from app.upgrade.capability_specification import CapabilityDesign, ContractField
+        from app.upgrade.code_generator import CapabilityCodeGenerator
+        from app.upgrade.researcher import CapabilityDiscovery, CapabilityResearchResult
+        from app.upgrade.security_gate import SecurityGateResult, SecurityCheck
+        from app.upgrade.upgrade_lab import UpgradeEvaluation
+
+        class StaticResearcher:
+            def research(self, request):
+                discovery = CapabilityDiscovery(
+                    name="internal_text_normalizer",
+                    solution_type="internal",
+                    description="Local text normalization with no external access.",
+                    capabilities=[request.capability],
+                    integration_methods=["Pure Python function"],
+                    security_considerations=["No network or credential access."],
+                    requires_external_service=False,
+                )
+                return CapabilityResearchResult(
+                    capability=request.capability,
+                    discoveries=[discovery],
+                    complete=True,
+                )
+
+        class StaticLab:
+            def evaluate(self, discovery):
+                return UpgradeEvaluation(
+                    capability=discovery.capabilities[0],
+                    solution_name=discovery.name,
+                    compatible=True,
+                    security_acceptable=True,
+                    testable=True,
+                    risk_level="low",
+                    recommended_action="approve",
+                )
+
+        class StaticSecurityGate:
+            def evaluate(self, discovery, evaluation):
+                return SecurityGateResult(
+                    solution_name=discovery.name,
+                    capability=discovery.capabilities[0],
+                    risk_level="low",
+                    checks=[
+                        SecurityCheck(
+                            name="test_policy",
+                            passed=True,
+                            reason="Test policy passed.",
+                        )
+                    ],
+                    approved=True,
+                    quarantined=False,
+                    decision="auto_approve",
+                )
+
+        class StaticSandbox:
+            def validate(self, *, target, artifact_path=None):
+                return SandboxValidationResult(
+                    target=target,
+                    safe=True,
+                    quarantined=False,
+                    decision="pre_activation_checks_pass",
+                )
+
+        class RuntimeSandbox:
+            def run_tests(self, artifact_dir, *, image):
+                return IsolatedSandboxResult(
+                    artifact_dir=artifact_dir,
+                    image=image,
+                    available=True,
+                    executed=True,
+                    passed=True,
+                    quarantined=False,
+                    exit_code=0,
+                    reason="Generated artifact tests passed in isolation.",
+                )
+
+        generated = {
+            "entrypoint_source": (
+                "def normalize_name(value):\\n"
+                "    return value.strip().title()\\n\\n"
+                "def handle(**kwargs):\\n"
+                "    return {'normalized_name': normalize_name(kwargs['name'])}\\n"
+            ),
+            "test_source": (
+                "from auto_engine_entrypoint import handle\\n\\n"
+                "def test_handle_normalizes_name():\\n"
+                "    assert handle(name='ada') == {'normalized_name': 'Ada'}\\n"
+            ),
+        }
+
+        class FakeExecutor:
+            def execute(self, tool_name, **kwargs):
+                return ToolExecutionResult(
+                    success=True,
+                    tool_name=tool_name,
+                    output={"success": True, "content": json.dumps(generated)},
+                )
+
+        evidence = CapabilityVerificationEvidence(
+            solution_name="internal_text_normalizer",
+            capability="text_normalization",
+            provenance_verified=True,
+            security_metadata_verified=True,
+            integration_method_verified=True,
+            provider_identity_verified=True,
+            source="https://docs.example.com/text-normalization",
+        )
+        design = CapabilityDesign(
+            purpose="Normalize a person's display name.",
+            solution_name="internal_text_normalizer",
+            inputs=[
+                ContractField("name", "string", "The display name to normalize.")
+            ],
+            outputs=[
+                ContractField("normalized_name", "string", "The normalized display name.")
+            ],
+            permissions=["read"],
+            acceptance_tests=["Trim whitespace and title-case the name."],
+            rollback_strategy="Remove the generated local capability version.",
+            evidence_sources=["https://docs.example.com/text-normalization"],
+        )
+
+        registry = ToolRegistry()
+        with tempfile.TemporaryDirectory() as generated_dir, tempfile.TemporaryDirectory() as store_dir:
+            coordinator = UpgradeCoordinator(
+                registry=registry,
+                researcher=StaticResearcher(),
+                lab=StaticLab(),
+                security_gate=StaticSecurityGate(),
+                sandbox=StaticSandbox(),
+                isolated_sandbox=RuntimeSandbox(),
+                versions=VersionManager(),
+                artifact_store=ArtifactStore(Path(store_dir) / "artifacts"),
+                approvals=ApprovalManager(
+                    Path(store_dir) / "approvals.json",
+                    approver_token="test-approver-secret",
+                    approver_id="test-operator",
+                ),
+                code_generator=CapabilityCodeGenerator(executor=FakeExecutor()),
+            )
+            plan = coordinator.plan_upgrade(
+                "text_normalization",
+                required_functions=["normalize_name"],
+                capability_design=design,
+                verification_evidence=evidence,
+                generate_implementation=True,
+                generated_artifact_dir=generated_dir,
+                sandbox_image="python:3.12-slim@sha256:" + ("a" * 64),
+            )
+
+        self.assertTrue(plan.generation_result.success, plan.generation_result.errors)
+        self.assertTrue(plan.automated_tests_passed)
+        self.assertIsNotNone(plan.artifact_snapshot)
+        self.assertIsNotNone(plan.approval_request)
+        self.assertEqual(
+            plan.approval_request.artifact_digest,
+            plan.artifact_snapshot.digest,
+        )
+        self.assertTrue(Path(generated_dir, "auto_engine_entrypoint.py").is_file())
+        self.assertTrue(Path(generated_dir, "test_generated_capability.py").is_file())
+        tool = registry.get("text_normalization_platform")
+        self.assertIsNotNone(tool)
+        self.assertFalse(tool.enabled)
+        self.assertEqual(
+            tool.metadata.get("implementation_status"),
+            "not_registered",
+        )
+
     def test_failed_isolated_tests_quarantine_upgrade(self):
         from app.tools.registry import ToolRegistry
         from app.upgrade.isolated_sandbox import IsolatedSandboxResult
