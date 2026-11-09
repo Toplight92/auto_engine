@@ -299,9 +299,11 @@ class LLMReasoning:
             "Permissions must be read, draft, external_read, or external_write. "
             "External domains must be exact hostnames, not wildcards. "
             "Return exactly: purpose, inputs, outputs, dependencies, permissions, "
-            "external_domains, approval_conditions, acceptance_tests, "
-            "rollback_strategy, constraints. Inputs and outputs are arrays of "
-            "objects with name, data_type, description, required, sensitive."
+            "external_domains, credential_refs, approval_conditions, "
+            "acceptance_tests, rollback_strategy, constraints. Inputs and outputs "
+            "are arrays of objects with name, data_type, description, required, "
+            "sensitive. Credential refs are non-secret aliases only; never return "
+            "credential values or claim a secret is configured."
         )
         payload = {
             "capability": request.capability,
@@ -401,6 +403,7 @@ class LLMReasoning:
             dependencies=self._string_list(parsed.get("dependencies"))[:30],
             permissions=self._string_list(parsed.get("permissions"))[:10],
             external_domains=self._string_list(parsed.get("external_domains"))[:20],
+            credential_refs=self._string_list(parsed.get("credential_refs"))[:20],
             approval_conditions=self._string_list(parsed.get("approval_conditions"))[:20],
             acceptance_tests=self._string_list(parsed.get("acceptance_tests"))[:30],
             rollback_strategy=self._string_value(parsed.get("rollback_strategy"))[:1000],
