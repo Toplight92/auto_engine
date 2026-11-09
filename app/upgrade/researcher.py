@@ -98,6 +98,7 @@ class CapabilityResearcher:
 
         evidence = None
         research_complete = False
+        warnings: List[str] = []
         if self.provider is not None:
             query_context = [
                 capability,
@@ -128,8 +129,6 @@ class CapabilityResearcher:
                 # Provider failures are visible and fail closed; no synthetic
                 # documentation or verification is manufactured as fallback.
                 warnings = [f"Live research provider failed: {type(exc).__name__}."]
-            else:
-                warnings = []
         else:
             warnings = [
                 "No live documentation research provider is configured; "
