@@ -102,6 +102,7 @@ class SandboxedArtifactImplementation:
     MAX_INPUT_BYTES = 64 * 1024
     MAX_OUTPUT_BYTES = 1024 * 1024
     MAX_BROKER_MESSAGE_BYTES = 1_100_000
+    MAX_BROKER_REQUESTS = 20
 
     def __init__(
         self,
@@ -181,7 +182,7 @@ class SandboxedArtifactImplementation:
                         if not line:
                             break
                         request_count += 1
-                        if request_count > 20:
+                        if request_count > self.MAX_BROKER_REQUESTS:
                             response = {
                                 "ok": False,
                                 "error": "Broker request count exceeds the per-invocation limit.",

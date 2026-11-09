@@ -271,6 +271,40 @@ class SandboxedArtifactImplementationTests(unittest.TestCase):
 
         self.assertEqual(broker.write_authorizations, [False])
 
+    def test_broker_enforces_per_invocation_request_limit(self):
+        class FakeBroker:
+            def __init__(self):
+                self.calls = 0
+
+            def handle(self, action, *, write_authorized=False, **params):
+                self.calls += 1
+                return {"call": self.calls}
+
+        broker = FakeBroker()
+        self.implementation.execution_broker = broker
+        context = self.implementation._start_broker_server(write_authorized=False)
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            client.connect(str(Path(context[3]) / "broker.sock"))
+            stream = client.makefile("rwb")
+            replies = []
+            for _ in range(self.implementation.MAX_BROKER_REQUESTS + 1):
+                stream.write(
+                    json.dumps({
+                        "action": "http_request",
+                        "params": {"method": "GET", "url": "https://api.example.com/v1/items/42"},
+                    }).encode("utf-8") + b"\\n"
+                )
+                stream.flush()
+                replies.append(json.loads(stream.readline().decode("utf-8")))
+            stream.close()
+            self.assertTrue(all(item["ok"] for item in replies[:-1]))
+            self.assertFalse(replies[-1]["ok"])
+            self.assertEqual(broker.calls, self.implementation.MAX_BROKER_REQUESTS)
+        finally:
+            client.close()
+            self.implementation._stop_broker_server(context)
+
     @patch("app.upgrade.sandboxed_implementation.subprocess.run")
     @patch("app.upgrade.sandboxed_implementation.shutil.which", return_value="/usr/bin/docker")
     def test_tampered_snapshot_is_rejected_before_docker(self, _which, mock_run):
