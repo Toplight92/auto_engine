@@ -418,13 +418,19 @@ class CapabilityCodeGenerator:
                 )
 
         if requires_host_broker:
-            broker_call_present = any(
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Name)
-                and node.func.id == "host_request"
-                for node in ast.walk(tree)
-            )
-            if not broker_call_present:
+            broker_call_functions = {
+                function.name
+                for function in functions.values()
+                if any(
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id == "host_request"
+                    for node in ast.walk(function)
+                )
+            }
+            if not broker_call_functions.intersection(
+                set(required_functions) | {"handle"}
+            ):
                 errors.append(
                     "External-service implementations must use the injected host_request broker."
                 )

@@ -195,7 +195,7 @@ class CapabilityExecutionBroker:
                 or normalized_name in self.BLOCKED_REQUEST_HEADERS
                 or any(
                     fragment in normalized_name
-                    for fragment in ("authorization", "cookie", "token", "api-key", "secret", "credential")
+                    for fragment in ("authorization", "auth", "cookie", "token", "api-key", "secret", "credential")
                 )
                 or not re.fullmatch(r"[A-Za-z0-9-]{1,64}", name)
             ):
