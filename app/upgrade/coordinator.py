@@ -663,6 +663,8 @@ class UpgradeCoordinator:
                             "allowed_endpoints": list(matching_specification.allowed_endpoints),
                             "permissions": list(matching_specification.permissions),
                             "credential_refs": list(matching_specification.credential_refs),
+                            "credential_headers": dict(matching_specification.credential_headers),
+                            "credential_prefixes": dict(matching_specification.credential_prefixes),
                         },
                     )
                 except PermissionError as exc:
@@ -694,6 +696,12 @@ class UpgradeCoordinator:
                         )
                         registered_tool.metadata["credential_refs"] = list(
                             matching_specification.credential_refs
+                        )
+                        registered_tool.metadata["credential_headers"] = dict(
+                            matching_specification.credential_headers
+                        )
+                        registered_tool.metadata["credential_prefixes"] = dict(
+                            matching_specification.credential_prefixes
                         )
                         registered_tool.metadata["sandbox_image"] = sandbox_image
             elif plan.artifact_snapshot is not None:
@@ -799,6 +807,8 @@ class UpgradeCoordinator:
             "allowed_endpoints": list(signed_metadata.get("allowed_endpoints") or []),
             "permissions": list(signed_metadata.get("permissions") or []),
             "credential_refs": list(signed_metadata.get("credential_refs") or []),
+            "credential_headers": dict(signed_metadata.get("credential_headers") or {}),
+            "credential_prefixes": dict(signed_metadata.get("credential_prefixes") or {}),
             "sandbox_image": pinned_image,
         }
         if tool is None:
@@ -929,6 +939,8 @@ class UpgradeCoordinator:
                 allowed_endpoints=list(metadata.get("allowed_endpoints") or []),
                 permissions=permissions,
                 credential_refs=list(metadata.get("credential_refs") or []),
+                credential_headers=dict(metadata.get("credential_headers") or {}),
+                credential_prefixes=dict(metadata.get("credential_prefixes") or {}),
             )
 
         implementation = SandboxedArtifactImplementation(
