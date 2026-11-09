@@ -100,6 +100,30 @@ class CapabilityResearcherLiveTests(unittest.TestCase):
         self.assertIn("What authentication does calendar_sync require?", provider.queries[2])
         self.assertIn("What security and privacy risks exist?", provider.queries[4])
 
+    def test_partial_live_research_does_not_claim_complete(self):
+        evidence = CapabilityResearchEvidence(
+            sources=[
+                RetrievedResearchSource(
+                    url="https://docs.example.com/api",
+                    final_url="https://docs.example.com/api",
+                    title="Official API",
+                    content="Some official documentation.",
+                    content_sha256="c" * 64,
+                    official=True,
+                    host="docs.example.com",
+                )
+            ],
+            unresolved_questions=["What permissions are required?"],
+        )
+        provider = StaticResearchProvider(evidence)
+
+        result = CapabilityResearcher(provider=provider).research(
+            CapabilityResearchRequest(capability="calendar_sync")
+        )
+
+        self.assertFalse(result.complete)
+        self.assertTrue(any("1 question(s) unresolved" in item for item in result.warnings))
+
     def test_missing_provider_does_not_claim_research_completed(self):
         with patch.dict(os.environ, {"AUTO_ENGINE_RESEARCH_TRUSTED_DOMAINS": ""}):
             researcher = CapabilityResearcher()

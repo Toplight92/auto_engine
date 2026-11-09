@@ -118,7 +118,12 @@ class CapabilityResearcher:
                     evidence = research_many(research_queries)
                 else:
                     evidence = self.provider.research(" ".join(research_queries))
-                research_complete = bool(evidence.sources)
+                research_complete = bool(evidence.sources) and not evidence.unresolved_questions
+                if evidence.unresolved_questions:
+                    warnings.append(
+                        f"Live research left {len(evidence.unresolved_questions)} "
+                        "question(s) unresolved."
+                    )
             except Exception as exc:
                 # Provider failures are visible and fail closed; no synthetic
                 # documentation or verification is manufactured as fallback.
