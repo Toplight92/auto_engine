@@ -517,6 +517,123 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
         self.assertIsNotNone(tool)
         self.assertFalse(tool.enabled)
 
+    def test_complete_contract_allows_digest_bound_approval_without_activation(self):
+        from app.tools.registry import ToolRegistry
+        from app.upgrade.isolated_sandbox import IsolatedSandboxResult
+        from app.upgrade.artifact_store import ArtifactStore
+        from app.upgrade.approval_manager import ApprovalManager
+        from app.upgrade.capability_specification import CapabilityDesign, ContractField
+
+        class StaticSandbox:
+            def validate(self, *, target, artifact_path=None):
+                return SandboxValidationResult(
+                    target=target,
+                    safe=True,
+                    quarantined=False,
+                    decision="pre_activation_checks_pass",
+                )
+
+        class RuntimeSandbox:
+            def run_tests(self, artifact_dir, *, image):
+                return IsolatedSandboxResult(
+                    artifact_dir=artifact_dir,
+                    image=image,
+                    available=True,
+                    executed=True,
+                    passed=True,
+                    quarantined=False,
+                    exit_code=0,
+                    reason="Isolated test suite completed successfully.",
+                )
+
+        evidence = CapabilityVerificationEvidence(
+            solution_name="figma_official_integration",
+            capability="figma_automation",
+            provenance_verified=True,
+            security_metadata_verified=True,
+            integration_method_verified=True,
+            provider_identity_verified=True,
+            source="independent_test_verification",
+            notes=["Test fixture represents independently verified evidence."],
+            verified_external_domains=["api.figma.com"],
+        )
+        design = CapabilityDesign(
+            purpose="Read an explicitly authorized Figma file and return a structured summary.",
+            solution_name="figma_official_integration",
+            inputs=[
+                ContractField("file_id", "string", "ID of the Figma file authorized by the user.")
+            ],
+            outputs=[
+                ContractField("file_summary", "object", "Structured summary of the authorized file.")
+            ],
+            dependencies=["http_client"],
+            permissions=["external_read"],
+            external_domains=["api.figma.com"],
+            approval_conditions=["The user must authorize read access to the selected Figma file."],
+            acceptance_tests=[
+                "Reject access without an authorized account.",
+                "Return a structured summary for an authorized file.",
+            ],
+            rollback_strategy="Disable the integration and revoke its OAuth grant.",
+            evidence_sources=["https://developers.figma.com/docs/rest-api/"],
+        )
+
+        registry = ToolRegistry()
+        with tempfile.TemporaryDirectory() as artifact_dir, tempfile.TemporaryDirectory() as store_dir:
+            Path(artifact_dir, "implementation.py").write_text(
+                "def summarize_file(file_id):\\n    return {'file_id': file_id}\\n",
+                encoding="utf-8",
+            )
+            coordinator = UpgradeCoordinator(
+                registry=registry,
+                sandbox=StaticSandbox(),
+                isolated_sandbox=RuntimeSandbox(),
+                versions=VersionManager(),
+                artifact_store=ArtifactStore(Path(store_dir) / "artifacts"),
+                approvals=ApprovalManager(
+                    Path(store_dir) / "approvals.json",
+                    approver_token="test-approver-secret",
+                    approver_id="test-operator",
+                ),
+            )
+            plan = coordinator.plan_upgrade(
+                "figma_automation",
+                required_functions=["read_file", "summarize_file"],
+                artifact_dir=artifact_dir,
+                sandbox_image="python:3.12-slim@sha256:" + ("a" * 64),
+                verification_evidence=evidence,
+                capability_design=design,
+            )
+
+        matching = next(
+            item for item in plan.specifications
+            if item.solution_name == "figma_official_integration"
+        )
+        self.assertTrue(matching.ready_for_generation, matching.validation_errors)
+        self.assertIsNotNone(plan.artifact_snapshot)
+        self.assertIsNotNone(plan.approval_request)
+        self.assertEqual(
+            plan.approval_request.artifact_digest,
+            plan.artifact_snapshot.digest,
+        )
+        self.assertEqual(plan.approval_request.status, "pending")
+        tool = registry.get("figma_automation_platform")
+        self.assertIsNotNone(tool)
+        self.assertEqual(
+            tool.metadata.get("approval_request_id"),
+            plan.approval_request.request_id,
+        )
+        self.assertEqual(
+            tool.metadata.get("artifact_digest"),
+            plan.artifact_snapshot.digest,
+        )
+        self.assertFalse(tool.enabled)
+        self.assertEqual(
+            tool.metadata.get("implementation_status"),
+            "not_registered",
+        )
+        self.assertFalse(plan.ready_for_activation)
+
     def test_failed_isolated_tests_quarantine_upgrade(self):
         from app.tools.registry import ToolRegistry
         from app.upgrade.isolated_sandbox import IsolatedSandboxResult
