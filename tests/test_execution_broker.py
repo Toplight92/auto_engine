@@ -83,6 +83,23 @@ class CapabilityExecutionBrokerTests(unittest.TestCase):
             )
         self.assertEqual(FakeConnection.calls, [])
 
+    def test_route_template_does_not_authorize_nested_child_routes(self):
+        with self.assertRaises(PermissionError):
+            self.broker.handle(
+                "http_request",
+                method="GET",
+                url="https://api.example.com/v1/items/42/admin",
+            )
+        self.assertEqual(FakeConnection.calls, [])
+
+    def test_broad_trailing_slash_prefix_is_not_a_valid_endpoint_contract(self):
+        with self.assertRaisesRegex(ValueError, "route templates"):
+            CapabilityExecutionBroker(
+                allowed_domains=["api.example.com"],
+                allowed_endpoints=["https://api.example.com/v1/items/"],
+                permissions=["external_read"],
+            )
+
     def test_unlisted_api_path_is_rejected_before_connection(self):
         with self.assertRaises(PermissionError):
             self.broker.handle(

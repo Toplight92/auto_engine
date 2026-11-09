@@ -183,6 +183,25 @@ class CapabilitySpecificationTests(unittest.TestCase):
                 for item in result.validation_errors)
         )
 
+    def test_external_endpoint_wildcards_are_rejected(self):
+        design = CapabilityDesign(
+            **{
+                **self.design.__dict__,
+                "allowed_endpoints": ["https://api.linkedin.com/v2/*"],
+            }
+        )
+        result = self.builder.build(
+            self.request,
+            self.discovery,
+            design,
+            verification=self.verified_evidence(),
+        )
+        self.assertFalse(result.ready_for_generation)
+        self.assertTrue(
+            any("route segments" in item or "endpoint allowlist entry" in item
+                for item in result.validation_errors)
+        )
+
     def test_credential_references_must_be_safe_aliases(self):
         design = CapabilityDesign(
             **{
