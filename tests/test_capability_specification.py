@@ -146,6 +146,62 @@ class CapabilitySpecificationTests(unittest.TestCase):
             any("security consideration" in item for item in result.validation_errors)
         )
 
+    def test_external_permissions_require_an_endpoint_allowlist(self):
+        design = CapabilityDesign(
+            **{
+                **self.design.__dict__,
+                "allowed_endpoints": [],
+            }
+        )
+        result = self.builder.build(
+            self.request,
+            self.discovery,
+            design,
+            verification=self.verified_evidence(),
+        )
+        self.assertFalse(result.ready_for_generation)
+        self.assertTrue(
+            any("API endpoint allowlists" in item for item in result.validation_errors)
+        )
+
+    def test_endpoint_host_must_match_verified_domain_allowlist(self):
+        design = CapabilityDesign(
+            **{
+                **self.design.__dict__,
+                "allowed_endpoints": ["https://attacker.example/v1/profile"],
+            }
+        )
+        result = self.builder.build(
+            self.request,
+            self.discovery,
+            design,
+            verification=self.verified_evidence(),
+        )
+        self.assertFalse(result.ready_for_generation)
+        self.assertTrue(
+            any("not in the external domain allowlist" in item
+                for item in result.validation_errors)
+        )
+
+    def test_credential_references_must_be_safe_aliases(self):
+        design = CapabilityDesign(
+            **{
+                **self.design.__dict__,
+                "credential_refs": ["../private_token"],
+            }
+        )
+        result = self.builder.build(
+            self.request,
+            self.discovery,
+            design,
+            verification=self.verified_evidence(),
+        )
+        self.assertFalse(result.ready_for_generation)
+        self.assertTrue(
+            any("Invalid credential reference alias" in item
+                for item in result.validation_errors)
+        )
+
     def test_source_url_alone_does_not_authorize_generation(self):
         result = self.builder.build(self.request, self.discovery, self.design)
         self.assertFalse(result.ready_for_generation)

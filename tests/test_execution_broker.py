@@ -92,6 +92,15 @@ class CapabilityExecutionBrokerTests(unittest.TestCase):
             )
         self.assertEqual(FakeConnection.calls, [])
 
+    def test_encoded_path_traversal_is_rejected(self):
+        with self.assertRaises(PermissionError):
+            self.broker.handle(
+                "http_request",
+                method="GET",
+                url="https://api.example.com/v1/items/%2e%2e/users",
+            )
+        self.assertEqual(FakeConnection.calls, [])
+
     def test_private_dns_answer_is_rejected_before_connection(self):
         with patch(
             "app.upgrade.research_provider.socket.getaddrinfo",
