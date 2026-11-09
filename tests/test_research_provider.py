@@ -120,13 +120,13 @@ class CapabilityResearchProviderTests(unittest.TestCase):
         self.assertTrue(result.unresolved_questions)
 
     def test_subdomain_is_not_trusted_by_parent_domain_entry(self):
-        search = FakeSearch([
+        search = SearchAdapter([
             ResearchSearchHit(
                 url="https://attacker.example.com/docs",
                 title="Untrusted subdomain",
             )
         ])
-        fetch = FakeFetch({
+        fetch = FetchAdapter({
             "https://attacker.example.com/docs": RetrievedPage(
                 url="https://attacker.example.com/docs",
                 title="Untrusted subdomain",
