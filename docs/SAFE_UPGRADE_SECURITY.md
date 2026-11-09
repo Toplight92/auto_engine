@@ -37,9 +37,9 @@ A missing image, Docker failure, timeout, or failing test keeps the artifact qua
 
 ## Activation remains manual
 
-Passing static checks, ClamAV, and isolated tests does **not** activate an upgrade. The capability remains disabled until a human approval workflow and a separately registered executable implementation are in place.
+Passing static checks, ClamAV, and isolated tests does **not** itself authorize activation. The coordinator creates a pending, digest-bound approval request only after the generated artifact has passed validation and has been snapshotted.
 
-The current system does not yet provide a complete generated-code lifecycle, durable artifact snapshots, or automatic rollback to a previous executable version. Production deployment remains disabled. Do not treat a registered proposal as an executable integration.
+After a human decision, the explicit `register_approved_implementation` path verifies the approval ledger, operator identity, artifact version, and snapshot digest before attaching the `SandboxedArtifactImplementation` proxy. Only then is the tool enabled, and `requires_approval` remains true so each execution still needs a separate human `ToolApproval`. Recording an approval through the local API does not automatically register or activate the implementation; the trusted coordinator path must be invoked.
 
 
 ## Durable artifact versions and rollback preparation
@@ -64,8 +64,31 @@ Approval requests are persisted atomically in `runtime/upgrade_approvals.json`, 
 
 The tool executor now checks the durable approval ledger before attaching an implementation to a generated capability or replacing an implementation marked as protected. A caller-supplied approval object without a matching persisted, approved request is rejected. The approval must match the target tool, action, version, and artifact digest.
 
-The remaining implementation-lifecycle boundary is deliberate: the executor currently receives a Python callable, and a trusted artifact loader has not yet been implemented to prove that the callable was loaded from the exact approved snapshot. Therefore, a ledger approval is necessary but is not by itself sufficient to claim artifact-to-callable provenance. Generated code must remain unregistered until that verified loader and authenticated approval interface are connected.
+Artifact-to-callable provenance is now enforced by the sandbox proxy: the coordinator constructs the wrapper from the exact approved snapshot metadata, the executor accepts only that wrapper for generated capabilities, and the wrapper rechecks the approval ledger and snapshot digest before every invocation. Generated Python is never imported into the Auto Engine host process.
 
+The approval interface is still a single-operator local boundary based on the configured bearer token and operator ID. A multi-user identity provider, role management, and a user-facing registration/activation workflow remain separate product work; do not expose the local plain-HTTP approval API beyond loopback.
+
+
+## Contract-driven code generation
+
+When `generate_implementation=True` is requested, the coordinator selects the exact solution contract and requires it to be generation-ready, including independent verification. The code generator receives the capability contract and approved research references, then returns an entrypoint and a pytest test file.
+
+Generated source is parsed and statically checked before it is written. The checks require `handle(**kwargs)`, every required function, test coverage that imports the generated entrypoint, and (for external capabilities) a host-broker call in a required function. Imports are restricted to a small standard-library allowlist; module-level executable statements, decorators, reflective dunder access, dynamic imports, filesystem access, subprocesses, sockets, and credential access are rejected. Source is never imported or executed on the host. Files are written only into an existing, empty staging directory, then go through static inspection, ClamAV, isolated pytest, and immutable snapshotting.
+
+## Host-mediated external request broker
+
+Generated containers retain `--network=none`. For contracts with external permissions, the host mounts a per-invocation Unix-domain socket into the container. The generated entrypoint receives only a narrow `host_request` callable; it cannot access the broker's socket object or host credentials directly.
+
+The broker enforces all of the following:
+
+- HTTPS on port 443 only, with exact verified hostnames and explicit endpoint path prefixes from the capability contract.
+- DNS resolution rejects private, loopback, link-local, reserved, multicast, and unspecified addresses; the TCP connection is pinned to the validated public IP while TLS verifies the original hostname.
+- `GET` and `HEAD` require `external_read`. `POST`, `PUT`, `PATCH`, and `DELETE` require `external_write` and a valid per-execution human approval.
+- Redirects are not followed automatically. A redirect target must be submitted as a new request and pass the same host and endpoint checks.
+- Generated code cannot supply Authorization, Cookie, API-key, token, or other authentication headers. Credential aliases in the contract are resolved only by the host from environment variables named `AUTO_ENGINE_CREDENTIAL_<ALIAS>`; the secret is injected into the outbound request and never sent into the container.
+- Request bodies are limited to 64 KB, responses to 1 MB, each invocation to 20 broker requests, and network requests to a bounded timeout.
+
+Credential aliases are identifiers, not secrets. Configure the matching environment variables through the deployment's secret-management mechanism. Never put credential values in prompts, capability contracts, generated files, or source control. A capability must declare exact domains, endpoint prefixes, permission scopes, and any credential aliases before it can be generated and approved.
 
 ## Sandboxed approved implementation runtime
 
@@ -73,7 +96,7 @@ Generated capability source is not imported into the Auto Engine host process. T
 
 The container uses no network, a read-only root filesystem and artifact mount, no Linux capabilities, no-new-privileges, an unprivileged UID, PID/memory/CPU limits, a bounded timeout, and a small writable temporary filesystem. No host environment variables or credentials are passed into the container. The entrypoint must expose `handle(**kwargs)` and accept/return JSON-compatible values. External network integrations must use a separately reviewed and permissioned bridge; the generated container receives no direct network access.
 
-Snapshots are readable by the unprivileged container user. Their immutability is enforced by the version store and verified SHA-256 manifest rather than relying on host file permissions alone. The capability remains disabled after implementation registration; this runtime does not enable it or perform production deployment.
+Snapshots are readable by the unprivileged container user. Their immutability is enforced by the version store and verified SHA-256 manifest rather than relying on host file permissions alone. The capability is enabled only after the exact approved snapshot is registered through the coordinator. The tool still requires a separate human approval for every execution. The runtime does not perform general production deployment or bypass the tool approval policy.
 
 
 ## Local approval API
