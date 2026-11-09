@@ -100,6 +100,8 @@ class CapabilityCodeGenerator:
             "external_domains": list(specification.external_domains),
             "allowed_endpoints": list(specification.allowed_endpoints),
             "credential_refs": list(specification.credential_refs),
+            "credential_headers": dict(specification.credential_headers),
+            "credential_prefixes": dict(specification.credential_prefixes),
             "constraints": list(specification.constraints),
             "inputs": [
                 {
