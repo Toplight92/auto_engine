@@ -47,6 +47,7 @@ class CapabilitySpecificationTests(unittest.TestCase):
             outputs=[ContractField("recommendations", "array", "Actionable profile improvement recommendations.")],
             permissions=["external_read"],
             external_domains=["api.linkedin.com"],
+            allowed_endpoints=["https://api.linkedin.com/v2/me"],
             approval_conditions=["User must authorize LinkedIn account read access."],
             acceptance_tests=["Reject requests without account authorization.", "Return a structured recommendation list for a valid profile."],
             rollback_strategy="Disable the integration and revoke its OAuth grant.",

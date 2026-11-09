@@ -104,6 +104,8 @@ class LLMReasoningTests(unittest.TestCase):
                         '"description":"Profile analysis result."}],'
                         '"dependencies":[],"permissions":["external_read"],'
                         '"external_domains":["api.linkedin.com"],'
+                        '"allowed_endpoints":["https://api.linkedin.com/v2/me"],'
+                        '"credential_refs":["linkedin_read_token"],'
                         '"approval_conditions":["User authorizes account read access."],'
                         '"acceptance_tests":["Reject unauthorized profile reads."],'
                         '"rollback_strategy":"Disable integration and revoke access.",'
@@ -157,6 +159,8 @@ class LLMReasoningTests(unittest.TestCase):
         self.assertIsNotNone(design)
         self.assertEqual(design.solution_name, discovery.name)
         self.assertEqual(design.permissions, ["external_read"])
+        self.assertEqual(design.allowed_endpoints, ["https://api.linkedin.com/v2/me"])
+        self.assertEqual(design.credential_refs, ["linkedin_read_token"])
         self.assertEqual(design.evidence_sources, [verification.source])
         self.assertEqual(len(design.inputs), 1)
         payload = json.loads(executor.calls[0][1]["messages"][1]["content"])

@@ -133,6 +133,7 @@ class CapabilityCodeGeneratorTests(unittest.TestCase):
         }
         self.specification.permissions = ["external_read"]
         self.specification.external_domains = ["api.example.com"]
+        self.specification.allowed_endpoints = ["https://api.example.com/v1/names/"]
         self.specification.credential_refs = ["example_token"]
         self.specification.approval_conditions = [
             "The user must authorize external profile reads."
