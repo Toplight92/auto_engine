@@ -110,6 +110,50 @@ class CapabilityResearchProviderTests(unittest.TestCase):
         self.assertNotEqual(source.content, "untrusted snippet")
         self.assertEqual(result.verified_external_domains, ["docs.example.com"])
 
+    def test_research_many_searches_each_question_and_deduplicates_sources(self):
+        class QuestionSearch:
+            def __init__(self):
+                self.queries = []
+
+            def search(self, query, *, limit=8):
+                self.queries.append(query)
+                return [
+                    ResearchSearchHit(
+                        url=f"https://docs.example.com/{len(self.queries)}",
+                        title=f"Question {len(self.queries)}",
+                    )
+                ][:limit]
+
+        search = QuestionSearch()
+        pages = {
+            f"https://docs.example.com/{index}": RetrievedPage(
+                f"https://docs.example.com/{index}",
+                f"Question {index}",
+                f"Verified documentation for question {index}.",
+            )
+            for index in range(1, 4)
+        }
+        provider = CapabilityResearchProvider(
+            search,
+            FetchAdapter(pages),
+            trusted_documentation_domains=["docs.example.com"],
+            max_sources=3,
+        )
+
+        result = provider.research_many([
+            "API authentication",
+            "Required permissions",
+            "API rate limits",
+        ])
+
+        self.assertEqual(
+            search.queries,
+            ["API authentication", "Required permissions", "API rate limits"],
+        )
+        self.assertEqual(len(result.sources), 3)
+        self.assertEqual(result.questions_answered, search.queries)
+        self.assertEqual(result.unresolved_questions, [])
+
     def test_search_snippet_without_fetch_is_not_evidence(self):
         url = "https://docs.example.com/api"
         provider = self.provider([ResearchSearchHit(url, "API", "snippet only")], {})

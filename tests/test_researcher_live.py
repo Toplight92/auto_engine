@@ -60,6 +60,46 @@ class CapabilityResearcherLiveTests(unittest.TestCase):
         self.assertIn("What security and privacy risks exist?", provider.queries[0])
         self.assertIn("What are the reliability, cost, and maintenance considerations?", provider.queries[0])
 
+    def test_live_provider_receives_separate_targeted_research_questions(self):
+        source = RetrievedResearchSource(
+            url="https://docs.example.com/api",
+            final_url="https://docs.example.com/api",
+            title="Official API",
+            content="Authentication and permission documentation.",
+            content_sha256="b" * 64,
+            official=True,
+            host="docs.example.com",
+        )
+        evidence = CapabilityResearchEvidence(
+            sources=[source],
+            questions_answered=["Official docs retrieved."],
+            verified_external_domains=["api.example.com"],
+        )
+
+        class MultiQueryProvider(StaticResearchProvider):
+            def research_many(self, queries):
+                self.queries.extend(queries)
+                return self.evidence
+
+        provider = MultiQueryProvider(evidence)
+        result = CapabilityResearcher(provider=provider).research(
+            CapabilityResearchRequest(
+                capability="calendar_sync",
+                required_functions=["list_events"],
+                constraints=["read before write"],
+                project_context="Use the user's selected workspace.",
+            )
+        )
+
+        self.assertTrue(result.complete)
+        self.assertEqual(len(provider.queries), 7)
+        self.assertTrue(all("calendar_sync" in query for query in provider.queries))
+        self.assertTrue(all("list_events" in query for query in provider.queries))
+        self.assertTrue(all("read before write" in query for query in provider.queries))
+        self.assertTrue(all("Use the user's selected workspace." in query for query in provider.queries))
+        self.assertIn("What authentication does calendar_sync require?", provider.queries[2])
+        self.assertIn("What security and privacy risks exist?", provider.queries[4])
+
     def test_missing_provider_does_not_claim_research_completed(self):
         with patch.dict(os.environ, {"AUTO_ENGINE_RESEARCH_TRUSTED_DOMAINS": ""}):
             researcher = CapabilityResearcher()
