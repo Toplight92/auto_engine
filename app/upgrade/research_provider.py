@@ -138,15 +138,37 @@ class CapabilityResearchProvider:
         return host in self.trusted_domains
 
     def research(self, query: str) -> CapabilityResearchEvidence:
-        """Search, fetch and hash sources; fail closed on unsafe or weak results."""
-        if not isinstance(query, str) or not query.strip():
-            raise ValueError("Research query cannot be empty.")
+        """Search, fetch and hash sources for one research question."""
+        return self.research_many([query])
 
-        hits = self.search_adapter.search(query.strip(), limit=self.max_sources)
+    def research_many(self, queries: List[str]) -> CapabilityResearchEvidence:
+        """Research separate questions while deduplicating and bounding sources."""
+        normalized_queries = [
+            item.strip() for item in queries
+            if isinstance(item, str) and item.strip()
+        ]
+        if not normalized_queries:
+            raise ValueError("At least one research query is required.")
+
+        per_query_limit = max(
+            1,
+            min(self.max_sources, self.max_sources // len(normalized_queries)),
+        )
+        unique_hits: Dict[str, ResearchSearchHit] = {}
+        hit_queries: Dict[str, set] = {}
+        for query in normalized_queries:
+            hits = self.search_adapter.search(query, limit=per_query_limit)
+            for hit in hits[:per_query_limit]:
+                if not isinstance(hit.url, str) or not hit.url.strip():
+                    continue
+                unique_hits.setdefault(hit.url, hit)
+                hit_queries.setdefault(hit.url, set()).add(query)
+
         sources: List[RetrievedResearchSource] = []
         domains = set()
+        answered_queries = set()
 
-        for hit in hits[: self.max_sources]:
+        for hit in list(unique_hits.values())[: self.max_sources]:
             initial_host = self._https_host(hit.url)
             if not initial_host:
                 continue
@@ -162,8 +184,7 @@ class CapabilityResearchProvider:
             final_host = self._https_host(fetched.url)
             if not final_host or final_host != initial_host:
                 continue
-            official = self._is_trusted_host(final_host)
-            if not official:
+            if not self._is_trusted_host(final_host):
                 continue
             content = fetched.content.strip()
             if not content:
@@ -182,12 +203,12 @@ class CapabilityResearchProvider:
                 )
             )
             domains.add(final_host)
+            answered_queries.update(hit_queries.get(hit.url, set()))
 
-        questions_answered = []
-        if sources:
-            questions_answered.append("Official documentation content was retrieved.")
-        unresolved = [] if sources else [
-            "No fetchable documentation from configured trusted domains was found."
+        questions_answered = sorted(answered_queries)
+        unresolved = [
+            query for query in normalized_queries
+            if query not in answered_queries
         ]
         return CapabilityResearchEvidence(
             sources=sources,

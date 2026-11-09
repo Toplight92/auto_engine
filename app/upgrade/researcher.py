@@ -99,16 +99,25 @@ class CapabilityResearcher:
         evidence = None
         research_complete = False
         if self.provider is not None:
-            query_parts = [
+            query_context = [
                 capability,
-                *request.required_functions,
-                *request.constraints,
-                *research_questions,
+                *(f"Required function: {item}" for item in request.required_functions),
+                *(f"Constraint: {item}" for item in request.constraints),
             ]
             if request.project_context.strip():
-                query_parts.append(request.project_context.strip())
+                query_context.append(
+                    f"Project context: {request.project_context.strip()}"
+                )
+            research_queries = [
+                " ".join([*query_context, question])
+                for question in research_questions
+            ]
             try:
-                evidence = self.provider.research(" ".join(query_parts))
+                research_many = getattr(self.provider, "research_many", None)
+                if callable(research_many):
+                    evidence = research_many(research_queries)
+                else:
+                    evidence = self.provider.research(" ".join(research_queries))
                 research_complete = bool(evidence.sources)
             except Exception as exc:
                 # Provider failures are visible and fail closed; no synthetic
