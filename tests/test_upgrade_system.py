@@ -570,6 +570,7 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
             permissions=["external_read"],
             external_domains=["api.figma.com"],
             allowed_endpoints=["https://api.figma.com/v1/files/{file_key}"],
+            credential_refs=["figma_read_token"],
             approval_conditions=["The user must authorize read access to the selected Figma file."],
             acceptance_tests=[
                 "Reject access without an authorized account.",
@@ -581,9 +582,14 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
 
         registry = ToolRegistry()
         with tempfile.TemporaryDirectory() as artifact_dir, tempfile.TemporaryDirectory() as store_dir:
-            Path(artifact_dir, "implementation.py").write_text(
-                "def summarize_file(file_id):\\n    return {'file_id': file_id}\\n",
+            Path(artifact_dir, "auto_engine_entrypoint.py").write_text(
+                "def handle(**kwargs):\\n    return {'file_id': kwargs['file_id']}\\n",
                 encoding="utf-8",
+            )
+            approval_manager = ApprovalManager(
+                Path(store_dir) / "approvals.json",
+                approver_token="test-approver-secret",
+                approver_id="test-operator",
             )
             coordinator = UpgradeCoordinator(
                 registry=registry,
@@ -591,11 +597,7 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
                 isolated_sandbox=RuntimeSandbox(),
                 versions=VersionManager(),
                 artifact_store=ArtifactStore(Path(store_dir) / "artifacts"),
-                approvals=ApprovalManager(
-                    Path(store_dir) / "approvals.json",
-                    approver_token="test-approver-secret",
-                    approver_id="test-operator",
-                ),
+                approvals=approval_manager,
             )
             plan = coordinator.plan_upgrade(
                 "figma_automation",
@@ -605,6 +607,32 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
                 verification_evidence=evidence,
                 capability_design=design,
             )
+
+            tool = registry.get("figma_automation_platform")
+            self.assertFalse(tool.enabled)
+            coordinator.decide_implementation_approval(
+                plan.approval_request.request_id,
+                decision="approved",
+                decided_by="test-operator",
+                reason="Reviewed the verified Figma API contract and exact artifact.",
+                approver_token="test-approver-secret",
+            )
+            implementation = coordinator.register_approved_request(
+                plan.approval_request.request_id,
+                registered_by="test-operator",
+                runtime_image="python:3.12-slim@sha256:" + ("a" * 64),
+            )
+            self.assertIsNotNone(implementation.execution_broker)
+            self.assertEqual(implementation.execution_broker.allowed_domains, {"api.figma.com"})
+            self.assertEqual(
+                len(implementation.execution_broker.allowed_endpoints["api.figma.com"]),
+                1,
+            )
+            self.assertEqual(implementation.execution_broker.credential_refs, {"figma_read_token"})
+            self.assertEqual(implementation.execution_broker.permissions, {"external_read"})
+            self.assertTrue(tool.enabled)
+            self.assertTrue(tool.requires_approval)
+            self.assertEqual(tool.metadata.get("implementation_status"), "registered")
 
         matching = next(
             item for item in plan.specifications
