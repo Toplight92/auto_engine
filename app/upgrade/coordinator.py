@@ -17,7 +17,7 @@ from app.upgrade.approval_manager import (
     approval_manager as default_approval_manager,
 )
 
-from app.tools.registry import ToolRegistry, tool_registry
+from app.tools.registry import ToolDefinition, ToolRegistry, tool_registry
 from app.tools.executor import (
     ImplementationApproval,
     ToolExecutor,
@@ -655,6 +655,15 @@ class UpgradeCoordinator:
                         version=proposed_version,
                         artifact_digest=plan.artifact_snapshot.digest,
                         requested_by="upgrade_coordinator",
+                        metadata={
+                            "capability": capability,
+                            "solution_name": candidate.solution_name,
+                            "sandbox_image": sandbox_image,
+                            "external_domains": list(matching_specification.external_domains),
+                            "allowed_endpoints": list(matching_specification.allowed_endpoints),
+                            "permissions": list(matching_specification.permissions),
+                            "credential_refs": list(matching_specification.credential_refs),
+                        },
                     )
                 except PermissionError as exc:
                     plan.reasons.append(
@@ -686,6 +695,7 @@ class UpgradeCoordinator:
                         registered_tool.metadata["credential_refs"] = list(
                             matching_specification.credential_refs
                         )
+                        registered_tool.metadata["sandbox_image"] = sandbox_image
             elif plan.artifact_snapshot is not None:
                 plan.reasons.append(
                     "Implementation approval blocked: the matching "
@@ -742,34 +752,79 @@ class UpgradeCoordinator:
         self,
         request_id: str,
         *,
-        runtime_image: str,
         registered_by: str,
+        runtime_image: Optional[str] = None,
     ) -> SandboxedArtifactImplementation:
-        """Resolve an approved request from the ledger and register its exact snapshot."""
+        """Rehydrate and register an approved artifact from signed ledger metadata."""
         record = self.approvals.get_request(request_id)
         if record is None:
             raise KeyError("Approval request was not found.")
-        if record.status != "approved" or record.action != "register_implementation":
+        if (
+            record.status != "approved"
+            or record.action != "register_implementation"
+            or not record.decided_by
+        ):
             raise PermissionError("Only an approved implementation-registration request can be registered.")
 
-        tool = self.registry.get(record.target)
-        if tool is None:
-            raise PermissionError("The approved target is not present in the tool registry.")
-        metadata = tool.metadata
-        capability = str(metadata.get("artifact_capability") or "")
-        version = str(metadata.get("artifact_version") or "")
+        signed_metadata = record.metadata
+        capability = str(signed_metadata.get("capability") or "").strip().lower()
+        solution_name = str(signed_metadata.get("solution_name") or "").strip()
+        pinned_image = str(signed_metadata.get("sandbox_image") or "").strip()
         if (
-            metadata.get("approval_request_id") != request_id
-            or metadata.get("artifact_digest") != record.artifact_digest
-            or version != record.version
+            not capability
+            or not solution_name
+            or not pinned_image
             or f"{capability}_platform" != record.target
         ):
-            raise PermissionError("The approval record is not bound to the current registered artifact.")
+            raise PermissionError("Signed approval metadata is incomplete or inconsistent.")
+        if runtime_image and runtime_image != pinned_image:
+            raise PermissionError("Requested runtime image differs from the image tested for this artifact.")
+
+        snapshot = self.artifact_store.verify_snapshot(capability, record.version)
+        if snapshot.digest != record.artifact_digest:
+            raise PermissionError("The approved artifact snapshot no longer matches its signed digest.")
+
+        tool = self.registry.get(record.target)
+        expected_metadata = {
+            "solution": solution_name,
+            "version": record.version,
+            "activation_status": "pending_human_approval",
+            "implementation_status": "not_registered",
+            "approval_request_id": request_id,
+            "artifact_digest": record.artifact_digest,
+            "artifact_capability": capability,
+            "artifact_version": record.version,
+            "artifact_path": snapshot.path,
+            "external_domains": list(signed_metadata.get("external_domains") or []),
+            "allowed_endpoints": list(signed_metadata.get("allowed_endpoints") or []),
+            "permissions": list(signed_metadata.get("permissions") or []),
+            "credential_refs": list(signed_metadata.get("credential_refs") or []),
+            "sandbox_image": pinned_image,
+        }
+        if tool is None:
+            tool = ToolDefinition(
+                name=record.target,
+                description=f"Approved generated capability for {capability}.",
+                category="platform",
+                capabilities=[capability],
+                permissions=list(signed_metadata.get("permissions") or []),
+                enabled=False,
+                requires_approval=True,
+                metadata=dict(expected_metadata),
+            )
+            self.registry.register(tool)
+        else:
+            for key, value in expected_metadata.items():
+                if key in tool.metadata and tool.metadata.get(key) != value:
+                    raise PermissionError("The in-memory tool metadata conflicts with the signed approval record.")
+                tool.metadata.setdefault(key, value)
+            tool.enabled = False
+            tool.requires_approval = True
 
         return self.register_approved_implementation(
             capability,
-            version=version,
-            runtime_image=runtime_image,
+            version=record.version,
+            runtime_image=pinned_image,
             registered_by=registered_by,
         )
 
@@ -820,6 +875,10 @@ class UpgradeCoordinator:
             raise ValueError("The approved capability is not registered in the tool catalog.")
 
         metadata = tool.metadata
+        if metadata.get("sandbox_image") != runtime_image:
+            raise PermissionError(
+                "Runtime image does not match the digest-pinned image tested for this artifact."
+            )
         if (
             metadata.get("implementation_status") == "registered"
             or self.executor.has_implementation(tool_name)
@@ -892,6 +951,10 @@ class UpgradeCoordinator:
             approval_request_id=request_id,
             version=normalized_version,
             artifact_digest=artifact_digest,
+        )
+        self.approvals.mark_registered(
+            request_id,
+            registered_by=actor,
         )
         self.executor.register_implementation(
             tool_name,
