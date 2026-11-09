@@ -233,9 +233,9 @@ def create_approval_server(
 
     class BoundApprovalRequestHandler(ApprovalRequestHandler):
         approvals = manager
-        coordinator = coordinator
         runtime_image = configured_runtime_image
 
+    BoundApprovalRequestHandler.coordinator = coordinator
     return ApprovalHTTPServer((host, port), BoundApprovalRequestHandler)
 
 
