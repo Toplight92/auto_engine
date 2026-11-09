@@ -186,7 +186,7 @@ class SandboxedArtifactImplementationTests(unittest.TestCase):
                         "url": "https://api.example.com/v1/items",
                         "body": "{}",
                     },
-                }).encode("utf-8") + b"\\n"
+                }).encode("utf-8") + b"\n"
             )
             stream.flush()
             reply = json.loads(stream.readline().decode("utf-8"))
@@ -244,7 +244,7 @@ class SandboxedArtifactImplementationTests(unittest.TestCase):
                         "url": "https://api.example.com/v1/items",
                         "body": "{}",
                     },
-                }).encode("utf-8") + b"\\n"
+                }).encode("utf-8") + b"\n"
             )
             stream.flush()
             reply = json.loads(stream.readline().decode("utf-8"))
