@@ -43,6 +43,7 @@ class CapabilityResearcherLiveTests(unittest.TestCase):
             capability="calendar_sync",
             required_functions=["list_events", "create_event"],
             constraints=["read before write"],
+            project_context="Workspace requires user-scoped access.",
         )
 
         result = researcher.research(request)
@@ -53,6 +54,11 @@ class CapabilityResearcherLiveTests(unittest.TestCase):
         self.assertEqual(len(provider.queries), 1)
         self.assertIn("list_events", provider.queries[0])
         self.assertIn("read before write", provider.queries[0])
+        self.assertIn("Workspace requires user-scoped access.", provider.queries[0])
+        self.assertIn("What authentication does calendar_sync require?", provider.queries[0])
+        self.assertIn("What permissions are required?", provider.queries[0])
+        self.assertIn("What security and privacy risks exist?", provider.queries[0])
+        self.assertIn("What are the reliability, cost, and maintenance considerations?", provider.queries[0])
 
     def test_missing_provider_does_not_claim_research_completed(self):
         with patch.dict(os.environ, {"AUTO_ENGINE_RESEARCH_TRUSTED_DOMAINS": ""}):

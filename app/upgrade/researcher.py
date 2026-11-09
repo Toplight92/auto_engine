@@ -99,7 +99,12 @@ class CapabilityResearcher:
         evidence = None
         research_complete = False
         if self.provider is not None:
-            query_parts = [capability, *request.required_functions, *request.constraints]
+            query_parts = [
+                capability,
+                *request.required_functions,
+                *request.constraints,
+                *research_questions,
+            ]
             if request.project_context.strip():
                 query_parts.append(request.project_context.strip())
             try:
