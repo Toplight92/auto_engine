@@ -13,6 +13,8 @@ from app.upgrade.capability_specification import (
 from app.upgrade.code_generator import CapabilityCodeGenerator
 from app.upgrade.evidence_verifier import CapabilityVerificationResult
 from app.upgrade.researcher import CapabilityDiscovery, CapabilityResearchRequest
+from app.upgrade.research_provider import CapabilityResearchEvidence, RetrievedResearchSource
+from hashlib import sha256
 from app.tools.executor import ToolExecutionResult
 
 
@@ -148,6 +150,49 @@ class CapabilityCodeGeneratorTests(unittest.TestCase):
         prompt = executor.calls[0][1]["messages"][0]["content"]
         self.assertIn("host_request", prompt)
         self.assertIn("credential_refs", executor.calls[0][1]["messages"][1]["content"])
+
+    def test_only_hash_verified_official_research_reaches_code_generation(self):
+        content = "Official API documentation for the verified provider."
+        trusted_source = RetrievedResearchSource(
+            url="https://docs.example.com/api",
+            final_url="https://docs.example.com/api",
+            title="Official API",
+            content=content,
+            content_sha256=sha256(content.encode("utf-8")).hexdigest(),
+            official=True,
+            host="docs.example.com",
+        )
+        tampered_source = RetrievedResearchSource(
+            url="https://docs.example.com/tampered",
+            final_url="https://docs.example.com/tampered",
+            title="Tampered API",
+            content="Altered after retrieval.",
+            content_sha256="0" * 64,
+            official=True,
+            host="docs.example.com",
+        )
+        untrusted_source = RetrievedResearchSource(
+            url="https://attacker.example/api",
+            final_url="https://attacker.example/api",
+            title="Untrusted API",
+            content=content,
+            content_sha256=sha256(content.encode("utf-8")).hexdigest(),
+            official=True,
+            host="attacker.example",
+        )
+        evidence = CapabilityResearchEvidence(
+            sources=[trusted_source, tampered_source, untrusted_source],
+            verified_external_domains=["docs.example.com"],
+        )
+
+        payload = CapabilityCodeGenerator._evidence_payload(
+            self.specification,
+            evidence,
+        )
+
+        self.assertEqual(len(payload), 1)
+        self.assertEqual(payload[0]["url"], "https://docs.example.com/api")
+        self.assertEqual(payload[0]["content"], content)
 
     def test_unapproved_import_is_rejected_without_execution(self):
         malicious = dict(self.generated)

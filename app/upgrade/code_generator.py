@@ -10,11 +10,13 @@ from __future__ import annotations
 import ast
 from dataclasses import dataclass, field
 from hashlib import sha256
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit
 
 
 @dataclass
@@ -273,19 +275,56 @@ class CapabilityCodeGenerator:
     ) -> List[Dict[str, str]]:
         if research_evidence is None:
             return []
-        approved_urls = set(getattr(specification, "evidence_sources", []))
+        verified_domains = {
+            str(item).strip().lower().rstrip(".")
+            for item in getattr(research_evidence, "verified_external_domains", [])
+            if isinstance(item, str) and item.strip()
+        }
         result = []
+        seen_urls = set()
         for source in getattr(research_evidence, "sources", [])[:8]:
-            if not getattr(source, "official", False):
+            if getattr(source, "official", False) is not True:
                 continue
-            if source.final_url not in approved_urls and source.url not in approved_urls:
+            content = getattr(source, "content", None)
+            final_url = getattr(source, "final_url", None)
+            source_host = getattr(source, "host", None)
+            digest = getattr(source, "content_sha256", None)
+            if not all(isinstance(item, str) and item for item in (
+                content, final_url, source_host, digest
+            )):
                 continue
+            try:
+                parsed = urlsplit(final_url)
+                host = (
+                    parsed.hostname.lower().rstrip(".").encode("idna").decode("ascii")
+                    if parsed.hostname else ""
+                )
+                ipaddress.ip_address(host)
+                is_ip_literal = True
+            except ValueError:
+                is_ip_literal = False
+            except (AttributeError, UnicodeError):
+                continue
+            if (
+                parsed.scheme.lower() != "https"
+                or not host
+                or parsed.username
+                or parsed.password
+                or parsed.fragment
+                or is_ip_literal
+                or host != source_host.strip().lower().rstrip(".")
+                or host not in verified_domains
+                or sha256(content.encode("utf-8")).hexdigest() != digest
+                or final_url in seen_urls
+            ):
+                continue
+            seen_urls.add(final_url)
             result.append(
                 {
-                    "url": source.final_url,
-                    "title": source.title[:500],
-                    "sha256": source.content_sha256,
-                    "content": source.content[:12000],
+                    "url": final_url,
+                    "title": str(getattr(source, "title", ""))[:500],
+                    "sha256": digest,
+                    "content": content[:12000],
                 }
             )
         return result
