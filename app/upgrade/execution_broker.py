@@ -51,6 +51,7 @@ class CapabilityExecutionBroker:
         self,
         *,
         allowed_domains: List[str],
+        allowed_endpoints: List[str],
         permissions: List[str],
         credential_refs: Optional[List[str]] = None,
         credential_provider: Optional[Callable[[str], Optional[str]]] = None,
@@ -64,6 +65,38 @@ class CapabilityExecutionBroker:
         }
         if not self.allowed_domains:
             raise ValueError("At least one exact external domain is required.")
+        self.allowed_endpoints: Dict[str, List[str]] = {}
+        for endpoint in allowed_endpoints:
+            try:
+                parsed_endpoint = urlsplit(str(endpoint).strip())
+                endpoint_host = (
+                    parsed_endpoint.hostname.encode("idna").decode("ascii").lower().rstrip(".")
+                    if parsed_endpoint.hostname else ""
+                )
+                endpoint_port = parsed_endpoint.port
+            except (ValueError, UnicodeError):
+                raise ValueError("External endpoint allowlist entry is invalid.")
+            endpoint_path = parsed_endpoint.path or "/"
+            if (
+                parsed_endpoint.scheme.lower() != "https"
+                or not endpoint_host
+                or endpoint_host not in self.allowed_domains
+                or parsed_endpoint.username
+                or parsed_endpoint.password
+                or endpoint_port not in (None, 443)
+                or parsed_endpoint.query
+                or parsed_endpoint.fragment
+                or not endpoint_path.startswith("/")
+                or endpoint_path.startswith("//")
+                or any(part in {".", ".."} for part in endpoint_path.split("/"))
+                or "*" in endpoint_path
+            ):
+                raise ValueError("External endpoints must be exact HTTPS paths on allowlisted domains.")
+            self.allowed_endpoints.setdefault(endpoint_host, [])
+            if endpoint_path not in self.allowed_endpoints[endpoint_host]:
+                self.allowed_endpoints[endpoint_host].append(endpoint_path)
+        if not self.allowed_endpoints:
+            raise ValueError("At least one exact HTTPS API endpoint path is required.")
         self.permissions = set(permissions)
         if not self.permissions.issubset(
             {"read", "draft", "external_read", "external_write"}
@@ -128,6 +161,16 @@ class CapabilityExecutionBroker:
         if host not in self.allowed_domains:
             raise PermissionError("The requested host is outside the verified domain allowlist.")
         port = parsed.port or 443
+        if port != 443:
+            raise PermissionError("Only the standard HTTPS port is permitted.")
+        request_path = parsed.path or "/"
+        allowed_paths = self.allowed_endpoints.get(host, [])
+        if not any(
+            request_path == prefix
+            or request_path.startswith(prefix.rstrip("/") + "/")
+            for prefix in allowed_paths
+        ):
+            raise PermissionError("The requested API path is outside the capability endpoint allowlist.")
         pinned_ip = SafeHttpsFetchAdapter._resolve_public_ip(host, port)
 
         raw_headers = params.get("headers", {})
