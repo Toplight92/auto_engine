@@ -637,7 +637,7 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
     def test_coordinator_generates_stages_tests_and_requests_approval(self):
         import json
         from app.tools.registry import ToolRegistry
-        from app.tools.executor import ToolExecutionResult
+        from app.tools.executor import ToolExecutionResult, ToolExecutor
         from app.upgrade.isolated_sandbox import IsolatedSandboxResult
         from app.upgrade.artifact_store import ArtifactStore
         from app.upgrade.approval_manager import ApprovalManager
@@ -764,6 +764,12 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
 
         registry = ToolRegistry()
         with tempfile.TemporaryDirectory() as generated_dir, tempfile.TemporaryDirectory() as store_dir:
+            approval_manager = ApprovalManager(
+                Path(store_dir) / "approvals.json",
+                approver_token="test-approver-secret",
+                approver_id="test-operator",
+            )
+            executor = ToolExecutor(registry=registry, approval_manager=approval_manager)
             coordinator = UpgradeCoordinator(
                 registry=registry,
                 researcher=StaticResearcher(),
@@ -773,11 +779,8 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
                 isolated_sandbox=RuntimeSandbox(),
                 versions=VersionManager(),
                 artifact_store=ArtifactStore(Path(store_dir) / "artifacts"),
-                approvals=ApprovalManager(
-                    Path(store_dir) / "approvals.json",
-                    approver_token="test-approver-secret",
-                    approver_id="test-operator",
-                ),
+                approvals=approval_manager,
+                executor=executor,
                 code_generator=CapabilityCodeGenerator(executor=FakeExecutor()),
             )
             plan = coordinator.plan_upgrade(
@@ -788,6 +791,24 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
                 generate_implementation=True,
                 generated_artifact_dir=generated_dir,
                 sandbox_image="python:3.12-slim@sha256:" + ("a" * 64),
+            )
+            with self.assertRaises(PermissionError):
+                coordinator.register_approved_implementation(
+                    "text_normalization", version="0.1.0",
+                    runtime_image="python:3.12-slim@sha256:" + ("a" * 64),
+                    registered_by="test-operator",
+                )
+            decision = coordinator.decide_implementation_approval(
+                plan.approval_request.request_id,
+                decision="approved", decided_by="test-operator",
+                reason="Reviewed the generated artifact and test result.",
+                approver_token="test-approver-secret",
+            )
+            self.assertEqual(decision.status, "approved")
+            coordinator.register_approved_implementation(
+                "text_normalization", version="0.1.0",
+                runtime_image="python:3.12-slim@sha256:" + ("a" * 64),
+                registered_by="test-operator",
             )
             generated_entrypoint_exists = Path(
                 generated_dir,
@@ -810,10 +831,12 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
         self.assertTrue(generated_tests_exist)
         tool = registry.get("text_normalization_platform")
         self.assertIsNotNone(tool)
-        self.assertFalse(tool.enabled)
+        self.assertTrue(executor.has_implementation("text_normalization_platform"))
+        self.assertTrue(tool.enabled)
+        self.assertTrue(tool.requires_approval)
         self.assertEqual(
             tool.metadata.get("implementation_status"),
-            "not_registered",
+            "registered",
         )
 
     def test_failed_isolated_tests_quarantine_upgrade(self):
