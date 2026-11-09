@@ -37,6 +37,7 @@ class CapabilityDesign:
     dependencies: List[str] = field(default_factory=list)
     permissions: List[str] = field(default_factory=list)
     external_domains: List[str] = field(default_factory=list)
+    credential_refs: List[str] = field(default_factory=list)
     approval_conditions: List[str] = field(default_factory=list)
     acceptance_tests: List[str] = field(default_factory=list)
     rollback_strategy: str = ""
@@ -57,6 +58,7 @@ class CapabilitySpecification:
     dependencies: List[str] = field(default_factory=list)
     permissions: List[str] = field(default_factory=list)
     external_domains: List[str] = field(default_factory=list)
+    credential_refs: List[str] = field(default_factory=list)
     approval_conditions: List[str] = field(default_factory=list)
     acceptance_tests: List[str] = field(default_factory=list)
     rollback_strategy: str = ""
@@ -187,6 +189,18 @@ class CapabilitySpecificationBuilder:
                     f"External domain {domain!r} is not independently verified."
                 )
 
+        credential_refs = []
+        for reference in design.credential_refs:
+            candidate = reference.strip().lower()
+            if not _NAME_PATTERN.fullmatch(candidate):
+                errors.append(f"Invalid credential reference alias: {reference!r}.")
+            elif candidate in credential_refs:
+                errors.append(f"Duplicate credential reference alias: {candidate}.")
+            else:
+                credential_refs.append(candidate)
+        if credential_refs and not domains:
+            errors.append("Credential references require an explicit external domain allowlist.")
+
         needs_account_access = bool({"external_read", "external_write"} & set(design.permissions))
         if needs_account_access and not domains:
             errors.append("External account permissions require explicit HTTPS domain allowlists.")
@@ -225,6 +239,7 @@ class CapabilitySpecificationBuilder:
             dependencies=list(design.dependencies),
             permissions=list(dict.fromkeys(design.permissions)),
             external_domains=domains,
+            credential_refs=credential_refs,
             approval_conditions=list(design.approval_conditions),
             acceptance_tests=list(design.acceptance_tests),
             rollback_strategy=design.rollback_strategy.strip(),
