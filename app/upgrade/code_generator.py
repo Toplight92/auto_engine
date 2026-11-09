@@ -364,9 +364,20 @@ class CapabilityCodeGenerator:
                         f"Generated {label} uses a forbidden call: {function_name}."
                     )
             elif isinstance(node, ast.Attribute):
-                if node.attr in self.FORBIDDEN_ATTRIBUTES:
+                if (
+                    node.attr in self.FORBIDDEN_ATTRIBUTES
+                    or (
+                        node.attr.startswith("__")
+                        and node.attr.endswith("__")
+                    )
+                ):
                     errors.append(
                         f"Generated {label} uses a forbidden reflective attribute: {node.attr}."
+                    )
+            elif isinstance(node, ast.Name):
+                if node.id.startswith("__") and node.id.endswith("__"):
+                    errors.append(
+                        f"Generated {label} uses a forbidden reflective name: {node.id}."
                     )
 
     def _validate_entrypoint(

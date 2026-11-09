@@ -172,13 +172,21 @@ class SandboxedArtifactImplementation:
             except (OSError, TimeoutError):
                 return
             with connection:
+                connection.settimeout(self.timeout_seconds)
                 stream = connection.makefile("rwb")
+                request_count = 0
                 while True:
                     try:
                         line = stream.readline(self.MAX_BROKER_MESSAGE_BYTES + 1)
                         if not line:
                             break
-                        if len(line) > self.MAX_BROKER_MESSAGE_BYTES:
+                        request_count += 1
+                        if request_count > 20:
+                            response = {
+                                "ok": False,
+                                "error": "Broker request count exceeds the per-invocation limit.",
+                            }
+                        elif len(line) > self.MAX_BROKER_MESSAGE_BYTES:
                             response = {
                                 "ok": False,
                                 "error": "Broker message exceeds the configured size limit.",

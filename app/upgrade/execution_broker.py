@@ -193,6 +193,10 @@ class CapabilityExecutionBroker:
             if (
                 not name
                 or normalized_name in self.BLOCKED_REQUEST_HEADERS
+                or any(
+                    fragment in normalized_name
+                    for fragment in ("authorization", "cookie", "token", "api-key", "secret", "credential")
+                )
                 or not re.fullmatch(r"[A-Za-z0-9-]{1,64}", name)
             ):
                 raise PermissionError("A request header is not permitted.")
@@ -220,6 +224,8 @@ class CapabilityExecutionBroker:
             raise ValueError("Request body must be text or bytes.")
         if body_bytes is not None and len(body_bytes) > self.MAX_BODY_BYTES:
             raise ValueError("Request body exceeds the configured size limit.")
+        if is_read and body_bytes is not None:
+            raise ValueError("Read-only requests cannot include a request body.")
 
         path = parsed.path or "/"
         if parsed.query:
