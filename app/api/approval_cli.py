@@ -91,6 +91,12 @@ def build_parser() -> argparse.ArgumentParser:
             required=True,
             help="Human-readable reason for the decision.",
         )
+
+    register_command = commands.add_parser(
+        "register",
+        help="Register an already-approved generated implementation.",
+    )
+    register_command.add_argument("request_id")
     return parser
 
 
@@ -115,6 +121,20 @@ def main(argv: Optional[List[str]] = None) -> int:
             if not isinstance(records, list):
                 raise ValueError("Approval API returned an invalid request list.")
             _print_requests(records)
+            return 0
+
+        if args.command == "register":
+            result = _request(
+                "POST",
+                f"/approvals/{args.request_id}/register",
+                token=token,
+            )
+            if result.get("registered") is not True:
+                raise ValueError("Approval API did not confirm implementation registration.")
+            print(
+                f"Registered {result.get('tool_name', 'capability')}; "
+                "per-execution approval remains required."
+            )
             return 0
 
         decision = "approved" if args.command == "approve" else "rejected"
