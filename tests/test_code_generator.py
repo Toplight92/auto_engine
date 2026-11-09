@@ -115,20 +115,20 @@ class CapabilityCodeGeneratorTests(unittest.TestCase):
     def test_external_permissions_require_host_broker_usage(self):
         external_source = {
             "entrypoint_source": (
-                "def normalize_name(value, host_request):\\n"
+                "def normalize_name(value, host_request):\n"
                 "    return host_request('http_request', method='GET', "
                 "url='https://api.example.com/v1/names/' + value, "
-                "credential_ref='example_token')\\n\\n"
-                "def handle(**kwargs):\\n"
-                "    return normalize_name(kwargs['name'], kwargs['host_request'])\\n"
+                "credential_ref='example_token')\n\n"
+                "def handle(**kwargs):\n"
+                "    return normalize_name(kwargs['name'], kwargs['host_request'])\n"
             ),
             "test_source": (
-                "from auto_engine_entrypoint import handle\\n\\n"
-                "def test_handle_uses_host_request():\\n"
-                "    def fake_host_request(action, **params):\\n"
-                "        assert action == 'http_request'\\n"
-                "        return {'status_code': 200}\\n"
-                "    assert handle(name='ada', host_request=fake_host_request) == {'status_code': 200}\\n"
+                "from auto_engine_entrypoint import handle\n\n"
+                "def test_handle_uses_host_request():\n"
+                "    def fake_host_request(action, **params):\n"
+                "        assert action == 'http_request'\n"
+                "        return {'status_code': 200}\n"
+                "    assert handle(name='ada', host_request=fake_host_request) == {'status_code': 200}\n"
             ),
         }
         self.specification.permissions = ["external_read"]
