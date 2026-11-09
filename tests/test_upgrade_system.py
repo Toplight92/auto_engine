@@ -495,20 +495,10 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
                 verification_evidence=self._verification_evidence(),
             )
             self.assertIsNotNone(plan.artifact_snapshot)
-            self.assertIsNotNone(plan.approval_request)
-            self.assertEqual(
-                plan.approval_request.status,
-                "pending",
-            )
-            self.assertEqual(
-                plan.approval_request.artifact_digest,
-                plan.artifact_snapshot.digest,
-            )
-            self.assertEqual(
-                registry.get("figma_automation_platform").metadata.get(
-                    "approval_request_id"
-                ),
-                plan.approval_request.request_id,
+            self.assertIsNone(plan.approval_request)
+            self.assertIn(
+                "Implementation approval blocked: the matching capability contract is missing or not generation-ready.",
+                plan.reasons,
             )
             self.assertEqual(
                 plan.artifact_snapshot.digest,

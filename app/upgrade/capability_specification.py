@@ -63,10 +63,24 @@ class CapabilitySpecification:
     evidence_sources: List[str] = field(default_factory=list)
     validation_errors: List[str] = field(default_factory=list)
 
+    # Original discovery details are retained for auditability.
+    discovery_description: str = ""
+    solution_type: str = ""
+    integration_methods: List[str] = field(default_factory=list)
+    security_considerations: List[str] = field(default_factory=list)
+    implementation_complexity: str = "unknown"
+    requires_external_service: bool = False
+
+    # Verification is an independent gate, not inferred from contract completeness.
+    verification_passed: bool = False
+    verification_notes: List[str] = field(default_factory=list)
+    verification_source: str = ""
+    verified_external_domains: List[str] = field(default_factory=list)
+
     @property
     def ready_for_generation(self) -> bool:
-        """Generation is permitted only when every required contract is explicit."""
-        return not self.validation_errors
+        """Generation requires a complete contract and successful verification."""
+        return self.verification_passed and not self.validation_errors
 
     @property
     def requires_human_approval(self) -> bool:
@@ -90,18 +104,28 @@ class CapabilitySpecificationBuilder:
 
         if not capability or capability not in discovery.capabilities:
             errors.append("Discovery does not explicitly support the requested capability.")
+        verification_passed = bool(
+            verification is not None
+            and verification.verified
+            and verification.solution_name == discovery.name
+            and verification.capability == capability
+        )
+
         if verification is None or not verification.verified:
             errors.append("Independent evidence verification must pass before implementation generation.")
-        elif (
-            verification.solution_name != discovery.name
-            or verification.capability != capability
-        ):
+        elif not verification_passed:
             errors.append("Independent verification evidence is not bound to this solution and capability.")
 
         if design is None:
             errors.append("No structured capability design was supplied.")
             design = CapabilityDesign(purpose="")
 
+        if not discovery.description.strip():
+            errors.append("The discovery must include a concrete solution description.")
+        if not discovery.integration_methods:
+            errors.append("At least one proposed integration method must be documented.")
+        if not discovery.security_considerations:
+            errors.append("At least one security consideration must be documented.")
         if not design.purpose.strip():
             errors.append("A concrete capability purpose is required.")
         if design.solution_name and design.solution_name.strip() != discovery.name:
@@ -206,6 +230,23 @@ class CapabilitySpecificationBuilder:
             rollback_strategy=design.rollback_strategy.strip(),
             evidence_sources=list(design.evidence_sources),
             validation_errors=errors,
+            discovery_description=discovery.description,
+            solution_type=discovery.solution_type,
+            integration_methods=list(discovery.integration_methods),
+            security_considerations=list(discovery.security_considerations),
+            implementation_complexity=discovery.implementation_complexity,
+            requires_external_service=discovery.requires_external_service,
+            verification_passed=verification_passed,
+            verification_notes=list(
+                verification.notes if verification is not None else []
+            ),
+            verification_source=(
+                verification.source if verification is not None else ""
+            ),
+            verified_external_domains=list(
+                getattr(verification, "verified_external_domains", [])
+                if verification is not None else []
+            ),
         )
 
 

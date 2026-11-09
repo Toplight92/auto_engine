@@ -523,10 +523,23 @@ class UpgradeCoordinator:
             plan.ready_for_activation = False
             plan.activation_result = activation.message
 
-            # A durable approval request is created only for a concrete,
-            # tested artifact. Metadata-only proposals cannot be approved as
-            # executable implementations.
-            if plan.artifact_snapshot is not None:
+            # An artifact is not eligible for implementation approval until
+            # its exact solution/capability contract is generation-ready.
+            matching_specification = next(
+                (
+                    specification
+                    for specification in plan.specifications
+                    if specification.capability == capability
+                    and specification.solution_name == candidate.solution_name
+                ),
+                None,
+            )
+            contract_ready = bool(
+                matching_specification
+                and matching_specification.ready_for_generation
+            )
+
+            if plan.artifact_snapshot is not None and contract_ready:
                 try:
                     plan.approval_request = self.approvals.create_request(
                         action="register_implementation",
@@ -536,9 +549,6 @@ class UpgradeCoordinator:
                         requested_by="upgrade_coordinator",
                     )
                 except PermissionError as exc:
-                    # Keep the proposal registered but disabled. An operator
-                    # credential must be configured before an approval request
-                    # can be created or any implementation can be attached.
                     plan.reasons.append(
                         f"Human approval request unavailable: {exc}"
                     )
@@ -556,6 +566,11 @@ class UpgradeCoordinator:
                         registered_tool.metadata["artifact_path"] = (
                             plan.artifact_snapshot.path
                         )
+            elif plan.artifact_snapshot is not None:
+                plan.reasons.append(
+                    "Implementation approval blocked: the matching "
+                    "capability contract is missing or not generation-ready."
+                )
 
             plan.reasons.append(
                 "All deterministic pre-activation security checks passed."

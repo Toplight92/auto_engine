@@ -68,6 +68,83 @@ class CapabilitySpecificationTests(unittest.TestCase):
             ["read_profile", "summarize_profile"],
         )
 
+    def test_contract_preserves_discovery_and_verification_details(self):
+        result = self.builder.build(
+            self.request,
+            self.discovery,
+            self.design,
+            verification=self.verified_evidence(),
+        )
+
+        self.assertEqual(result.discovery_description, self.discovery.description)
+        self.assertEqual(result.solution_type, "external_platform")
+        self.assertEqual(result.integration_methods, ["Official API"])
+        self.assertEqual(
+            result.security_considerations,
+            ["Use least-privilege scopes."],
+        )
+        self.assertTrue(result.requires_external_service)
+        self.assertTrue(result.verification_passed)
+        self.assertEqual(
+            result.verification_notes,
+            ["Independently checked source and integration method."],
+        )
+        self.assertEqual(
+            result.verified_external_domains,
+            ["api.linkedin.com"],
+        )
+
+    def test_verification_for_another_solution_blocks_generation(self):
+        wrong_evidence = CapabilityVerificationResult(
+            solution_name="different_solution",
+            capability="linkedin_profile_analysis",
+            provenance_verified=True,
+            security_metadata_verified=True,
+            integration_method_verified=True,
+            provider_identity_verified=True,
+            verified=True,
+            source="https://learn.microsoft.com/linkedin/",
+        )
+
+        result = self.builder.build(
+            self.request,
+            self.discovery,
+            self.design,
+            verification=wrong_evidence,
+        )
+
+        self.assertFalse(result.verification_passed)
+        self.assertFalse(result.ready_for_generation)
+        self.assertTrue(
+            any("not bound to this solution" in item
+                for item in result.validation_errors)
+        )
+
+    def test_missing_discovery_security_details_block_generation(self):
+        incomplete_discovery = CapabilityDiscovery(
+            name="linkedin_official_integration",
+            solution_type="external_platform",
+            description="Authorized LinkedIn integration candidate.",
+            capabilities=["linkedin_profile_analysis"],
+            integration_methods=[],
+            security_considerations=[],
+        )
+
+        result = self.builder.build(
+            self.request,
+            incomplete_discovery,
+            self.design,
+            verification=self.verified_evidence(),
+        )
+
+        self.assertFalse(result.ready_for_generation)
+        self.assertTrue(
+            any("integration method" in item for item in result.validation_errors)
+        )
+        self.assertTrue(
+            any("security consideration" in item for item in result.validation_errors)
+        )
+
     def test_source_url_alone_does_not_authorize_generation(self):
         result = self.builder.build(self.request, self.discovery, self.design)
         self.assertFalse(result.ready_for_generation)
