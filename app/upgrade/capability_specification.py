@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import re
-from typing import List, Optional
+from typing import Dict, List, Optional
 from urllib.parse import unquote, urlsplit
 
 from app.upgrade.researcher import CapabilityDiscovery, CapabilityResearchRequest
@@ -39,6 +39,8 @@ class CapabilityDesign:
     external_domains: List[str] = field(default_factory=list)
     allowed_endpoints: List[str] = field(default_factory=list)
     credential_refs: List[str] = field(default_factory=list)
+    credential_headers: Dict[str, str] = field(default_factory=dict)
+    credential_prefixes: Dict[str, str] = field(default_factory=dict)
     approval_conditions: List[str] = field(default_factory=list)
     acceptance_tests: List[str] = field(default_factory=list)
     rollback_strategy: str = ""
@@ -253,6 +255,45 @@ class CapabilitySpecificationBuilder:
         if credential_refs and not domains:
             errors.append("Credential references require an explicit external domain allowlist.")
 
+        credential_headers: Dict[str, str] = {}
+        for alias, header_name in design.credential_headers.items():
+            normalized_alias = str(alias).strip().lower()
+            candidate_header = str(header_name).strip()
+            if normalized_alias not in credential_refs:
+                errors.append(
+                    f"Credential header mapping references an undeclared alias: {alias!r}."
+                )
+            elif (
+                not re.fullmatch(r"[A-Za-z][A-Za-z0-9-]{0,63}", candidate_header)
+                or candidate_header.lower() in {
+                    "cookie", "set-cookie", "host", "proxy-authorization",
+                    "connection", "content-length", "transfer-encoding",
+                    "proxy-connection", "upgrade", "te", "trailer",
+                }
+            ):
+                errors.append(
+                    f"Credential header name is not permitted: {header_name!r}."
+                )
+            else:
+                credential_headers[normalized_alias] = candidate_header
+
+        credential_prefixes: Dict[str, str] = {}
+        for alias, prefix in design.credential_prefixes.items():
+            normalized_alias = str(alias).strip().lower()
+            if normalized_alias not in credential_refs:
+                errors.append(
+                    f"Credential prefix mapping references an undeclared alias: {alias!r}."
+                )
+            elif (
+                not isinstance(prefix, str)
+                or len(prefix) > 64
+                or "\r" in prefix
+                or "\n" in prefix
+            ):
+                errors.append(f"Credential prefix is invalid for alias {alias!r}.")
+            else:
+                credential_prefixes[normalized_alias] = prefix
+
         needs_account_access = bool({"external_read", "external_write"} & set(design.permissions))
         if needs_account_access and not allowed_endpoints:
             errors.append("External account permissions require explicit HTTPS API endpoint allowlists.")
@@ -295,6 +336,8 @@ class CapabilitySpecificationBuilder:
             external_domains=domains,
             allowed_endpoints=allowed_endpoints,
             credential_refs=credential_refs,
+            credential_headers=credential_headers,
+            credential_prefixes=credential_prefixes,
             approval_conditions=list(design.approval_conditions),
             acceptance_tests=list(design.acceptance_tests),
             rollback_strategy=design.rollback_strategy.strip(),
