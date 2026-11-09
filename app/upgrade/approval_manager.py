@@ -18,7 +18,7 @@ import re
 import tempfile
 import threading
 import uuid
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 
 @dataclass(frozen=True)
@@ -35,7 +35,15 @@ class ApprovalRequest:
     decided_by: Optional[str] = None
     decided_at: Optional[str] = None
     decision_reason: str = ""
+    metadata_json: str = "{}"
+    registered_at: Optional[str] = None
+    registered_by: Optional[str] = None
     signature: str = ""
+
+    @property
+    def metadata(self) -> Dict[str, Any]:
+        value = json.loads(self.metadata_json)
+        return value if isinstance(value, dict) else {}
 
 
 class ApprovalManager:
@@ -101,6 +109,14 @@ class ApprovalManager:
             )
         payload = asdict(record)
         payload.pop("signature", None)
+        # Preserve compatibility with older schema-v1 records whose signed
+        # payload predates these optional lifecycle metadata fields.
+        if payload.get("metadata_json", "{}") == "{}":
+            payload.pop("metadata_json", None)
+        if payload.get("registered_at") is None:
+            payload.pop("registered_at", None)
+        if payload.get("registered_by") is None:
+            payload.pop("registered_by", None)
         canonical = json.dumps(
             payload,
             sort_keys=True,
@@ -148,6 +164,19 @@ class ApprovalManager:
                 raise ValueError("Approval ledger contains an invalid status.")
             if not self.DIGEST_PATTERN.fullmatch(record.artifact_digest):
                 raise ValueError("Approval ledger contains an invalid artifact digest.")
+            try:
+                metadata = json.loads(record.metadata_json)
+                if not isinstance(metadata, dict) or len(record.metadata_json.encode("utf-8")) > 16_384:
+                    raise ValueError("Approval metadata is invalid or too large.")
+            except (TypeError, UnicodeError, json.JSONDecodeError) as exc:
+                raise ValueError("Approval ledger metadata is invalid.") from exc
+            if (record.registered_at is None) != (record.registered_by is None):
+                raise ValueError("Approval registration marker is incomplete.")
+            if record.registered_at is not None and (
+                record.status != "approved"
+                or record.action != "register_implementation"
+            ):
+                raise ValueError("Only approved implementation requests may be marked registered.")
             if not re.fullmatch(r"[0-9a-f]{64}", record.signature):
                 raise ValueError("Approval ledger record signature is missing or invalid.")
             if not hmac.compare_digest(
@@ -202,6 +231,7 @@ class ApprovalManager:
         version: str,
         artifact_digest: str,
         requested_by: str = "system",
+        metadata: Optional[Dict[str, Any]] = None,
     ) -> ApprovalRequest:
         """Create a pending request bound to one exact artifact digest."""
 
@@ -214,6 +244,21 @@ class ApprovalManager:
         if not self.DIGEST_PATTERN.fullmatch(str(artifact_digest)):
             raise ValueError("A lowercase SHA-256 artifact digest is required.")
 
+        metadata_value = metadata or {}
+        if not isinstance(metadata_value, dict):
+            raise ValueError("Approval metadata must be a JSON object.")
+        try:
+            metadata_json = json.dumps(
+                metadata_value,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Approval metadata must contain JSON-compatible values.") from exc
+        if len(metadata_json.encode("utf-8")) > 16_384:
+            raise ValueError("Approval metadata exceeds the configured size limit.")
+
         now = datetime.now(timezone.utc)
         record = ApprovalRequest(
             request_id=uuid.uuid4().hex,
@@ -224,6 +269,7 @@ class ApprovalManager:
             requested_by=self._required(requested_by, "Requester"),
             requested_at=now.isoformat(),
             expires_at=(now + self.request_ttl).isoformat(),
+            metadata_json=metadata_json,
         )
         record = ApprovalRequest(
             **{
@@ -232,6 +278,7 @@ class ApprovalManager:
             }
         )
         with self._lock:
+            self._load()
             self._requests[record.request_id] = record
             self._persist()
         return record
@@ -276,6 +323,7 @@ class ApprovalManager:
             raise PermissionError("Approver identity is not authorized.")
 
         with self._lock:
+            self._load()
             current = self._requests.get(request_id)
             if current is None:
                 raise KeyError("Approval request was not found.")
@@ -319,8 +367,57 @@ class ApprovalManager:
             self._persist()
             return updated
 
+    def reload(self) -> None:
+        """Reload and verify the durable ledger so other local processes are visible."""
+        with self._lock:
+            self._load()
+
+    def mark_registered(
+        self,
+        request_id: str,
+        *,
+        registered_by: str,
+    ) -> ApprovalRequest:
+        """Record that the exact approved artifact was attached to a sandbox proxy."""
+        actor = self._required(registered_by, "Registering operator")
+        if actor != self._approver_id:
+            raise PermissionError("Registering operator is not authorized.")
+        with self._lock:
+            self._load()
+            current = self._requests.get(request_id)
+            if current is None:
+                raise KeyError("Approval request was not found.")
+            if (
+                current.status != "approved"
+                or current.action != "register_implementation"
+                or current.decided_by != actor
+            ):
+                raise PermissionError("Only the approving operator can register this approved request.")
+            if current.registered_at is not None:
+                if current.registered_by == actor:
+                    return current
+                raise PermissionError("Approval request is already registered.")
+            updated = ApprovalRequest(
+                **{
+                    **asdict(current),
+                    "registered_at": datetime.now(timezone.utc).isoformat(),
+                    "registered_by": actor,
+                    "signature": "",
+                }
+            )
+            updated = ApprovalRequest(
+                **{
+                    **asdict(updated),
+                    "signature": self._record_signature(updated),
+                }
+            )
+            self._requests[request_id] = updated
+            self._persist()
+            return updated
+
     def get_request(self, request_id: str) -> Optional[ApprovalRequest]:
         with self._lock:
+            self._load()
             return self._requests.get(request_id)
 
     def list_requests(
@@ -329,6 +426,7 @@ class ApprovalManager:
         status: Optional[str] = None,
     ) -> List[ApprovalRequest]:
         with self._lock:
+            self._load()
             records = list(self._requests.values())
         if status is not None:
             records = [record for record in records if record.status == status]
