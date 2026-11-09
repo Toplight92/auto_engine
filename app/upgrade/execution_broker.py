@@ -65,7 +65,7 @@ class CapabilityExecutionBroker:
         }
         if not self.allowed_domains:
             raise ValueError("At least one exact external domain is required.")
-        self.allowed_endpoints: Dict[str, List[str]] = {}
+        self.allowed_endpoints: Dict[str, List[re.Pattern[str]]] = {}
         for endpoint in allowed_endpoints:
             try:
                 parsed_endpoint = urlsplit(str(endpoint).strip())
@@ -76,8 +76,8 @@ class CapabilityExecutionBroker:
                 endpoint_port = parsed_endpoint.port
             except (ValueError, UnicodeError):
                 raise ValueError("External endpoint allowlist entry is invalid.")
-            endpoint_path = parsed_endpoint.path or "/"
-            decoded_endpoint_path = unquote(endpoint_path)
+            endpoint_path = parsed_endpoint.path or ""
+            segments = endpoint_path.strip("/").split("/") if endpoint_path else []
             if (
                 parsed_endpoint.scheme.lower() != "https"
                 or not endpoint_host
@@ -89,15 +89,30 @@ class CapabilityExecutionBroker:
                 or parsed_endpoint.fragment
                 or not endpoint_path.startswith("/")
                 or endpoint_path.startswith("//")
-                or "\\" in decoded_endpoint_path
-                or any(part in {".", ".."} for part in decoded_endpoint_path.split("/"))
-                or re.search(r"%(?:2e|2f|5c)", endpoint_path, re.IGNORECASE)
+                or endpoint_path.endswith("/")
+                or not segments
+                or any(
+                    segment in {"", ".", ".."}
+                    or not re.fullmatch(
+                        r"[A-Za-z0-9._~-]+|\\{[a-z][a-z0-9_]{0,63}\\}",
+                        segment,
+                    )
+                    for segment in segments
+                )
+                or "%" in endpoint_path
                 or "*" in endpoint_path
             ):
-                raise ValueError("External endpoints must be exact HTTPS paths on allowlisted domains.")
-            self.allowed_endpoints.setdefault(endpoint_host, [])
-            if endpoint_path not in self.allowed_endpoints[endpoint_host]:
-                self.allowed_endpoints[endpoint_host].append(endpoint_path)
+                raise ValueError(
+                    "External endpoints must be HTTPS route templates on allowlisted domains."
+                )
+            route_pattern = "^" + "/".join(
+                "[^/]+" if re.fullmatch(r"\\{[a-z][a-z0-9_]{0,63}\\}", segment)
+                else re.escape(segment)
+                for segment in segments
+            ) + "$"
+            self.allowed_endpoints.setdefault(endpoint_host, []).append(
+                re.compile(route_pattern)
+            )
         if not self.allowed_endpoints:
             raise ValueError("At least one exact HTTPS API endpoint path is required.")
         self.permissions = set(permissions)
@@ -174,11 +189,10 @@ class CapabilityExecutionBroker:
             or re.search(r"%(?:2e|2f|5c)", request_path, re.IGNORECASE)
         ):
             raise PermissionError("The requested API path contains an unsafe path component.")
-        allowed_paths = self.allowed_endpoints.get(host, [])
+        allowed_patterns = self.allowed_endpoints.get(host, [])
         if not any(
-            decoded_request_path == prefix
-            or decoded_request_path.startswith(prefix.rstrip("/") + "/")
-            for prefix in allowed_paths
+            pattern.fullmatch(decoded_request_path.lstrip("/"))
+            for pattern in allowed_patterns
         ):
             raise PermissionError("The requested API path is outside the capability endpoint allowlist.")
         pinned_ip = SafeHttpsFetchAdapter._resolve_public_ip(host, port)

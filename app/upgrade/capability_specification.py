@@ -203,8 +203,16 @@ class CapabilitySpecificationBuilder:
             except (ValueError, UnicodeError):
                 errors.append(f"Invalid HTTPS API endpoint allowlist entry: {endpoint!r}.")
                 continue
-            endpoint_path = parsed_endpoint.path or "/"
-            decoded_endpoint_path = unquote(endpoint_path)
+            endpoint_path = parsed_endpoint.path or ""
+            endpoint_segments = endpoint_path.strip("/").split("/") if endpoint_path else []
+            valid_segments = bool(endpoint_segments) and all(
+                segment not in {"", ".", ".."}
+                and bool(re.fullmatch(
+                    r"[A-Za-z0-9._~-]+|\\{[a-z][a-z0-9_]{0,63}\\}",
+                    segment,
+                ))
+                for segment in endpoint_segments
+            )
             if (
                 parsed_endpoint.scheme.lower() != "https"
                 or not endpoint_host
@@ -215,12 +223,15 @@ class CapabilitySpecificationBuilder:
                 or parsed_endpoint.fragment
                 or not endpoint_path.startswith("/")
                 or endpoint_path.startswith("//")
-                or "\\" in decoded_endpoint_path
-                or any(part in {".", ".."} for part in decoded_endpoint_path.split("/"))
-                or re.search(r"%(?:2e|2f|5c)", endpoint_path, re.IGNORECASE)
+                or endpoint_path.endswith("/")
+                or not valid_segments
+                or "%" in endpoint_path
                 or "*" in endpoint_path
             ):
-                errors.append(f"Invalid HTTPS API endpoint allowlist entry: {endpoint!r}.")
+                errors.append(
+                    f"Invalid HTTPS API endpoint allowlist entry: {endpoint!r}. "
+                    "Use literal path segments and optional {parameter} segments."
+                )
             elif endpoint_host not in domains:
                 errors.append(
                     f"API endpoint host {endpoint_host!r} is not in the external domain allowlist."
