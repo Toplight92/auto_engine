@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from app.tools.executor import ImplementationApproval, ToolApproval
 from app.upgrade.approval_manager import ApprovalManager
 from app.upgrade.artifact_store import ArtifactStore
 from app.upgrade.sandboxed_implementation import SandboxedArtifactImplementation
@@ -151,6 +152,66 @@ class SandboxedArtifactImplementationTests(unittest.TestCase):
         self.assertTrue(
             any(item.endswith("target=/run/auto_engine_broker") for item in command)
         )
+
+    @patch("app.upgrade.sandboxed_implementation.subprocess.run")
+    @patch("app.upgrade.sandboxed_implementation.shutil.which", return_value="/usr/bin/docker")
+    def test_external_write_broker_requires_a_per_execution_tool_approval(self, _which, mock_run):
+        class FakeBroker:
+            def __init__(self):
+                self.write_authorizations = []
+
+            def handle(self, action, *, write_authorized=False, **params):
+                self.write_authorizations.append(write_authorized)
+                return {"status_code": 200}
+
+        broker = FakeBroker()
+        self.implementation.execution_broker = broker
+        mock_run.side_effect = [
+            SimpleNamespace(returncode=0, stdout="", stderr=""),
+            SimpleNamespace(returncode=0, stdout='{"ok": true, "result": {}}', stderr=""),
+        ]
+        approval = ToolApproval(
+            tool_name="reporting_platform",
+            status="approved",
+            approved_by="admin",
+            scope="execute",
+            reason="Approved this execution.",
+        )
+
+        self.implementation(execution_approval=approval)
+
+        self.assertEqual(broker.write_authorizations, [True])
+
+    @patch("app.upgrade.sandboxed_implementation.subprocess.run")
+    @patch("app.upgrade.sandboxed_implementation.shutil.which", return_value="/usr/bin/docker")
+    def test_registration_approval_does_not_authorize_external_writes(self, _which, mock_run):
+        class FakeBroker:
+            def __init__(self):
+                self.write_authorizations = []
+
+            def handle(self, action, *, write_authorized=False, **params):
+                self.write_authorizations.append(write_authorized)
+                return {"status_code": 200}
+
+        broker = FakeBroker()
+        self.implementation.execution_broker = broker
+        mock_run.side_effect = [
+            SimpleNamespace(returncode=0, stdout="", stderr=""),
+            SimpleNamespace(returncode=0, stdout='{"ok": true, "result": {}}', stderr=""),
+        ]
+        registration_approval = ImplementationApproval(
+            tool_name="reporting_platform",
+            status="approved",
+            approved_by="admin",
+            scope="register",
+            approval_request_id=self.request.request_id,
+            version="1.0.0",
+            artifact_digest=self.snapshot.digest,
+        )
+
+        self.implementation(execution_approval=registration_approval)
+
+        self.assertEqual(broker.write_authorizations, [False])
 
     @patch("app.upgrade.sandboxed_implementation.subprocess.run")
     @patch("app.upgrade.sandboxed_implementation.shutil.which", return_value="/usr/bin/docker")
