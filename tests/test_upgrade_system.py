@@ -789,6 +789,14 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
                 generated_artifact_dir=generated_dir,
                 sandbox_image="python:3.12-slim@sha256:" + ("a" * 64),
             )
+            generated_entrypoint_exists = Path(
+                generated_dir,
+                "auto_engine_entrypoint.py",
+            ).is_file()
+            generated_tests_exist = Path(
+                generated_dir,
+                "test_generated_capability.py",
+            ).is_file()
 
         self.assertTrue(plan.generation_result.success, plan.generation_result.errors)
         self.assertTrue(plan.automated_tests_passed)
@@ -798,8 +806,8 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
             plan.approval_request.artifact_digest,
             plan.artifact_snapshot.digest,
         )
-        self.assertTrue(Path(generated_dir, "auto_engine_entrypoint.py").is_file())
-        self.assertTrue(Path(generated_dir, "test_generated_capability.py").is_file())
+        self.assertTrue(generated_entrypoint_exists)
+        self.assertTrue(generated_tests_exist)
         tool = registry.get("text_normalization_platform")
         self.assertIsNotNone(tool)
         self.assertFalse(tool.enabled)
