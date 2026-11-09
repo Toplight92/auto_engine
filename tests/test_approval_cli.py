@@ -106,6 +106,29 @@ class ApprovalCLITests(unittest.TestCase):
             "rejected",
         )
 
+    def test_register_sends_authenticated_empty_post(self):
+        payload = {
+            "registered": True,
+            "tool_name": "reports_platform",
+            "status": "enabled_requires_approval",
+        }
+        with patch.dict(os.environ, {"AUTO_ENGINE_APPROVER_TOKEN": "cli-secret"}):
+            with patch(
+                "app.api.approval_cli.urlopen",
+                return_value=FakeResponse(payload),
+            ) as open_url:
+                result = approval_cli.main(["register", "abc123"])
+
+        self.assertEqual(result, 0)
+        request = open_url.call_args.args[0]
+        self.assertEqual(
+            request.full_url,
+            "http://127.0.0.1:8765/approvals/abc123/register",
+        )
+        self.assertEqual(request.get_method(), "POST")
+        self.assertIsNone(request.data)
+        self.assertEqual(request.get_header("Authorization"), "Bearer cli-secret")
+
     def test_missing_token_fails_without_network_request(self):
         environment = dict(os.environ)
         environment.pop("AUTO_ENGINE_APPROVER_TOKEN", None)

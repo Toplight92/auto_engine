@@ -6,6 +6,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from app.api.approval_server import create_approval_server
 from app.upgrade.approval_manager import ApprovalManager
@@ -26,10 +27,27 @@ class ApprovalAPITests(unittest.TestCase):
             artifact_digest="e" * 64,
             requested_by="test",
         )
+        class FakeCoordinator:
+            def __init__(self, manager):
+                self.manager = manager
+                self.calls = []
+
+            def register_approved_request(self, request_id, *, runtime_image, registered_by):
+                record = self.manager.get_request(request_id)
+                if record is None:
+                    raise KeyError(request_id)
+                if record.status != "approved":
+                    raise PermissionError("Approval must be recorded before registration.")
+                self.calls.append((request_id, runtime_image, registered_by))
+                return SimpleNamespace(tool_name=record.target)
+
+        self.coordinator = FakeCoordinator(self.manager)
         self.server = create_approval_server(
             "127.0.0.1",
             0,
             manager=self.manager,
+            coordinator=self.coordinator,
+            runtime_image="python:3.12-slim@sha256:" + ("a" * 64),
         )
         self.thread = threading.Thread(
             target=self.server.serve_forever,
@@ -113,6 +131,39 @@ class ApprovalAPITests(unittest.TestCase):
         self.assertEqual(
             self.manager.get_request(self.request.request_id).status,
             "approved",
+        )
+
+    def test_registration_requires_approved_request_and_authenticated_operator(self):
+        path = f"/approvals/{self.request.request_id}/register"
+        status, _ = self._request("POST", path)
+        self.assertEqual(status, 401)
+
+        status, payload = self._request(
+            "POST",
+            path,
+            token="api-test-secret",
+        )
+        self.assertEqual(status, 409)
+        self.assertIn("Approval must be recorded", payload["error"])
+
+        self.manager.decide(
+            self.request.request_id,
+            decision="approved",
+            decided_by="admin",
+            reason="Reviewed exact artifact.",
+            approver_token="api-test-secret",
+        )
+        status, payload = self._request(
+            "POST",
+            path,
+            token="api-test-secret",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["registered"], True)
+        self.assertEqual(payload["tool_name"], "reports_platform")
+        self.assertEqual(
+            self.coordinator.calls,
+            [(self.request.request_id, "python:3.12-slim@sha256:" + ("a" * 64), "admin")],
         )
 
     def test_oversized_request_body_is_rejected(self):
