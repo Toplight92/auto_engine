@@ -75,7 +75,7 @@ FOUNDATIONAL_TOOLS = [
         category="automation",
         capabilities=["workflow_engine", "workflow_automation"],
         protected=True,
-        metadata={"execution_status": "simulated", "backend": "local_reference", "production_ready": "false"},
+        metadata={"execution_status": "local_native", "backend": "controlled_registered_tools", "production_ready": "true"},
     ),
     ToolDefinition(
         name="browser_automation",

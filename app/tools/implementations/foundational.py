@@ -1,91 +1,73 @@
-"""Foundational tool implementations for Auto Engine.
-
-These implementations provide safe local execution primitives for the
-foundational database, CRM, and workflow-engine capabilities.
-
-They do not connect to external production providers. Provider-specific
-adapters can replace these implementations later.
-"""
+"""Foundational tool implementations for Auto Engine."""
 
 from __future__ import annotations
 
 from typing import Any, Dict
 
+from app.core.workflow_runner import WorkflowRunner
+from app.tools.executor import tool_executor
 
 
 def _project_context(kwargs: Dict[str, Any]) -> Dict[str, Any]:
-    """Extract safe execution context from tool arguments."""
     context = kwargs.get("execution_context", {})
     if not isinstance(context, dict):
         context = {}
-
-    return {
-        "project_id": context.get("project_id"),
-        "request": context.get("request"),
-    }
+    return {"project_id": context.get("project_id"), "request": context.get("request")}
 
 
 def execute_database(**kwargs: Any) -> Dict[str, Any]:
-    """Execute a safe local database operation."""
     context = _project_context(kwargs)
-
     return {
         "operation": kwargs.get("operation", "prepare"),
         "status": "simulated",
         "execution_mode": "reference",
         "backend": "local_reference",
         "project_id": context["project_id"],
-        "message": "Database operation simulated by the local reference implementation; no production provider was contacted.",
+        "message": "Database operation simulated; no production provider was contacted.",
     }
 
 
 def execute_crm(**kwargs: Any) -> Dict[str, Any]:
-    """Execute a safe local CRM operation."""
     context = _project_context(kwargs)
-
     return {
         "operation": kwargs.get("operation", "prepare"),
         "status": "simulated",
         "execution_mode": "reference",
         "backend": "local_reference",
         "project_id": context["project_id"],
-        "message": "CRM operation simulated by the local reference implementation; no production provider was contacted.",
+        "message": "CRM operation simulated; no production provider was contacted.",
     }
 
 
 def execute_workflow_engine(**kwargs: Any) -> Dict[str, Any]:
-    """Execute the workflow definition supplied by the orchestration layer."""
-    context = _project_context(kwargs)
-
     workflow = kwargs.get("workflow")
-
     if workflow is None:
         return {
             "operation": "workflow_execution",
             "status": "failed",
-            "project_id": context["project_id"],
             "error": "No workflow definition was supplied.",
+            "provider_contacted": False,
         }
-
-    steps = getattr(workflow, "steps", [])
-
-    return {
+    context = _project_context(kwargs)
+    approvals = kwargs.get("approvals")
+    dry_run = kwargs.get("dry_run", True)
+    result = WorkflowRunner(tool_executor).run(
+        workflow,
+        project_id=str(context.get("project_id") or ""),
+        approvals=approvals,
+        dry_run=bool(dry_run),
+        stop_on_failure=bool(kwargs.get("stop_on_failure", True)),
+    )
+    payload = result.to_dict()
+    payload.update({
         "operation": "workflow_execution",
-        "status": "simulated",
-        "execution_mode": "reference",
-        "backend": "local_reference",
-        "project_id": context["project_id"],
-        "workflow_name": getattr(workflow, "name", None),
-        "step_count": len(steps),
-        "message": "Workflow execution simulated by the local reference implementation; no production provider was contacted.",
-    }
+        "execution_mode": "controlled_local",
+        "provider_contacted": False,
+    })
+    return payload
 
 
-def register_foundational_implementations(executor: ToolExecutor) -> None:
-    """Register foundational callable implementations."""
+def register_foundational_implementations(executor: Any) -> None:
     executor.register_implementation("database", execute_database)
     executor.register_implementation("crm", execute_crm)
-    executor.register_implementation(
-        "workflow_engine",
-        execute_workflow_engine,
-    )
+    executor.register_implementation("workflow_engine", execute_workflow_engine)
