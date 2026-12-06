@@ -27,8 +27,8 @@ class IntakeAgent:
         """Create a structured client request from raw input."""
 
         description = description.strip()
-        client_name = client_name.strip() or "Unknown Client"
-        source = source.strip() or "manual"
+        client_name = (client_name or "").strip() or "Unknown Client"
+        source = (source or "").strip() or "manual"
 
         request = ClientRequest(
             raw_request=description,
