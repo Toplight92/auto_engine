@@ -330,3 +330,34 @@ def test_time_series_trend_handles_zero_baseline_without_infinity():
     )
     assert result["change"] == 20
     assert result["percent_change"] is None
+
+
+
+def test_pearson_correlation_for_paired_numeric_fields():
+    result = execute_data_analysis(
+        operation="correlation",
+        data=[
+            {"advertising": 10, "sales": 20},
+            {"advertising": 20, "sales": 40},
+            {"advertising": 30, "sales": 60},
+        ],
+        field_x="advertising",
+        field_y="sales",
+    )
+    assert result["success"] is True
+    assert result["method"] == "pearson"
+    assert result["count"] == 3
+    assert result["pearson_correlation"] == pytest.approx(1.0)
+
+
+def test_correlation_rejects_constant_field():
+    with pytest.raises(ValueError, match="constant field"):
+        execute_data_analysis(
+            operation="correlation",
+            data=[
+                {"x": 5, "y": 1},
+                {"x": 5, "y": 2},
+            ],
+            field_x="x",
+            field_y="y",
+        )

@@ -156,3 +156,17 @@ def test_trend_plan_includes_detected_time_column():
         "field": "sales",
         "time_field": "period",
     }
+
+
+
+def test_correlation_plan_selects_requested_numeric_columns():
+    data = [
+        {"visits": 10, "sales": 100, "cost": 5},
+        {"visits": 20, "sales": 200, "cost": 10},
+    ]
+    plan = DataAnalysisPlanner().plan(
+        "Find the correlation between sales and cost",
+        data,
+    )
+    correlation = step(plan, "correlation")
+    assert correlation.arguments == {"field_x": "sales", "field_y": "cost"}

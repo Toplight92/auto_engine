@@ -20,6 +20,7 @@ SUPPORTED_OPERATIONS = {
     "trend",
     "kpi",
     "outliers",
+    "correlation",
 }
 
 
@@ -457,6 +458,53 @@ def _execute_local_python_analysis(**kwargs: Any) -> Dict[str, Any]:
             "change": change,
             "percent_change": (change / values[0] * 100) if values[0] != 0 else None,
             "direction": direction,
+            "execution_mode": "local_reference",
+            "provider_contacted": False,
+        }
+
+    if operation == "correlation":
+        field_x = kwargs.get("field_x")
+        field_y = kwargs.get("field_y")
+        if not isinstance(field_x, str) or not field_x.strip():
+            raise ValueError("field_x is required for correlation.")
+        if not isinstance(field_y, str) or not field_y.strip():
+            raise ValueError("field_y is required for correlation.")
+        if field_x.strip() == field_y.strip():
+            raise ValueError("Correlation requires two different numeric fields.")
+
+        pairs = []
+        for row in data:
+            x_value = row.get(field_x.strip())
+            y_value = row.get(field_y.strip())
+            if (
+                isinstance(x_value, (int, float))
+                and not isinstance(x_value, bool)
+                and isinstance(y_value, (int, float))
+                and not isinstance(y_value, bool)
+            ):
+                pairs.append((float(x_value), float(y_value)))
+
+        if len(pairs) < 2:
+            raise ValueError("At least two paired numeric observations are required.")
+
+        x_mean = mean(x for x, _ in pairs)
+        y_mean = mean(y for _, y in pairs)
+        numerator = sum((x - x_mean) * (y - y_mean) for x, y in pairs)
+        x_sum_squares = sum((x - x_mean) ** 2 for x, _ in pairs)
+        y_sum_squares = sum((y - y_mean) ** 2 for _, y in pairs)
+        denominator = (x_sum_squares * y_sum_squares) ** 0.5
+
+        if denominator == 0:
+            raise ValueError("Correlation is undefined for a constant field.")
+
+        return {
+            "success": True,
+            "operation": operation,
+            "field_x": field_x.strip(),
+            "field_y": field_y.strip(),
+            "count": len(pairs),
+            "pearson_correlation": numerator / denominator,
+            "method": "pearson",
             "execution_mode": "local_reference",
             "provider_contacted": False,
         }
