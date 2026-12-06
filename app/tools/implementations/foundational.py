@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any, Dict
 
 from app.core.workflow_runner import WorkflowRunner
-from app.tools.executor import tool_executor
 
 
 def _project_context(kwargs: Dict[str, Any]) -> Dict[str, Any]:
@@ -51,7 +50,11 @@ def execute_workflow_engine(*, _executor: Any = None, **kwargs: Any) -> Dict[str
     context = _project_context(kwargs)
     approvals = kwargs.get("approvals")
     dry_run = kwargs.get("dry_run", True)
-    result = WorkflowRunner(_executor or tool_executor).run(
+    if _executor is None:
+        from app.tools.executor import tool_executor as active_executor
+    else:
+        active_executor = _executor
+    result = WorkflowRunner(active_executor).run(
         workflow,
         project_id=str(context.get("project_id") or ""),
         approvals=approvals,
