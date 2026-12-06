@@ -76,3 +76,85 @@ def test_analysis_executor_runs_kpi_with_planned_field_names():
     assert kpi["numerator"] == 15
     assert kpi["denominator"] == 100
     assert kpi["percentage"] == 15
+
+
+
+def test_executor_passes_cleaned_records_to_the_next_analysis_step():
+    from app.core.data_analysis_planner import AnalysisPlan, AnalysisStep
+
+    plan = AnalysisPlan(
+        goal="Remove duplicate rows then summarize sales",
+        steps=[
+            AnalysisStep("clean_duplicates"),
+            AnalysisStep("summary", {"field": "sales"}),
+        ],
+    )
+    data = [
+        {"sales": 100},
+        {"sales": 100},
+        {"sales": 300},
+    ]
+
+    result = DataAnalysisExecutor().execute(plan, data)
+
+    assert result.success is True
+    summary = result.results[-1]["result"]
+    assert summary["count"] == 2
+    assert summary["mean"] == 200
+
+
+def test_sql_source_can_feed_local_python_analysis(tmp_path, monkeypatch):
+    import sqlite3
+    from types import SimpleNamespace
+
+    from app.core.data_analysis_planner import AnalysisPlan, AnalysisStep
+    from app.tools.implementations.data_analysis import (
+        analytics_backend_registry,
+        execute_data_analysis,
+    )
+
+    database_path = tmp_path / "client_data.sqlite"
+    connection = sqlite3.connect(database_path)
+    connection.execute("CREATE TABLE sales (region TEXT, sales REAL)")
+    connection.executemany(
+        "INSERT INTO sales (region, sales) VALUES (?, ?)",
+        [("Lagos", 100), ("Abuja", 200)],
+    )
+    connection.commit()
+    connection.close()
+
+    sql_backend = analytics_backend_registry.get("sql")
+    monkeypatch.setattr(
+        sql_backend,
+        "connection_factory",
+        lambda: sqlite3.connect(database_path),
+    )
+
+    class RoutingExecutor:
+        def execute(self, tool_name, **kwargs):
+            try:
+                output = execute_data_analysis(**kwargs)
+                return SimpleNamespace(success=True, output=output, error=None)
+            except Exception as exc:
+                return SimpleNamespace(success=False, output=None, error=str(exc))
+
+    plan = AnalysisPlan(
+        goal="Read SQL sales then summarize with Python",
+        steps=[
+            AnalysisStep(
+                "sql_query",
+                {"sql": "SELECT region, sales FROM sales ORDER BY sales"},
+            ),
+            AnalysisStep("summary", {"field": "sales"}),
+        ],
+    )
+
+    result = DataAnalysisExecutor(executor=RoutingExecutor()).execute(plan)
+
+    assert result.success is True
+    sql_result = result.results[0]["result"]
+    assert sql_result["execution_backend"] == "sql"
+    summary = result.results[1]["result"]
+    assert summary["execution_backend"] == "local_python"
+    assert summary["count"] == 2
+    assert summary["mean"] == 150
