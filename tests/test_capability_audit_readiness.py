@@ -66,6 +66,20 @@ class CapabilityAuditReadinessTests(unittest.TestCase):
         self.assertEqual(result.matches[0].local_only_tools, ["webhook"])
         self.assertEqual(result.matches[0].unverified_tools, [])
 
+    def test_provider_unconfigured_adapter_is_reported_separately(self):
+        self.register("email", "email", {
+            "execution_status": "provider_unconfigured",
+            "backend": "smtp",
+            "production_ready": "false",
+        })
+        result = self.auditor.audit(["email"])
+        self.assertTrue(result.complete)
+        self.assertFalse(result.production_complete)
+        self.assertEqual(result.provider_unconfigured_capabilities, ["email"])
+        self.assertEqual(result.matches[0].execution_status, "provider_unconfigured")
+        self.assertEqual(result.matches[0].provider_unconfigured_tools, ["email"])
+        self.assertEqual(result.matches[0].unverified_tools, [])
+
     def test_callable_without_verification_is_not_assumed_production_ready(self):
         self.register("custom_tool", "custom")
         result = self.auditor.audit(["custom"])

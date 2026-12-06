@@ -8,7 +8,10 @@ from app.tools.implementations.email import execute_email
 
 
 class FakeSMTP:
+    instances = []
+
     def __init__(self, host, port, timeout, **kwargs):
+        self.__class__.instances.append(self)
         self.host = host
         self.port = port
         self.timeout = timeout
@@ -66,6 +69,7 @@ class EmailTests(unittest.TestCase):
         self.assertIn("no email was sent", result["error"])
 
     def test_send_uses_configured_smtp_and_reports_accepted_delivery(self):
+        FakeSMTP.instances.clear()
         settings = {
             "AUTO_ENGINE_SMTP_HOST": "smtp.example.test",
             "AUTO_ENGINE_SMTP_PORT": "587",
@@ -78,7 +82,7 @@ class EmailTests(unittest.TestCase):
             with patch(
                 "app.tools.implementations.email.smtplib.SMTP",
                 FakeSMTP,
-            ) as smtp_factory:
+            ):
                 result = execute_email(
                     operation="send",
                     recipient="client@example.com",
@@ -90,8 +94,8 @@ class EmailTests(unittest.TestCase):
         self.assertEqual(result["status"], "sent")
         self.assertTrue(result["provider_contacted"])
         self.assertEqual(result["backend"], "smtp")
-        smtp_factory.assert_called_once()
-        connection = smtp_factory.return_value
+        self.assertEqual(len(FakeSMTP.instances), 1)
+        connection = FakeSMTP.instances[-1]
         self.assertTrue(connection.started_tls)
         self.assertTrue(connection.logged_in)
         self.assertEqual(connection.message["To"], "client@example.com")
