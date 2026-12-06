@@ -408,11 +408,27 @@ def _execute_local_python_analysis(**kwargs: Any) -> Dict[str, Any]:
         numerator = kwargs.get("numerator")
         denominator = kwargs.get("denominator")
 
-        if not isinstance(numerator, (int, float)):
-            raise ValueError("numerator must be numeric.")
+        if isinstance(numerator, str) and numerator.strip():
+            numerator_field = numerator.strip()
+            numerator_values = _numeric_values(data, numerator_field)
+            if not numerator_values:
+                raise ValueError(
+                    f"No numeric values found for numerator field: {numerator_field}"
+                )
+            numerator = sum(numerator_values)
+        elif not isinstance(numerator, (int, float)) or isinstance(numerator, bool):
+            raise ValueError("numerator must be numeric or a numeric field name.")
 
-        if not isinstance(denominator, (int, float)):
-            raise ValueError("denominator must be numeric.")
+        if isinstance(denominator, str) and denominator.strip():
+            denominator_field = denominator.strip()
+            denominator_values = _numeric_values(data, denominator_field)
+            if not denominator_values:
+                raise ValueError(
+                    f"No numeric values found for denominator field: {denominator_field}"
+                )
+            denominator = sum(denominator_values)
+        elif not isinstance(denominator, (int, float)) or isinstance(denominator, bool):
+            raise ValueError("denominator must be numeric or a numeric field name.")
 
         if denominator == 0:
             raise ValueError("denominator cannot be zero.")

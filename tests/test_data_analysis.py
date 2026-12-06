@@ -265,3 +265,20 @@ def test_trim_text():
     assert result["success"] is True
     assert result["changed_values"] == 1
     assert result["data"][0]["name"] == "Alice"
+
+def test_kpi_aggregates_named_numeric_fields():
+    result = execute_data_analysis(
+        operation="kpi",
+        data=[
+            {"conversions": 5, "visits": 20},
+            {"conversions": 10, "visits": 80},
+        ],
+        numerator="conversions",
+        denominator="visits",
+    )
+
+    assert result["success"] is True
+    assert result["numerator"] == 15
+    assert result["denominator"] == 100
+    assert result["rate"] == 0.15
+    assert result["percentage"] == 15

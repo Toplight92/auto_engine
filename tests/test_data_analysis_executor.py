@@ -61,3 +61,18 @@ def test_invalid_plan_rejected():
         assert False
     except TypeError:
         pass
+
+def test_analysis_executor_runs_kpi_with_planned_field_names():
+    data = [
+        {"conversions": 5, "visits": 20},
+        {"conversions": 10, "visits": 80},
+    ]
+    plan = DataAnalysisPlanner().plan("Calculate the conversion KPI", data)
+
+    result = DataAnalysisExecutor().execute(plan, data)
+
+    assert result.success is True
+    kpi = next(item["result"] for item in result.results if item["operation"] == "kpi")
+    assert kpi["numerator"] == 15
+    assert kpi["denominator"] == 100
+    assert kpi["percentage"] == 15
