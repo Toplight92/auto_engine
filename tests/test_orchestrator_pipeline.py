@@ -944,10 +944,10 @@ class OrchestratorPipelineTests(unittest.TestCase):
 
     def test_csv_upload_flows_through_orchestrator_into_analysis(self):
         csv_content = (
-            "period,sales\\n"
-            "2025-03-01,180\\n"
-            "2025-01-01,100\\n"
-            "2025-02-01,140\\n"
+            "period,sales\n"
+            "2025-03-01,180\n"
+            "2025-01-01,100\n"
+            "2025-02-01,140\n"
         )
         with TemporaryDirectory() as temp_dir:
             orchestrator = Orchestrator(
