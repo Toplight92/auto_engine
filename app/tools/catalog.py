@@ -34,6 +34,7 @@ FOUNDATIONAL_TOOLS = [
         category="integration",
         capabilities=["webhook"],
         protected=True,
+        metadata={"execution_status":"local_only","backend":"local_validator","production_ready":"false","integration_gap":"No inbound network listener or provider subscription."},
     ),
     ToolDefinition(
         name="database",
@@ -57,6 +58,7 @@ FOUNDATIONAL_TOOLS = [
         category="communication",
         capabilities=["messaging"],
         protected=True,
+        metadata={"execution_status":"simulated","backend":"local_reference","production_ready":"false"},
         requires_approval=True,
     ),
     ToolDefinition(
@@ -65,6 +67,7 @@ FOUNDATIONAL_TOOLS = [
         category="documents",
         capabilities=["document_processor", "document_automation"],
         protected=True,
+        metadata={"execution_status":"local_native","backend":"local","production_ready":"true"},
     ),
     ToolDefinition(
         name="workflow_engine",
@@ -88,6 +91,7 @@ FOUNDATIONAL_TOOLS = [
         category="files",
         capabilities=["file_management", "file_handling"],
         protected=True,
+        metadata={"execution_status":"local_native","backend":"local_project_filesystem","production_ready":"true"},
         requires_approval=True,
     ),
     ToolDefinition(
@@ -96,6 +100,7 @@ FOUNDATIONAL_TOOLS = [
         category="communication",
         capabilities=["email"],
         protected=True,
+        metadata={"execution_status":"simulated","backend":"local_reference","production_ready":"false"},
         requires_approval=True,
     ),
     ToolDefinition(
@@ -104,6 +109,7 @@ FOUNDATIONAL_TOOLS = [
         category="automation",
         capabilities=["scheduling"],
         protected=True,
+        metadata={"execution_status":"simulated","backend":"local_reference","production_ready":"false"},
     ),
     ToolDefinition(
         name="authentication",
@@ -111,6 +117,7 @@ FOUNDATIONAL_TOOLS = [
         category="security",
         capabilities=["authentication", "authorization"],
         protected=True,
+        metadata={"execution_status":"local_only","backend":"local_auth_validator","production_ready":"false","integration_gap":"No external identity provider or SSO adapter is configured."},
     ),
     ToolDefinition(
         name="data_transformer",
@@ -118,6 +125,7 @@ FOUNDATIONAL_TOOLS = [
         category="data",
         capabilities=["data_transformation"],
         protected=True,
+        metadata={"execution_status":"local_native","backend":"local","production_ready":"true"},
     ),
     ToolDefinition(
         name="data_analysis",

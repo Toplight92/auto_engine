@@ -26,6 +26,7 @@ class CapabilityMatch:
     execution_status: str = "missing"
     production_ready: bool = False
     simulated_tools: List[str] = field(default_factory=list)
+    local_only_tools: List[str] = field(default_factory=list)
     unverified_tools: List[str] = field(default_factory=list)
 
 
@@ -39,6 +40,7 @@ class CapabilityAuditResult:
     missing_capabilities: List[str] = field(default_factory=list)
     recommended_tools: List[str] = field(default_factory=list)
     simulated_capabilities: List[str] = field(default_factory=list)
+    local_only_capabilities: List[str] = field(default_factory=list)
     unverified_capabilities: List[str] = field(default_factory=list)
     production_ready_capabilities: List[str] = field(default_factory=list)
     production_missing_capabilities: List[str] = field(default_factory=list)
@@ -79,6 +81,7 @@ class CapabilityAuditor:
         missing: List[str] = []
         recommended_tools: List[str] = []
         simulated: List[str] = []
+        local_only: List[str] = []
         unverified: List[str] = []
         production_ready: List[str] = []
         production_missing: List[str] = []
@@ -109,6 +112,11 @@ class CapabilityAuditor:
                 if str(tool.metadata.get("execution_status", "")).lower()
                 in {"simulated", "reference", "local_simulation"}
             ]
+            local_only_tools = [
+                tool.name for tool in enabled_tools
+                if str(tool.metadata.get("execution_status", "")).lower()
+                in {"local_only", "local_validator"}
+            ]
             ready_tools = [
                 tool.name for tool in enabled_tools
                 if str(tool.metadata.get("production_ready", "")).lower()
@@ -117,13 +125,16 @@ class CapabilityAuditor:
             unverified_tools = [
                 tool.name for tool in enabled_tools
                 if tool.name not in simulated_tools
+                and tool.name not in local_only_tools
                 and tool.name not in ready_tools
             ]
 
             if ready_tools:
                 status = "production_ready"
-            elif simulated_tools and not unverified_tools:
+            elif simulated_tools and not local_only_tools and not unverified_tools:
                 status = "simulated"
+            elif local_only_tools and not simulated_tools and not unverified_tools:
+                status = "local_only"
             elif enabled_tools:
                 status = "callable_unverified"
             else:
@@ -137,6 +148,7 @@ class CapabilityAuditor:
                 execution_status=status,
                 production_ready=is_production_ready,
                 simulated_tools=simulated_tools,
+                local_only_tools=local_only_tools,
                 unverified_tools=unverified_tools,
             ))
 
@@ -155,6 +167,8 @@ class CapabilityAuditor:
 
             if simulated_tools:
                 simulated.append(capability)
+            if local_only_tools:
+                local_only.append(capability)
             if unverified_tools:
                 unverified.append(capability)
 
@@ -165,6 +179,7 @@ class CapabilityAuditor:
             missing_capabilities=missing,
             recommended_tools=recommended_tools,
             simulated_capabilities=simulated,
+            local_only_capabilities=local_only,
             unverified_capabilities=unverified,
             production_ready_capabilities=production_ready,
             production_missing_capabilities=production_missing,

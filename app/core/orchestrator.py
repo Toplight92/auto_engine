@@ -383,8 +383,9 @@ class Orchestrator:
             # Ask the upgrade coordinator to research a real provider adapter
             # instead of treating the reference implementation as sufficient.
             upgrade_candidates = list(capability_audit.missing_capabilities)
-            for capability in getattr(
-                capability_audit, "simulated_capabilities", []
+            for capability in (
+                list(getattr(capability_audit, "simulated_capabilities", []))
+                + list(getattr(capability_audit, "local_only_capabilities", []))
             ):
                 if capability not in upgrade_candidates:
                     upgrade_candidates.append(capability)

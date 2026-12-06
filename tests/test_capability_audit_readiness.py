@@ -51,6 +51,21 @@ class CapabilityAuditReadinessTests(unittest.TestCase):
         self.assertTrue(result.production_complete)
         self.assertEqual(result.production_ready_capabilities, ["crm"])
 
+    def test_local_only_adapter_is_distinguished_from_simulation(self):
+        self.register("webhook", "webhook", {
+            "execution_status": "local_only",
+            "backend": "local_validator",
+            "production_ready": "false",
+        })
+        result = self.auditor.audit(["webhook"])
+        self.assertTrue(result.complete)
+        self.assertFalse(result.production_complete)
+        self.assertEqual(result.local_only_capabilities, ["webhook"])
+        self.assertEqual(result.simulated_capabilities, [])
+        self.assertEqual(result.matches[0].execution_status, "local_only")
+        self.assertEqual(result.matches[0].local_only_tools, ["webhook"])
+        self.assertEqual(result.matches[0].unverified_tools, [])
+
     def test_callable_without_verification_is_not_assumed_production_ready(self):
         self.register("custom_tool", "custom")
         result = self.auditor.audit(["custom"])
@@ -65,6 +80,16 @@ class CapabilityAuditReadinessTests(unittest.TestCase):
         self.assertFalse(result.production_complete)
         self.assertEqual(result.missing_capabilities, ["missing"])
         self.assertEqual(result.production_missing_capabilities, ["missing"])
+
+    def test_verified_local_native_tool_is_production_ready_for_local_work(self):
+        self.register("document_processor", "document_processor", {
+            "execution_status": "local_native",
+            "backend": "local",
+            "production_ready": "true",
+        })
+        result = self.auditor.audit(["document_processor"])
+        self.assertTrue(result.production_complete)
+        self.assertEqual(result.production_ready_capabilities, ["document_processor"])
 
     def test_internal_specialist_is_recognized_as_a_real_capability(self):
         result = self.auditor.audit(["ui_ux_design"])
