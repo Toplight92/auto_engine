@@ -14,6 +14,9 @@ class ClientRequest:
     # Optional structured records supplied for an analytics request. This
     # payload is transient and must not be copied into persistent project metadata.
     data: Optional[List[Dict[str, Any]]] = None
+    # Raw upload content is transient; only parsed records enter analysis.
+    data_content: Optional[str | bytes] = None
+    data_format: Optional[str] = None
 
 
 @dataclass

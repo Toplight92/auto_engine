@@ -940,5 +940,40 @@ class OrchestratorPipelineTests(unittest.TestCase):
             self.assertNotIn("data", saved_analysis)
 
 
+
+
+    def test_csv_upload_flows_through_orchestrator_into_analysis(self):
+        csv_content = (
+            "period,sales\\n"
+            "2025-03-01,180\\n"
+            "2025-01-01,100\\n"
+            "2025-02-01,140\\n"
+        )
+        with TemporaryDirectory() as temp_dir:
+            orchestrator = Orchestrator(
+                state=EngineState(),
+                project_memory=ProjectMemory(base_dir=temp_dir),
+                llm_reasoning=FakeLLMReasoning(),
+            )
+            result = orchestrator.run_engineering_pipeline(
+                ClientRequest(
+                    raw_request="Perform data analysis and show the sales trend.",
+                    client_name="Analytics Client",
+                    data_content=csv_content,
+                    data_format="csv",
+                )
+            )
+
+            self.assertTrue(result.success, result.message)
+            analysis = result.data["data_analysis_result"]
+            trend = next(
+                item["result"]
+                for item in analysis.results
+                if item["operation"] == "trend"
+            )
+            self.assertEqual(trend["first_value"], 100)
+            self.assertEqual(trend["last_value"], 180)
+            self.assertEqual(trend["point_count"], 3)
+
 if __name__ == "__main__":
     unittest.main()

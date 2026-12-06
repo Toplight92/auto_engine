@@ -21,6 +21,7 @@ from app.core.implementation import ImplementationEngine
 from app.core.execution_planner import ExecutionPlanner
 from app.core.data_analysis_planner import DataAnalysisPlanner
 from app.core.data_analysis_executor import DataAnalysisExecutor
+from app.core.data_ingestion import load_csv_records, load_json_records
 from app.core.llm_reasoning import LLMReasoning
 from app.core.deployment_audit import DeploymentAudit
 from app.client.copilot import ClientCopilot
@@ -300,7 +301,34 @@ class Orchestrator:
                     source=request.source,
                     description=request.raw_request,
                     data=request.data,
+                    data_content=request.data_content,
+                    data_format=request.data_format,
                 )
+
+            if request.data is None and request.data_content is not None:
+                data_format = (request.data_format or "").strip().lower()
+                try:
+                    if data_format == "csv":
+                        request.data = load_csv_records(request.data_content)
+                    elif data_format == "json":
+                        request.data = load_json_records(request.data_content)
+                    else:
+                        raise ValueError(
+                            "data_format must be explicitly set to 'csv' or 'json'."
+                        )
+                except ValueError as exc:
+                    self.set_stage("intake")
+                    self.project_memory.save_project(project)
+                    return PipelineResult(
+                        success=False,
+                        stage="intake",
+                        message=f"Dataset could not be imported: {exc}",
+                        project_id=project.project_id,
+                        data={"invalid_dataset": True},
+                    )
+
+                # Raw upload bytes/text are not retained in project state.
+                request.data_content = None
 
             self.set_stage("requirements")
             assessment = self.requirements_agent.analyze(request)
