@@ -18,6 +18,8 @@ class ToolSelectionResult:
     selected_tools: List[ToolDefinition] = field(default_factory=list)
     missing_capabilities: List[str] = field(default_factory=list)
     approval_required_tools: List[str] = field(default_factory=list)
+    simulated_tools: List[str] = field(default_factory=list)
+    production_missing_capabilities: List[str] = field(default_factory=list)
 
 
 class ToolSelector:
@@ -34,12 +36,16 @@ class ToolSelector:
     def select(
         self,
         required_capabilities: List[str],
+        *,
+        require_production_ready: bool = False,
     ) -> ToolSelectionResult:
         """Select tools capable of satisfying the requested capabilities."""
 
         selected_tools: List[ToolDefinition] = []
         missing_capabilities: List[str] = []
         approval_required_tools: List[str] = []
+        simulated_tools: List[str] = []
+        production_missing_capabilities: List[str] = []
 
         selected_names = set()
 
@@ -47,17 +53,37 @@ class ToolSelector:
             if capability.strip().lower() in INTERNAL_CAPABILITIES:
                 continue
 
-            matches = [
+            callable_matches = [
                 tool
                 for tool in self.registry.find_by_capability(capability)
                 if tool.enabled and self.executor.has_implementation(tool.name)
             ]
+            matches = [
+                tool for tool in callable_matches
+                if str(tool.metadata.get("production_ready", "")).lower()
+                in {"true", "yes", "1"}
+            ] if require_production_ready else callable_matches
 
             if not matches:
                 missing_capabilities.append(capability)
+                if callable_matches:
+                    production_missing_capabilities.append(capability)
+                    for candidate in callable_matches:
+                        if (
+                            str(candidate.metadata.get("execution_status", "")).lower()
+                            in {"simulated", "reference", "local_simulation"}
+                            and candidate.name not in simulated_tools
+                        ):
+                            simulated_tools.append(candidate.name)
                 continue
 
             tool = matches[0]
+            if (
+                str(tool.metadata.get("execution_status", "")).lower()
+                in {"simulated", "reference", "local_simulation"}
+                and tool.name not in simulated_tools
+            ):
+                simulated_tools.append(tool.name)
 
             if tool.name not in selected_names:
                 selected_tools.append(tool)
@@ -71,6 +97,8 @@ class ToolSelector:
             selected_tools=selected_tools,
             missing_capabilities=missing_capabilities,
             approval_required_tools=approval_required_tools,
+            simulated_tools=simulated_tools,
+            production_missing_capabilities=production_missing_capabilities,
         )
 
 

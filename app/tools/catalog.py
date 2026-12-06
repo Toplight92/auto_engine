@@ -41,6 +41,7 @@ FOUNDATIONAL_TOOLS = [
         category="data",
         capabilities=["database"],
         protected=True,
+        metadata={"execution_status": "simulated", "backend": "local_reference", "production_ready": "false"},
     ),
     ToolDefinition(
         name="crm",
@@ -48,6 +49,7 @@ FOUNDATIONAL_TOOLS = [
         category="business",
         capabilities=["crm"],
         protected=True,
+        metadata={"execution_status": "simulated", "backend": "local_reference", "production_ready": "false"},
     ),
     ToolDefinition(
         name="messaging",
@@ -70,6 +72,7 @@ FOUNDATIONAL_TOOLS = [
         category="automation",
         capabilities=["workflow_engine", "workflow_automation"],
         protected=True,
+        metadata={"execution_status": "simulated", "backend": "local_reference", "production_ready": "false"},
     ),
     ToolDefinition(
         name="browser_automation",
