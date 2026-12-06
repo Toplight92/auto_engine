@@ -38,12 +38,14 @@ def _validate_limits(max_bytes: int, max_rows: int) -> None:
         raise ValueError("max_rows must be a positive integer.")
 
 
-def _coerce_csv_value(value: str | None) -> Any:
+def _coerce_csv_value(value: str | None, *, preserve_as_text: bool = False) -> Any:
     if value is None:
         return None
     value = value.strip()
     if not value:
         return None
+    if preserve_as_text:
+        return value
     lowered = value.casefold()
     if lowered == "true":
         return True
@@ -94,13 +96,34 @@ def load_csv_records(
         for row in reader:
             if None in row:
                 raise ValueError("CSV row contains more values than the header.")
-            record = {}
-            for original, normalized in zip(reader.fieldnames, headers):
-                record[normalized] = _coerce_csv_value(row.get(original))
-            records.append(record)
+            records.append(row)
             if len(records) > max_rows:
                 raise ValueError(f"CSV dataset exceeds the {max_rows}-row limit.")
-        return records
+
+        # Identifier-like columns must remain text even when their values look
+        # numeric. Converting postal codes or account codes to integers can
+        # destroy leading zeroes and corrupt joins with other datasets.
+        identifier_pattern = re.compile(
+            r"(?:^|[_\\s-])(id|code|postal|zip)(?:$|[_\\s-])",
+            re.IGNORECASE,
+        )
+        preserve_text = {
+            original
+            for original, normalized in zip(reader.fieldnames, headers)
+            if normalized.casefold() in {"id", "code", "postal", "zip"}
+            or identifier_pattern.search(normalized)
+        }
+
+        converted = []
+        for row in records:
+            converted.append({
+                normalized: _coerce_csv_value(
+                    row.get(original),
+                    preserve_as_text=original in preserve_text,
+                )
+                for original, normalized in zip(reader.fieldnames, headers)
+            })
+        return converted
     except csv.Error as exc:
         raise ValueError(f"Invalid CSV dataset: {exc}") from exc
 
