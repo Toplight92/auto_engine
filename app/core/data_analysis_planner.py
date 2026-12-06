@@ -1,4 +1,5 @@
 import re
+from datetime import date, datetime
 from dataclasses import dataclass, field
 
 
@@ -17,6 +18,25 @@ class AnalysisPlan:
 
 class DataAnalysisPlanner:
     """Build safe plans using observed column types and user-mentioned fields."""
+
+    @staticmethod
+    def _is_temporal(value):
+        if isinstance(value, (date, datetime)):
+            return True
+        if not isinstance(value, str):
+            return False
+        candidate = value.strip()
+        if not candidate or not any(char in candidate for char in ("-", "T", ":")):
+            return False
+        try:
+            datetime.fromisoformat(candidate.replace("Z", "+00:00"))
+            return True
+        except ValueError:
+            try:
+                date.fromisoformat(candidate)
+                return True
+            except ValueError:
+                return False
 
     @staticmethod
     def _mentioned_fields(candidates, goal):
@@ -62,26 +82,36 @@ class DataAnalysisPlanner:
 
         numeric_fields = []
         categorical_fields = []
+        temporal_fields = []
         for name in fields:
             values = observed_values.get(name, [])
             is_numeric = bool(values) and all(
                 isinstance(value, (int, float)) and not isinstance(value, bool)
                 for value in values
             )
+            is_temporal = bool(values) and all(
+                self._is_temporal(value) for value in values
+            )
             if is_numeric:
                 numeric_fields.append(name)
+            elif is_temporal:
+                temporal_fields.append(name)
             else:
                 categorical_fields.append(name)
 
         primary_numeric = self._select_field(numeric_fields, text)
         primary_category = self._select_field(categorical_fields, text)
+        primary_time = self._select_field(temporal_fields, text)
 
         if any(word in text for word in ("clean", "duplicate", "duplicates")):
             steps.append(AnalysisStep("clean_duplicates"))
 
         if any(word in text for word in ("trend", "growth", "decline", "change")):
             if primary_numeric:
-                steps.append(AnalysisStep("trend", {"field": primary_numeric}))
+                arguments = {"field": primary_numeric}
+                if primary_time:
+                    arguments["time_field"] = primary_time
+                steps.append(AnalysisStep("trend", arguments))
 
         if any(word in text for word in ("kpi", "rate", "ratio", "conversion")):
             if len(numeric_fields) >= 2:

@@ -282,3 +282,51 @@ def test_kpi_aggregates_named_numeric_fields():
     assert result["denominator"] == 100
     assert result["rate"] == 0.15
     assert result["percentage"] == 15
+
+
+
+def test_time_series_trend_sorts_rows_chronologically():
+    result = execute_data_analysis(
+        operation="trend",
+        data=[
+            {"period": "2025-03-01", "sales": 180},
+            {"period": "2025-01-01", "sales": 100},
+            {"period": "2025-02-01", "sales": 140},
+        ],
+        field="sales",
+        time_field="period",
+    )
+    assert result["first_value"] == 100
+    assert result["last_value"] == 180
+    assert result["change"] == 80
+    assert result["percent_change"] == 80
+    assert result["point_count"] == 3
+    assert result["start_time"].startswith("2025-01-01")
+    assert result["end_time"].startswith("2025-03-01")
+
+
+def test_time_series_trend_rejects_invalid_non_missing_time_value():
+    with pytest.raises(ValueError, match="Invalid time value"):
+        execute_data_analysis(
+            operation="trend",
+            data=[
+                {"period": "2025-01-01", "sales": 100},
+                {"period": "not-a-date", "sales": 120},
+            ],
+            field="sales",
+            time_field="period",
+        )
+
+
+def test_time_series_trend_handles_zero_baseline_without_infinity():
+    result = execute_data_analysis(
+        operation="trend",
+        data=[
+            {"period": "2025-01-01", "sales": 0},
+            {"period": "2025-02-01", "sales": 20},
+        ],
+        field="sales",
+        time_field="period",
+    )
+    assert result["change"] == 20
+    assert result["percent_change"] is None

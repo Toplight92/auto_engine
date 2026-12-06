@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime, time, timezone
 from statistics import mean, median, pstdev
 from typing import Any, Dict, List
 
@@ -41,6 +42,28 @@ def _numeric_values(data: List[Dict[str, Any]], field: str) -> List[float]:
             values.append(float(value))
 
     return values
+
+
+def _parse_time_value(value: Any):
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, date):
+        parsed = datetime.combine(value, time.min)
+    elif isinstance(value, str):
+        candidate = value.strip()
+        try:
+            parsed = datetime.fromisoformat(candidate.replace("Z", "+00:00"))
+        except ValueError:
+            try:
+                parsed = datetime.combine(date.fromisoformat(candidate), time.min)
+            except ValueError:
+                return None
+    else:
+        return None
+
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    return parsed
 
 
 def _execute_local_python_analysis(**kwargs: Any) -> Dict[str, Any]:
@@ -374,11 +397,40 @@ def _execute_local_python_analysis(**kwargs: Any) -> Dict[str, Any]:
 
     if operation == "trend":
         field = kwargs.get("field")
+        time_field = kwargs.get("time_field")
 
         if not isinstance(field, str) or not field.strip():
             raise ValueError("A numeric field is required.")
 
-        values = _numeric_values(data, field.strip())
+        if time_field is not None:
+            if not isinstance(time_field, str) or not time_field.strip():
+                raise ValueError("time_field must be a non-empty column name.")
+            pairs = []
+            for row in data:
+                raw_time = row.get(time_field)
+                raw_value = row.get(field.strip())
+                if raw_time is None or raw_value is None:
+                    continue
+                if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float)):
+                    continue
+                parsed_time = _parse_time_value(raw_time)
+                if parsed_time is None:
+                    raise ValueError(
+                        f"Invalid time value in {time_field}: {raw_time!r}"
+                    )
+                pairs.append((parsed_time, float(raw_value)))
+            pairs.sort(key=lambda item: item[0])
+            values = [value for _, value in pairs]
+            if len(values) < 2:
+                raise ValueError(
+                    "At least two valid time-and-numeric-value pairs are required."
+                )
+            start_time = pairs[0][0].isoformat()
+            end_time = pairs[-1][0].isoformat()
+        else:
+            values = _numeric_values(data, field.strip())
+            start_time = None
+            end_time = None
 
         if len(values) < 2:
             raise ValueError("At least two numeric values are required.")
@@ -396,9 +448,14 @@ def _execute_local_python_analysis(**kwargs: Any) -> Dict[str, Any]:
             "success": True,
             "operation": operation,
             "field": field.strip(),
+            "time_field": time_field,
+            "start_time": start_time,
+            "end_time": end_time,
+            "point_count": len(values),
             "first_value": values[0],
             "last_value": values[-1],
             "change": change,
+            "percent_change": (change / values[0] * 100) if values[0] != 0 else None,
             "direction": direction,
             "execution_mode": "local_reference",
             "provider_contacted": False,

@@ -143,3 +143,16 @@ def test_average_request_creates_numeric_summary():
 def test_filter_without_a_comparison_value_is_not_planned():
     plan = DataAnalysisPlanner().plan("Filter the records", DATA)
     assert "filter" not in operations(plan)
+
+
+
+def test_trend_plan_includes_detected_time_column():
+    data = [
+        {"period": "2025-01-01", "sales": 100},
+        {"period": "2025-02-01", "sales": 120},
+    ]
+    plan = DataAnalysisPlanner().plan("Show sales trend over period", data)
+    assert step(plan, "trend").arguments == {
+        "field": "sales",
+        "time_field": "period",
+    }
