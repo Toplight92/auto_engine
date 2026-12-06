@@ -149,3 +149,102 @@ def load_json_records(
     if not all(isinstance(row, dict) for row in payload):
         raise ValueError("Every JSON dataset row must be an object.")
     return payload
+
+def load_xlsx_records(
+    content: bytes,
+    *,
+    sheet_name: str | None = None,
+    max_bytes: int = DEFAULT_MAX_BYTES,
+    max_rows: int = DEFAULT_MAX_ROWS,
+    max_columns: int = 500,
+) -> list[dict[str, Any]]:
+    """Read a bounded XLSX worksheet using the optional openpyxl adapter.
+
+    Formula cells are read from their cached values only; formulas are never
+    evaluated. Excel number formats consisting only of zero placeholders are
+    preserved as text so identifiers such as 00123 remain intact.
+    """
+    _validate_limits(max_bytes, max_rows)
+    if isinstance(max_columns, bool) or not isinstance(max_columns, int) or max_columns <= 0:
+        raise ValueError("max_columns must be a positive integer.")
+    if not isinstance(content, bytes):
+        raise ValueError("XLSX dataset content must be bytes.")
+    if len(content) > max_bytes:
+        raise ValueError(f"Dataset exceeds the {max_bytes}-byte size limit.")
+
+    try:
+        from openpyxl import load_workbook
+    except ImportError as exc:
+        raise ValueError(
+            "XLSX support is not installed. Install requirements-analytics.txt."
+        ) from exc
+
+    try:
+        workbook = load_workbook(
+            io.BytesIO(content),
+            read_only=True,
+            data_only=True,
+            keep_links=False,
+        )
+    except Exception as exc:
+        raise ValueError("Invalid or unsupported XLSX workbook.") from exc
+
+    try:
+        if sheet_name is None:
+            worksheet = workbook.active
+        elif sheet_name in workbook.sheetnames:
+            worksheet = workbook[sheet_name]
+        else:
+            raise ValueError(f"Worksheet not found: {sheet_name}")
+
+        if worksheet.max_column and worksheet.max_column > max_columns:
+            raise ValueError(
+                f"Worksheet exceeds the {max_columns}-column limit."
+            )
+        if worksheet.max_row and worksheet.max_row - 1 > max_rows:
+            raise ValueError(f"XLSX dataset exceeds the {max_rows}-row limit.")
+
+        rows = worksheet.iter_rows()
+        header_cells = next(rows, None)
+        if not header_cells:
+            raise ValueError("XLSX worksheet must contain a header row.")
+        headers = [
+            str(cell.value).strip() if cell.value is not None else ""
+            for cell in header_cells
+        ]
+        if any(not header for header in headers):
+            raise ValueError("XLSX headers must be non-empty.")
+        if len(set(headers)) != len(headers):
+            raise ValueError("XLSX headers must be unique after trimming whitespace.")
+
+        identifier_pattern = re.compile(
+            r"(?:^|[_\\s-])(id|code|postal|zip)(?:$|[_\\s-])",
+            re.IGNORECASE,
+        )
+        records = []
+        for row in rows:
+            values = list(row[:len(headers)])
+            if not any(cell.value is not None for cell in values):
+                continue
+            record = {}
+            for header, cell in zip(headers, values):
+                value = cell.value
+                if isinstance(value, str):
+                    value = value.strip() or None
+                elif value is not None and isinstance(value, (int, float)):
+                    number_format = str(cell.number_format or "")
+                    if (
+                        isinstance(value, int)
+                        and re.fullmatch(r"0+", number_format)
+                    ):
+                        value = str(value).zfill(len(number_format))
+                if identifier_pattern.search(header) and value is not None:
+                    value = str(value)
+                record[header] = value
+            records.append(record)
+            if len(records) > max_rows:
+                raise ValueError(f"XLSX dataset exceeds the {max_rows}-row limit.")
+        return records
+    finally:
+        workbook.close()
+

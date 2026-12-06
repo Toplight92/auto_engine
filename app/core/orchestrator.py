@@ -21,7 +21,7 @@ from app.core.implementation import ImplementationEngine
 from app.core.execution_planner import ExecutionPlanner
 from app.core.data_analysis_planner import DataAnalysisPlanner
 from app.core.data_analysis_executor import DataAnalysisExecutor
-from app.core.data_ingestion import load_csv_records, load_json_records
+from app.core.data_ingestion import load_csv_records, load_json_records, load_xlsx_records
 from app.core.llm_reasoning import LLMReasoning
 from app.core.deployment_audit import DeploymentAudit
 from app.client.copilot import ClientCopilot
@@ -312,6 +312,8 @@ class Orchestrator:
                         request.data = load_csv_records(request.data_content)
                     elif data_format == "json":
                         request.data = load_json_records(request.data_content)
+                    elif data_format == "xlsx":
+                        request.data = load_xlsx_records(request.data_content)
                     else:
                         raise ValueError(
                             "data_format must be explicitly set to 'csv' or 'json'."
