@@ -170,3 +170,20 @@ def test_correlation_plan_selects_requested_numeric_columns():
     )
     correlation = step(plan, "correlation")
     assert correlation.arguments == {"field_x": "sales", "field_y": "cost"}
+
+
+
+def test_regression_plan_maps_target_from_feature_request():
+    data = [
+        {"advertising": 10, "sales": 100},
+        {"advertising": 20, "sales": 200},
+    ]
+    plan = DataAnalysisPlanner().plan(
+        "Predict sales from advertising using regression",
+        data,
+    )
+    regression = step(plan, "regression")
+    assert regression.arguments == {
+        "x_field": "advertising",
+        "y_field": "sales",
+    }

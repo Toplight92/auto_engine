@@ -361,3 +361,36 @@ def test_correlation_rejects_constant_field():
             field_x="x",
             field_y="y",
         )
+
+
+
+def test_simple_linear_regression_and_explicit_predictions():
+    result = execute_data_analysis(
+        operation="regression",
+        data=[
+            {"advertising": 1, "sales": 3},
+            {"advertising": 2, "sales": 5},
+            {"advertising": 3, "sales": 7},
+        ],
+        x_field="advertising",
+        y_field="sales",
+        predict_x=[4, 5],
+    )
+    assert result["success"] is True
+    assert result["slope"] == pytest.approx(2.0)
+    assert result["intercept"] == pytest.approx(1.0)
+    assert result["r_squared"] == pytest.approx(1.0)
+    assert result["predictions"] == [
+        {"x": 4.0, "predicted_y": 9.0},
+        {"x": 5.0, "predicted_y": 11.0},
+    ]
+
+
+def test_regression_rejects_constant_predictor():
+    with pytest.raises(ValueError, match="constant predictor"):
+        execute_data_analysis(
+            operation="regression",
+            data=[{"x": 1, "y": 2}, {"x": 1, "y": 3}],
+            x_field="x",
+            y_field="y",
+        )

@@ -143,6 +143,24 @@ class DataAnalysisPlanner:
                     )
                 )
 
+        if any(word in text for word in ("regression", "predict", "prediction")):
+            if len(numeric_fields) >= 2:
+                mentioned = self._mentioned_fields(numeric_fields, text)
+                ordered = mentioned + [
+                    name for name in numeric_fields if name not in mentioned
+                ]
+                # "Predict target from feature" names the target first.
+                if len(mentioned) >= 2:
+                    x_field, y_field = ordered[1], ordered[0]
+                else:
+                    x_field, y_field = ordered[0], ordered[1]
+                steps.append(
+                    AnalysisStep(
+                        "regression",
+                        {"x_field": x_field, "y_field": y_field},
+                    )
+                )
+
         if any(word in text for word in ("group", "breakdown", "by region", "by product")):
             if primary_category:
                 arguments = {"group_by": primary_category}

@@ -21,6 +21,7 @@ SUPPORTED_OPERATIONS = {
     "kpi",
     "outliers",
     "correlation",
+    "regression",
 }
 
 
@@ -458,6 +459,83 @@ def _execute_local_python_analysis(**kwargs: Any) -> Dict[str, Any]:
             "change": change,
             "percent_change": (change / values[0] * 100) if values[0] != 0 else None,
             "direction": direction,
+            "execution_mode": "local_reference",
+            "provider_contacted": False,
+        }
+
+    if operation == "regression":
+        x_field = kwargs.get("x_field")
+        y_field = kwargs.get("y_field")
+        if not isinstance(x_field, str) or not x_field.strip():
+            raise ValueError("x_field is required for regression.")
+        if not isinstance(y_field, str) or not y_field.strip():
+            raise ValueError("y_field is required for regression.")
+        if x_field.strip() == y_field.strip():
+            raise ValueError("Regression requires two different numeric fields.")
+
+        pairs = []
+        for row in data:
+            x_value = row.get(x_field.strip())
+            y_value = row.get(y_field.strip())
+            if (
+                isinstance(x_value, (int, float))
+                and not isinstance(x_value, bool)
+                and isinstance(y_value, (int, float))
+                and not isinstance(y_value, bool)
+            ):
+                pairs.append((float(x_value), float(y_value)))
+
+        if len(pairs) < 2:
+            raise ValueError("At least two paired numeric observations are required.")
+
+        x_mean = mean(x for x, _ in pairs)
+        y_mean = mean(y for _, y in pairs)
+        x_sum_squares = sum((x - x_mean) ** 2 for x, _ in pairs)
+        if x_sum_squares == 0:
+            raise ValueError("Regression cannot use a constant predictor field.")
+
+        slope = sum(
+            (x - x_mean) * (y - y_mean) for x, y in pairs
+        ) / x_sum_squares
+        intercept = y_mean - slope * x_mean
+        fitted = [intercept + slope * x for x, _ in pairs]
+        residual_sum_squares = sum(
+            (actual - predicted) ** 2
+            for (_, actual), predicted in zip(pairs, fitted)
+        )
+        total_sum_squares = sum(
+            (actual - y_mean) ** 2 for _, actual in pairs
+        )
+        r_squared = (
+            1 - residual_sum_squares / total_sum_squares
+            if total_sum_squares else None
+        )
+
+        raw_predict_x = kwargs.get("predict_x", [])
+        if not isinstance(raw_predict_x, (list, tuple)):
+            raise TypeError("predict_x must be a list or tuple of numeric values.")
+        if any(
+            isinstance(value, bool) or not isinstance(value, (int, float))
+            for value in raw_predict_x
+        ):
+            raise ValueError("Every predict_x value must be numeric.")
+        predictions = [
+            {"x": float(value), "predicted_y": intercept + slope * float(value)}
+            for value in raw_predict_x
+        ]
+
+        return {
+            "success": True,
+            "operation": operation,
+            "x_field": x_field.strip(),
+            "y_field": y_field.strip(),
+            "count": len(pairs),
+            "slope": slope,
+            "intercept": intercept,
+            "r_squared": r_squared,
+            "fitted_values": fitted,
+            "predictions": predictions,
+            "method": "ordinary_least_squares_simple_linear_regression",
             "execution_mode": "local_reference",
             "provider_contacted": False,
         }
