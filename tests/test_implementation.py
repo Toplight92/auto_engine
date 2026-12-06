@@ -36,7 +36,7 @@ class ImplementationEngineTests(unittest.TestCase):
         self.assertEqual(result["execution_mode"], "reference")
         self.assertEqual(result["backend"], "local_reference")
 
-    def test_reference_workflow_execution_is_marked_simulated(self):
+    def test_unmapped_workflow_steps_are_not_executed_or_marked_successful(self):
         from app.tools.implementations.foundational import execute_workflow_engine
 
         class Workflow:
@@ -48,10 +48,14 @@ class ImplementationEngineTests(unittest.TestCase):
             execution_context={"project_id": "project-1"},
         )
 
-        self.assertEqual(result["status"], "simulated")
-        self.assertEqual(result["execution_mode"], "reference")
-        self.assertEqual(result["backend"], "local_reference")
-        self.assertEqual(result["step_count"], 2)
+        self.assertEqual(result["status"], "NO_EXECUTABLE_STEPS")
+        self.assertEqual(result["execution_mode"], "controlled_local")
+        self.assertFalse(result["provider_contacted"])
+        self.assertEqual(len(result["step_results"]), 2)
+        self.assertTrue(all(
+            step["status"] == "design_only"
+            for step in result["step_results"]
+        ))
 
 
     """Verify controlled implementation behavior."""
