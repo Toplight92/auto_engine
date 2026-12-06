@@ -291,6 +291,37 @@ class UpgradeSystemTests(unittest.TestCase):
         )
 
 
+
+    def test_callable_simulation_is_researched_for_production_upgrade(self):
+        """A callable simulation must not short-circuit production upgrade research."""
+
+        class ResearchStarted(Exception):
+            pass
+
+        class SimulatedCapabilityAudit:
+            def audit(self, capabilities):
+                return SimpleNamespace(
+                    complete=True,
+                    production_complete=False,
+                    missing_capabilities=[],
+                    simulated_capabilities=list(capabilities),
+                    production_missing_capabilities=list(capabilities),
+                )
+
+        class ResearchProbe:
+            def research(self, request):
+                raise ResearchStarted(request.capability)
+
+        coordinator = UpgradeCoordinator(
+            auditor=SimulatedCapabilityAudit(),
+            researcher=ResearchProbe(),
+        )
+
+        with self.assertRaises(ResearchStarted) as raised:
+            coordinator.plan_upgrade("database")
+
+        self.assertEqual(str(raised.exception), "database")
+
 if __name__ == "__main__":
     unittest.main()
 

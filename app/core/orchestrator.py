@@ -379,10 +379,20 @@ class Orchestrator:
                 classification.required_capabilities
             )
 
+            # A callable simulation is still a production capability gap.
+            # Ask the upgrade coordinator to research a real provider adapter
+            # instead of treating the reference implementation as sufficient.
+            upgrade_candidates = list(capability_audit.missing_capabilities)
+            for capability in getattr(
+                capability_audit, "simulated_capabilities", []
+            ):
+                if capability not in upgrade_candidates:
+                    upgrade_candidates.append(capability)
+
             upgrade_plans = []
-            for missing_capability in capability_audit.missing_capabilities:
+            for capability in upgrade_candidates:
                 upgrade_plan = self.upgrade_coordinator.plan_upgrade(
-                    missing_capability,
+                    capability,
                     project_context=request.raw_request,
                 )
                 upgrade_plans.append(upgrade_plan)

@@ -231,11 +231,11 @@ class UpgradeCoordinator:
             audit=audit,
         )
 
-        if audit.complete:
+        if audit.production_complete:
             plan.decision = "already_available"
             plan.status = "active"
             plan.message = (
-                f"Capability '{capability}' is already available."
+                f"Capability '{capability}' is verified production-ready."
             )
             return plan
 
