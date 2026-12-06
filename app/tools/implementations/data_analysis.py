@@ -43,7 +43,7 @@ def _numeric_values(data: List[Dict[str, Any]], field: str) -> List[float]:
     return values
 
 
-def execute_data_analysis(**kwargs: Any) -> Dict[str, Any]:
+def _execute_local_python_analysis(**kwargs: Any) -> Dict[str, Any]:
     """Analyze structured records locally without external services."""
 
     operation = str(kwargs.get("operation", "")).strip().lower()
@@ -468,4 +468,43 @@ def register_data_analysis_implementation(executor: Any) -> None:
     executor.register_implementation(
         "data_analysis",
         execute_data_analysis,
+    )
+
+
+class LocalPythonAnalyticsBackend:
+    """In-process Python backend for structured-record analytics."""
+
+    name = "local_python"
+    supported_operations = frozenset(SUPPORTED_OPERATIONS)
+
+    def availability(self):
+        from app.core.analytics.backends import BackendAvailability
+
+        return BackendAvailability(available=True)
+
+    def execute(self, operation: str, **kwargs: Any) -> Dict[str, Any]:
+        return _execute_local_python_analysis(
+            operation=operation,
+            **kwargs,
+        )
+
+
+from app.core.analytics.backends import AnalyticsBackendRegistry
+from app.core.analytics.router import AnalyticsRouter
+
+analytics_backend_registry = AnalyticsBackendRegistry()
+analytics_backend_registry.register(LocalPythonAnalyticsBackend())
+analytics_router = AnalyticsRouter(analytics_backend_registry)
+
+
+def execute_data_analysis(**kwargs: Any) -> Dict[str, Any]:
+    """Route an analysis request to an available registered backend."""
+
+    arguments = dict(kwargs)
+    operation = arguments.pop("operation", "")
+    backend = arguments.pop("backend", None)
+    return analytics_router.execute(
+        operation=operation,
+        backend=backend,
+        **arguments,
     )
