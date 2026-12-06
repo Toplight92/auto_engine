@@ -798,7 +798,11 @@ class Orchestrator:
                 project.requirements = assessment.known_requirements
                 project.architecture = architecture
                 project.workflow = workflow
-                project.integrations = integration_plan
+                project.integrations = (
+                    list(integration_plan.integrations)
+                    if integration_plan is not None
+                    else []
+                )
                 project.agent_outputs.update({
                     "classification": classification,
                     "capability_audit": capability_audit,
