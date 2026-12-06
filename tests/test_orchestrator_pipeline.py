@@ -974,6 +974,11 @@ class OrchestratorPipelineTests(unittest.TestCase):
             self.assertEqual(trend["first_value"], 100)
             self.assertEqual(trend["last_value"], 180)
             self.assertEqual(trend["point_count"], 3)
+            report = result.data["data_analysis_report"]
+            self.assertEqual(report["status"], "completed")
+            self.assertEqual(report["source_row_count"], 3)
+            self.assertNotIn("data", report["steps"][0]["result"])
+            self.assertTrue(result.data["data_analysis_report_json"].startswith("{"))
 
 if __name__ == "__main__":
     unittest.main()

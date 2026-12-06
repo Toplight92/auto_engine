@@ -22,6 +22,7 @@ from app.core.execution_planner import ExecutionPlanner
 from app.core.data_analysis_planner import DataAnalysisPlanner
 from app.core.data_analysis_executor import DataAnalysisExecutor
 from app.core.data_ingestion import load_csv_records, load_json_records, load_xlsx_records
+from app.core.analytics.reporting import build_analysis_report, export_analysis_report
 from app.core.llm_reasoning import LLMReasoning
 from app.core.deployment_audit import DeploymentAudit
 from app.client.copilot import ClientCopilot
@@ -481,6 +482,7 @@ class Orchestrator:
             interior_specification = None
             data_analysis_plan = None
             data_analysis_result = None
+            data_analysis_report = None
 
             if "data_analysis" in classification.categories:
                 data_analysis_plan = self.data_analysis_planner.plan(
@@ -517,6 +519,13 @@ class Orchestrator:
                             "data_analysis_result": data_analysis_result,
                         },
                     )
+
+                data_analysis_report = build_analysis_report(
+                    data_analysis_plan.goal,
+                    data_analysis_result,
+                    source_row_count=len(request.data),
+                )
+                project.agent_outputs["data_analysis"]["report"] = data_analysis_report
 
             if "ui_ux_design" in classification.categories:
                 design_specification = (
@@ -878,6 +887,12 @@ class Orchestrator:
                     "interior_specification": interior_specification,
                     "data_analysis_plan": data_analysis_plan,
                     "data_analysis_result": data_analysis_result,
+                    "data_analysis_report": data_analysis_report,
+                    "data_analysis_report_json": (
+                        export_analysis_report(data_analysis_report)
+                        if data_analysis_report is not None
+                        else None
+                    ),
                     "workflow": workflow,
                     "integration_plan": integration_plan,
                     "llm_reasoning": llm_reasoning,
