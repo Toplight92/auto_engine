@@ -94,3 +94,23 @@ def test_local_python_backend_is_selected_for_existing_operations():
     assert result["execution_backend"] == "local_python"
     assert result["backend_available"] is True
     assert result["mean"] == 15
+
+
+
+def test_sql_backend_is_discoverable_but_reports_missing_configuration():
+    from app.tools.implementations.data_analysis import analytics_backend_registry
+
+    backend = analytics_backend_registry.get("sql")
+    assert backend is not None
+    availability = backend.availability()
+    assert availability.available is False
+    assert "connection factory" in availability.reason
+
+
+def test_explicit_sql_request_reports_missing_connection_configuration():
+    with pytest.raises(RuntimeError, match="No SQL connection factory is configured"):
+        execute_data_analysis(
+            operation="sql_query",
+            backend="sql",
+            sql="SELECT 1",
+        )

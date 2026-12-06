@@ -690,9 +690,12 @@ class LocalPythonAnalyticsBackend:
 
 from app.core.analytics.backends import AnalyticsBackendRegistry
 from app.core.analytics.router import AnalyticsRouter
+from app.core.analytics.sql import SQLAnalyticsBackend
 
 analytics_backend_registry = AnalyticsBackendRegistry()
 analytics_backend_registry.register(LocalPythonAnalyticsBackend())
+# Registered but unavailable until a read-only connection factory is configured.
+analytics_backend_registry.register(SQLAnalyticsBackend())
 analytics_router = AnalyticsRouter(analytics_backend_registry)
 
 
