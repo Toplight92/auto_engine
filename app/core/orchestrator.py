@@ -69,6 +69,7 @@ class Orchestrator:
         "intake",
         "requirements",
         "classification",
+        "capability_upgrade",
         "architecture",
         "implementation",
         "qa",
@@ -198,9 +199,59 @@ class Orchestrator:
             project_id=project.project_id,
         )
 
+    def resume_engineering_pipeline(
+        self,
+        project_id: str,
+    ) -> PipelineResult:
+        """Resume a blocked project using its original client request."""
+
+        project = self.recover_project(project_id)
+        if project is None:
+            return PipelineResult(
+                success=False,
+                stage="recovery",
+                message=f"Unable to recover project: {project_id}",
+                project_id=project_id,
+            )
+
+        if project.current_stage != "capability_upgrade":
+            return PipelineResult(
+                success=False,
+                stage=project.current_stage,
+                message=(
+                    "Project is not awaiting capability recovery; "
+                    "resume is allowed only from capability_upgrade."
+                ),
+                project_id=project_id,
+            )
+
+        metadata = project.agent_outputs.get("request_metadata", {})
+        raw_request = metadata.get("raw_request") or project.description
+        if not isinstance(raw_request, str) or not raw_request.strip():
+            return PipelineResult(
+                success=False,
+                stage="recovery",
+                message="Original client request is missing from project storage.",
+                project_id=project_id,
+            )
+
+        request = ClientRequest(
+            raw_request=raw_request,
+            client_name=metadata.get("client_name") or project.client_name,
+            source=metadata.get("source"),
+            submitted_at=metadata.get("submitted_at") or project.created_at,
+        )
+
+        return self.run_engineering_pipeline(
+            request,
+            existing_project=project,
+        )
+
     def run_engineering_pipeline(
         self,
         request: ClientRequest,
+        *,
+        existing_project: Optional[Project] = None,
     ) -> PipelineResult:
         """Run the current planning and engineering pipeline.
 
@@ -208,15 +259,28 @@ class Orchestrator:
         real external production actions.
         """
 
-        project_id = f"AUTO-{request.submitted_at.replace(':', '').replace('-', '').replace('+00:00', '')}"
+        is_resuming = existing_project is not None
 
-        project = Project(
-            project_id=project_id,
-            client_name=request.client_name or "Unknown Client",
-            description=request.raw_request,
-            current_stage="intake",
-            status="active",
-        )
+        if is_resuming:
+            project = existing_project
+            project_id = project.project_id
+        else:
+            project_id = (
+                f"AUTO-{request.submitted_at.replace(':', '').replace('-', '').replace('+00:00', '')}"
+            )
+            project = Project(
+                project_id=project_id,
+                client_name=request.client_name or "Unknown Client",
+                description=request.raw_request,
+                current_stage="intake",
+                status="active",
+            )
+            project.agent_outputs["request_metadata"] = {
+                "raw_request": request.raw_request,
+                "client_name": request.client_name,
+                "source": request.source,
+                "submitted_at": request.submitted_at,
+            }
 
         initialized = self.initialize_project(project)
 
@@ -224,11 +288,12 @@ class Orchestrator:
             return initialized
 
         try:
-            request = self.intake_agent.process(
-                client_name=request.client_name,
-                source=request.source,
-                description=request.raw_request,
-            )
+            if not is_resuming:
+                request = self.intake_agent.process(
+                    client_name=request.client_name,
+                    source=request.source,
+                    description=request.raw_request,
+                )
 
             self.set_stage("requirements")
             assessment = self.requirements_agent.analyze(request)
@@ -305,7 +370,18 @@ class Orchestrator:
                     capability_audit.missing_capabilities
                 )
 
+                project.agent_outputs.update({
+                    "request_metadata": project.agent_outputs.get(
+                        "request_metadata", {}
+                    ),
+                    "classification": classification,
+                    "objective_analysis": objective_analysis,
+                    "capability_audit": capability_audit,
+                    "tool_selection": tool_selection,
+                    "upgrade_plans": upgrade_plans,
+                })
                 self.set_stage("capability_upgrade")
+                self.project_memory.save_project(project)
 
                 return PipelineResult(
                     success=False,
@@ -634,7 +710,7 @@ class Orchestrator:
                 project.architecture = architecture
                 project.workflow = workflow
                 project.integrations = integration_plan
-                project.agent_outputs = {
+                project.agent_outputs.update({
                     "classification": classification,
                     "capability_audit": capability_audit,
                     "tool_selection": tool_selection,
@@ -649,7 +725,7 @@ class Orchestrator:
                     "production_readiness": production_readiness,
                     "deployment_authorization": deployment_authorization,
                     "deployment_result": deployment_result,
-                }
+                })
 
                 project.current_stage = "delivery"
 

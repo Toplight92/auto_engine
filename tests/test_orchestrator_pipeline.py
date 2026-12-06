@@ -1,9 +1,10 @@
 """Regression tests for the Auto Engine orchestration pipeline."""
 
 import unittest
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-from app.core.models import ClientRequest
+from app.core.models import ClientRequest, Project
 from app.core.orchestrator import Orchestrator
 from app.core.state import EngineState
 from app.memory.project_memory import ProjectMemory
@@ -407,7 +408,9 @@ class OrchestratorPipelineTests(unittest.TestCase):
         """An upgrade must not make a metadata-only capability executable."""
 
         state = EngineState()
-        memory = ProjectMemory()
+        temp_dir = TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        memory = ProjectMemory(base_dir=temp_dir.name)
         orchestrator = Orchestrator(
             state=state,
             project_memory=memory,
@@ -492,6 +495,95 @@ class OrchestratorPipelineTests(unittest.TestCase):
         self.assertEqual(
             result.data["tool_selection"].missing_capabilities,
             [required_capability],
+        )
+
+        # Verify the blocked project can be recovered from durable storage.
+        loaded = memory.load_project_object(result.project_id)
+        self.assertIsNotNone(loaded)
+        self.assertEqual(loaded.current_stage, "capability_upgrade")
+
+        metadata = loaded.agent_outputs["request_metadata"]
+        self.assertEqual(
+            metadata["raw_request"],
+            request.raw_request,
+        )
+        self.assertEqual(metadata["client_name"], request.client_name)
+        self.assertEqual(metadata["source"], request.source)
+        self.assertEqual(metadata["submitted_at"], request.submitted_at)
+
+        for key in (
+            "classification",
+            "objective_analysis",
+            "capability_audit",
+            "tool_selection",
+            "upgrade_plans",
+        ):
+            self.assertIn(key, loaded.agent_outputs)
+
+        self.assertEqual(
+            loaded.agent_outputs["capability_audit"]["missing_capabilities"],
+            [required_capability],
+        )
+
+
+    def test_resume_reuses_original_project_and_request(self):
+        """Resume must preserve the project identity and original request."""
+
+        temp_dir = TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        memory = ProjectMemory(base_dir=temp_dir.name)
+        state = EngineState()
+        orchestrator = Orchestrator(state=state, project_memory=memory)
+
+        request_metadata = {
+            "raw_request": "Build a Figma automation system for a client.",
+            "client_name": "Resume Regression Client",
+            "source": "resume_regression",
+            "submitted_at": "2026-10-01T10:15:00+00:00",
+        }
+        project = Project(
+            project_id="AUTO-RESUME-REGRESSION",
+            client_name=request_metadata["client_name"],
+            description=request_metadata["raw_request"],
+            current_stage="capability_upgrade",
+            status="active",
+            agent_outputs={"request_metadata": request_metadata},
+        )
+        memory.save_project(project)
+
+        captured = {}
+        expected_result = SimpleNamespace(success=True, stage="delivery")
+
+        def fake_pipeline(request, *, existing_project=None):
+            captured["request"] = request
+            captured["project"] = existing_project
+            return expected_result
+
+        orchestrator.run_engineering_pipeline = fake_pipeline
+
+        result = orchestrator.resume_engineering_pipeline(project.project_id)
+
+        self.assertIs(result, expected_result)
+        self.assertIs(captured["project"], state.get_project())
+        self.assertEqual(
+            captured["project"].project_id,
+            "AUTO-RESUME-REGRESSION",
+        )
+        self.assertEqual(
+            captured["request"].raw_request,
+            request_metadata["raw_request"],
+        )
+        self.assertEqual(
+            captured["request"].client_name,
+            request_metadata["client_name"],
+        )
+        self.assertEqual(
+            captured["request"].source,
+            request_metadata["source"],
+        )
+        self.assertEqual(
+            captured["request"].submitted_at,
+            request_metadata["submitted_at"],
         )
 
     def test_digital_marketing_specification_reaches_orchestrator(self):

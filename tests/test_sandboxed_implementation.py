@@ -293,7 +293,7 @@ class SandboxedArtifactImplementationTests(unittest.TestCase):
                     json.dumps({
                         "action": "http_request",
                         "params": {"method": "GET", "url": "https://api.example.com/v1/items/42"},
-                    }).encode("utf-8") + b"\\n"
+                    }).encode("utf-8") + b"\n"
                 )
                 stream.flush()
                 replies.append(json.loads(stream.readline().decode("utf-8")))

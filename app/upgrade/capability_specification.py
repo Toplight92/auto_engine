@@ -63,6 +63,8 @@ class CapabilitySpecification:
     external_domains: List[str] = field(default_factory=list)
     allowed_endpoints: List[str] = field(default_factory=list)
     credential_refs: List[str] = field(default_factory=list)
+    credential_headers: Dict[str, str] = field(default_factory=dict)
+    credential_prefixes: Dict[str, str] = field(default_factory=dict)
     approval_conditions: List[str] = field(default_factory=list)
     acceptance_tests: List[str] = field(default_factory=list)
     rollback_strategy: str = ""
