@@ -1,0 +1,313 @@
+diff --git a/app/core/orchestrator.py b/app/core/orchestrator.py
+index ef0e106..93d0339 100644
+--- a/app/core/orchestrator.py
++++ b/app/core/orchestrator.py
+@@ -69,6 +69,7 @@ class Orchestrator:
+         "intake",
+         "requirements",
+         "classification",
++        "capability_upgrade",
+         "architecture",
+         "implementation",
+         "qa",
+@@ -198,9 +199,59 @@ class Orchestrator:
+             project_id=project.project_id,
+         )
+ 
++    def resume_engineering_pipeline(
++        self,
++        project_id: str,
++    ) -> PipelineResult:
++        """Resume a blocked project using its original client request."""
++
++        project = self.recover_project(project_id)
++        if project is None:
++            return PipelineResult(
++                success=False,
++                stage="recovery",
++                message=f"Unable to recover project: {project_id}",
++                project_id=project_id,
++            )
++
++        if project.current_stage != "capability_upgrade":
++            return PipelineResult(
++                success=False,
++                stage=project.current_stage,
++                message=(
++                    "Project is not awaiting capability recovery; "
++                    "resume is allowed only from capability_upgrade."
++                ),
++                project_id=project_id,
++            )
++
++        metadata = project.agent_outputs.get("request_metadata", {})
++        raw_request = metadata.get("raw_request") or project.description
++        if not isinstance(raw_request, str) or not raw_request.strip():
++            return PipelineResult(
++                success=False,
++                stage="recovery",
++                message="Original client request is missing from project storage.",
++                project_id=project_id,
++            )
++
++        request = ClientRequest(
++            raw_request=raw_request,
++            client_name=metadata.get("client_name") or project.client_name,
++            source=metadata.get("source"),
++            submitted_at=metadata.get("submitted_at") or project.created_at,
++        )
++
++        return self.run_engineering_pipeline(
++            request,
++            existing_project=project,
++        )
++
+     def run_engineering_pipeline(
+         self,
+         request: ClientRequest,
++        *,
++        existing_project: Optional[Project] = None,
+     ) -> PipelineResult:
+         """Run the current planning and engineering pipeline.
+ 
+@@ -208,15 +259,28 @@ class Orchestrator:
+         real external production actions.
+         """
+ 
+-        project_id = f"AUTO-{request.submitted_at.replace(':', '').replace('-', '').replace('+00:00', '')}"
++        is_resuming = existing_project is not None
+ 
+-        project = Project(
+-            project_id=project_id,
+-            client_name=request.client_name or "Unknown Client",
+-            description=request.raw_request,
+-            current_stage="intake",
+-            status="active",
+-        )
++        if is_resuming:
++            project = existing_project
++            project_id = project.project_id
++        else:
++            project_id = (
++                f"AUTO-{request.submitted_at.replace(':', '').replace('-', '').replace('+00:00', '')}"
++            )
++            project = Project(
++                project_id=project_id,
++                client_name=request.client_name or "Unknown Client",
++                description=request.raw_request,
++                current_stage="intake",
++                status="active",
++            )
++            project.agent_outputs["request_metadata"] = {
++                "raw_request": request.raw_request,
++                "client_name": request.client_name,
++                "source": request.source,
++                "submitted_at": request.submitted_at,
++            }
+ 
+         initialized = self.initialize_project(project)
+ 
+@@ -224,11 +288,12 @@ class Orchestrator:
+             return initialized
+ 
+         try:
+-            request = self.intake_agent.process(
+-                client_name=request.client_name,
+-                source=request.source,
+-                description=request.raw_request,
+-            )
++            if not is_resuming:
++                request = self.intake_agent.process(
++                    client_name=request.client_name,
++                    source=request.source,
++                    description=request.raw_request,
++                )
+ 
+             self.set_stage("requirements")
+             assessment = self.requirements_agent.analyze(request)
+@@ -305,7 +370,18 @@ class Orchestrator:
+                     capability_audit.missing_capabilities
+                 )
+ 
++                project.agent_outputs.update({
++                    "request_metadata": project.agent_outputs.get(
++                        "request_metadata", {}
++                    ),
++                    "classification": classification,
++                    "objective_analysis": objective_analysis,
++                    "capability_audit": capability_audit,
++                    "tool_selection": tool_selection,
++                    "upgrade_plans": upgrade_plans,
++                })
+                 self.set_stage("capability_upgrade")
++                self.project_memory.save_project(project)
+ 
+                 return PipelineResult(
+                     success=False,
+@@ -634,7 +710,7 @@ class Orchestrator:
+                 project.architecture = architecture
+                 project.workflow = workflow
+                 project.integrations = integration_plan
+-                project.agent_outputs = {
++                project.agent_outputs.update({
+                     "classification": classification,
+                     "capability_audit": capability_audit,
+                     "tool_selection": tool_selection,
+@@ -649,7 +725,7 @@ class Orchestrator:
+                     "production_readiness": production_readiness,
+                     "deployment_authorization": deployment_authorization,
+                     "deployment_result": deployment_result,
+-                }
++                })
+ 
+                 project.current_stage = "delivery"
+ 
+diff --git a/app/upgrade/capability_specification.py b/app/upgrade/capability_specification.py
+index 024a4f5..c2c685f 100644
+--- a/app/upgrade/capability_specification.py
++++ b/app/upgrade/capability_specification.py
+@@ -63,6 +63,8 @@ class CapabilitySpecification:
+     external_domains: List[str] = field(default_factory=list)
+     allowed_endpoints: List[str] = field(default_factory=list)
+     credential_refs: List[str] = field(default_factory=list)
++    credential_headers: Dict[str, str] = field(default_factory=dict)
++    credential_prefixes: Dict[str, str] = field(default_factory=dict)
+     approval_conditions: List[str] = field(default_factory=list)
+     acceptance_tests: List[str] = field(default_factory=list)
+     rollback_strategy: str = ""
+diff --git a/tests/test_orchestrator_pipeline.py b/tests/test_orchestrator_pipeline.py
+index 1891f5c..c7501ce 100644
+--- a/tests/test_orchestrator_pipeline.py
++++ b/tests/test_orchestrator_pipeline.py
+@@ -1,9 +1,10 @@
+ """Regression tests for the Auto Engine orchestration pipeline."""
+ 
+ import unittest
++from tempfile import TemporaryDirectory
+ from types import SimpleNamespace
+ 
+-from app.core.models import ClientRequest
++from app.core.models import ClientRequest, Project
+ from app.core.orchestrator import Orchestrator
+ from app.core.state import EngineState
+ from app.memory.project_memory import ProjectMemory
+@@ -407,7 +408,9 @@ class OrchestratorPipelineTests(unittest.TestCase):
+         """An upgrade must not make a metadata-only capability executable."""
+ 
+         state = EngineState()
+-        memory = ProjectMemory()
++        temp_dir = TemporaryDirectory()
++        self.addCleanup(temp_dir.cleanup)
++        memory = ProjectMemory(base_dir=temp_dir.name)
+         orchestrator = Orchestrator(
+             state=state,
+             project_memory=memory,
+@@ -494,6 +497,95 @@ class OrchestratorPipelineTests(unittest.TestCase):
+             [required_capability],
+         )
+ 
++        # Verify the blocked project can be recovered from durable storage.
++        loaded = memory.load_project_object(result.project_id)
++        self.assertIsNotNone(loaded)
++        self.assertEqual(loaded.current_stage, "capability_upgrade")
++
++        metadata = loaded.agent_outputs["request_metadata"]
++        self.assertEqual(
++            metadata["raw_request"],
++            request.raw_request,
++        )
++        self.assertEqual(metadata["client_name"], request.client_name)
++        self.assertEqual(metadata["source"], request.source)
++        self.assertEqual(metadata["submitted_at"], request.submitted_at)
++
++        for key in (
++            "classification",
++            "objective_analysis",
++            "capability_audit",
++            "tool_selection",
++            "upgrade_plans",
++        ):
++            self.assertIn(key, loaded.agent_outputs)
++
++        self.assertEqual(
++            loaded.agent_outputs["capability_audit"]["missing_capabilities"],
++            [required_capability],
++        )
++
++
++    def test_resume_reuses_original_project_and_request(self):
++        """Resume must preserve the project identity and original request."""
++
++        temp_dir = TemporaryDirectory()
++        self.addCleanup(temp_dir.cleanup)
++        memory = ProjectMemory(base_dir=temp_dir.name)
++        state = EngineState()
++        orchestrator = Orchestrator(state=state, project_memory=memory)
++
++        request_metadata = {
++            "raw_request": "Build a Figma automation system for a client.",
++            "client_name": "Resume Regression Client",
++            "source": "resume_regression",
++            "submitted_at": "2026-10-01T10:15:00+00:00",
++        }
++        project = Project(
++            project_id="AUTO-RESUME-REGRESSION",
++            client_name=request_metadata["client_name"],
++            description=request_metadata["raw_request"],
++            current_stage="capability_upgrade",
++            status="active",
++            agent_outputs={"request_metadata": request_metadata},
++        )
++        memory.save_project(project)
++
++        captured = {}
++        expected_result = SimpleNamespace(success=True, stage="delivery")
++
++        def fake_pipeline(request, *, existing_project=None):
++            captured["request"] = request
++            captured["project"] = existing_project
++            return expected_result
++
++        orchestrator.run_engineering_pipeline = fake_pipeline
++
++        result = orchestrator.resume_engineering_pipeline(project.project_id)
++
++        self.assertIs(result, expected_result)
++        self.assertIs(captured["project"], state.get_project())
++        self.assertEqual(
++            captured["project"].project_id,
++            "AUTO-RESUME-REGRESSION",
++        )
++        self.assertEqual(
++            captured["request"].raw_request,
++            request_metadata["raw_request"],
++        )
++        self.assertEqual(
++            captured["request"].client_name,
++            request_metadata["client_name"],
++        )
++        self.assertEqual(
++            captured["request"].source,
++            request_metadata["source"],
++        )
++        self.assertEqual(
++            captured["request"].submitted_at,
++            request_metadata["submitted_at"],
++        )
++
+     def test_digital_marketing_specification_reaches_orchestrator(self):
+         """Digital Marketing requests must produce the specialized marketing specification."""
+         from app.agents.architect import ArchitectAgent
+diff --git a/tests/test_sandboxed_implementation.py b/tests/test_sandboxed_implementation.py
+index 584b2be..9ee7866 100644
+--- a/tests/test_sandboxed_implementation.py
++++ b/tests/test_sandboxed_implementation.py
+@@ -293,7 +293,7 @@ class SandboxedArtifactImplementationTests(unittest.TestCase):
+                     json.dumps({
+                         "action": "http_request",
+                         "params": {"method": "GET", "url": "https://api.example.com/v1/items/42"},
+-                    }).encode("utf-8") + b"\\n"
++                    }).encode("utf-8") + b"\n"
+                 )
+                 stream.flush()
+                 replies.append(json.loads(stream.readline().decode("utf-8")))

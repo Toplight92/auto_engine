@@ -1,0 +1,787 @@
+"""Central coordinator for the Auto Engine pipeline.
+
+This module coordinates the specialist agents incrementally.
+External providers and production execution remain separated from
+the core orchestration layer.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Dict, Optional
+
+from app.core.models import ClientRequest, Project
+from app.core.state import EngineState, engine_state
+from app.memory.project_memory import ProjectMemory
+from app.core.production_gate import ProductionReadinessGate
+from app.core.lifecycle import ProjectLifecycle
+from app.core.deployment_authorization import DeploymentAuthorizationGate
+from app.core.deployment import DeploymentExecutor
+from app.core.implementation import ImplementationEngine
+from app.core.execution_planner import ExecutionPlanner
+from app.core.llm_reasoning import LLMReasoning
+from app.core.deployment_audit import DeploymentAudit
+from app.client.copilot import ClientCopilot
+from app.upgrade.capability_audit import CapabilityAuditor
+from app.upgrade.coordinator import UpgradeCoordinator
+from app.upgrade.objective_analyzer import ObjectiveCapabilityAnalyzer
+
+from app.agents.intake import IntakeAgent
+from app.agents.requirements import RequirementsAgent
+from app.agents.classifier import ClassifierAgent
+from app.agents.architect import ArchitectAgent
+from app.agents.workflow_engineer import WorkflowEngineerAgent
+from app.agents.integration_engineer import IntegrationEngineerAgent
+from app.agents.qa_engineer import QAEngineerAgent
+from app.agents.documentation import DocumentationAgent
+from app.agents.delivery import DeliveryAgent
+from app.agents.design_specification import UIDesignSpecificationAgent
+from app.agents.design_artifact import UIDesignArtifactAgent
+from app.agents.design_qa import UIDesignQAAgent
+from app.agents.design_documentation import UIDesignDocumentationAgent
+from app.agents.design_delivery import UIDesignDeliveryAgent
+from app.agents.marketing_specification import MarketingSpecificationAgent
+from app.agents.marketing_qa import MarketingQAAgent
+from app.agents.marketing_documentation import MarketingDocumentationAgent
+from app.agents.marketing_delivery import MarketingDeliveryAgent
+from app.agents.interior_specification import InteriorDesignSpecificationAgent
+from app.agents.interior_qa import InteriorDesignQAAgent
+from app.agents.interior_documentation import InteriorDesignDocumentationAgent
+from app.agents.interior_delivery import InteriorDesignDeliveryAgent
+from app.tools.selector import ToolSelector
+
+
+@dataclass
+class PipelineResult:
+    """Result returned by an orchestrator operation."""
+
+    success: bool
+    stage: str
+    message: str
+    project_id: Optional[str] = None
+    data: Dict[str, Any] = field(default_factory=dict)
+
+
+class Orchestrator:
+    """Coordinate the Auto Engine project lifecycle."""
+
+    PIPELINE_STAGES = (
+        "intake",
+        "requirements",
+        "classification",
+        "capability_upgrade",
+        "architecture",
+        "implementation",
+        "qa",
+        "documentation",
+        "client_update",
+        "delivery",
+    )
+
+    def __init__(
+        self,
+        state: Optional[EngineState] = None,
+        project_memory: Optional[ProjectMemory] = None,
+        llm_reasoning: Optional[LLMReasoning] = None,
+    ) -> None:
+        self.state = state or engine_state
+        self.project_memory = project_memory or ProjectMemory()
+
+        self.intake_agent = IntakeAgent(state=self.state)
+        self.requirements_agent = RequirementsAgent(state=self.state)
+        self.classifier_agent = ClassifierAgent(state=self.state)
+        self.capability_auditor = CapabilityAuditor()
+        self.objective_capability_analyzer = ObjectiveCapabilityAnalyzer()
+        self.tool_selector = ToolSelector()
+        self.llm_reasoning = llm_reasoning or LLMReasoning()
+        self.upgrade_coordinator = UpgradeCoordinator(
+            reasoner=self.llm_reasoning,
+        )
+        self.architect_agent = ArchitectAgent(state=self.state)
+        self.workflow_agent = WorkflowEngineerAgent(state=self.state)
+        self.integration_agent = IntegrationEngineerAgent(state=self.state)
+        self.qa_agent = QAEngineerAgent(state=self.state)
+        self.design_qa_agent = UIDesignQAAgent()
+        self.design_documentation_agent = UIDesignDocumentationAgent()
+        self.design_delivery_agent = UIDesignDeliveryAgent()
+
+        self.marketing_specification_agent = MarketingSpecificationAgent()
+        self.marketing_qa_agent = MarketingQAAgent()
+        self.marketing_documentation_agent = MarketingDocumentationAgent()
+        self.marketing_delivery_agent = MarketingDeliveryAgent()
+        self.interior_specification_agent = InteriorDesignSpecificationAgent()
+        self.interior_qa_agent = InteriorDesignQAAgent()
+        self.interior_documentation_agent = InteriorDesignDocumentationAgent()
+        self.interior_delivery_agent = InteriorDesignDeliveryAgent()
+
+        self.documentation_agent = DocumentationAgent(state=self.state)
+        self.client_copilot = ClientCopilot(state=self.state)
+        self.production_gate = ProductionReadinessGate(state=self.state)
+        self.lifecycle = ProjectLifecycle(state=self.state, project_memory=self.project_memory)
+        self.deployment_authorization_gate = DeploymentAuthorizationGate(state=self.state)
+        self.deployment_executor = DeploymentExecutor(
+            state=self.state,
+            dry_run=True,
+        )
+        self.execution_planner = ExecutionPlanner(state=self.state)
+        self.implementation_engine = ImplementationEngine(
+            state=self.state,
+            project_memory=self.project_memory,
+        )
+        self.deployment_audit = DeploymentAudit(
+            state=self.state,
+            project_memory=self.project_memory,
+        )
+        self.delivery_agent = DeliveryAgent(state=self.state)
+        self.design_specification_agent = UIDesignSpecificationAgent()
+        self.design_artifact_agent = UIDesignArtifactAgent()
+
+    def initialize_project(self, project: Project) -> PipelineResult:
+        """Register a project as the active project."""
+
+        self.state.set_project(project)
+        self.state.set_action("project_initialized")
+
+        return PipelineResult(
+            success=True,
+            stage="intake",
+            message="Project initialized successfully.",
+            project_id=project.project_id,
+        )
+
+    def recover_project(
+        self,
+        project_id: str,
+    ) -> Optional[Project]:
+        """Recover a persisted project into the active runtime state."""
+
+        project = self.project_memory.load_project_object(project_id)
+
+        if project is None:
+            self.state.set_error(
+                f"Persisted project not found: {project_id}"
+            )
+            return None
+
+        self.state.clear_error()
+        self.state.set_project(project)
+        self.state.set_action("project_recovered")
+
+        return project
+
+    def set_stage(self, stage: str) -> PipelineResult:
+        """Move the active project to a valid pipeline stage."""
+
+        if stage not in self.PIPELINE_STAGES:
+            return PipelineResult(
+                success=False,
+                stage=stage,
+                message=f"Unknown pipeline stage: {stage}",
+            )
+
+        project = self.state.get_project()
+
+        if project is None:
+            return PipelineResult(
+                success=False,
+                stage=stage,
+                message="No active project is initialized.",
+            )
+
+        project.current_stage = stage
+        self.state.set_action(f"stage_changed:{stage}")
+        self.project_memory.save_project(project)
+
+        return PipelineResult(
+            success=True,
+            stage=stage,
+            message=f"Project moved to stage: {stage}.",
+            project_id=project.project_id,
+        )
+
+    def resume_engineering_pipeline(
+        self,
+        project_id: str,
+    ) -> PipelineResult:
+        """Resume a blocked project using its original client request."""
+
+        project = self.recover_project(project_id)
+        if project is None:
+            return PipelineResult(
+                success=False,
+                stage="recovery",
+                message=f"Unable to recover project: {project_id}",
+                project_id=project_id,
+            )
+
+        if project.current_stage != "capability_upgrade":
+            return PipelineResult(
+                success=False,
+                stage=project.current_stage,
+                message=(
+                    "Project is not awaiting capability recovery; "
+                    "resume is allowed only from capability_upgrade."
+                ),
+                project_id=project_id,
+            )
+
+        metadata = project.agent_outputs.get("request_metadata", {})
+        raw_request = metadata.get("raw_request") or project.description
+        if not isinstance(raw_request, str) or not raw_request.strip():
+            return PipelineResult(
+                success=False,
+                stage="recovery",
+                message="Original client request is missing from project storage.",
+                project_id=project_id,
+            )
+
+        request = ClientRequest(
+            raw_request=raw_request,
+            client_name=metadata.get("client_name") or project.client_name,
+            source=metadata.get("source"),
+            submitted_at=metadata.get("submitted_at") or project.created_at,
+        )
+
+        return self.run_engineering_pipeline(
+            request,
+            existing_project=project,
+        )
+
+    def run_engineering_pipeline(
+        self,
+        request: ClientRequest,
+        *,
+        existing_project: Optional[Project] = None,
+    ) -> PipelineResult:
+        """Run the current planning and engineering pipeline.
+
+        This method coordinates the specialist agents but does not perform
+        real external production actions.
+        """
+
+        is_resuming = existing_project is not None
+
+        if is_resuming:
+            project = existing_project
+            project_id = project.project_id
+        else:
+            project_id = (
+                f"AUTO-{request.submitted_at.replace(':', '').replace('-', '').replace('+00:00', '')}"
+            )
+            project = Project(
+                project_id=project_id,
+                client_name=request.client_name or "Unknown Client",
+                description=request.raw_request,
+                current_stage="intake",
+                status="active",
+            )
+            project.agent_outputs["request_metadata"] = {
+                "raw_request": request.raw_request,
+                "client_name": request.client_name,
+                "source": request.source,
+                "submitted_at": request.submitted_at,
+            }
+
+        initialized = self.initialize_project(project)
+
+        if not initialized.success:
+            return initialized
+
+        try:
+            if not is_resuming:
+                request = self.intake_agent.process(
+                    client_name=request.client_name,
+                    source=request.source,
+                    description=request.raw_request,
+                )
+
+            self.set_stage("requirements")
+            assessment = self.requirements_agent.analyze(request)
+
+            self.set_stage("classification")
+            classification = self.classifier_agent.classify(
+                request,
+                assessment,
+            )
+
+            # -----------------------------------------------------------
+            # Domain requirements enrichment
+            #
+            # Classification identifies the domain first. The requirements
+            # assessment is then enriched with domain-specific questions
+            # before architecture and capability planning.
+            # -----------------------------------------------------------
+            assessment = self.requirements_agent.enrich_for_classification(
+                assessment,
+                classification.categories,
+                classification.design_intents,
+            )
+
+            # Decompose the user's stated outcome into concrete functions
+            # before auditing the registry. This lets unfamiliar platform
+            # objectives expose their missing capabilities instead of
+            # being treated as generic automation requests.
+            objective_analysis = self.objective_capability_analyzer.analyze(
+                request.raw_request,
+                reasoner=(
+                    self.llm_reasoning
+                    if classification.categories == ["general_automation"]
+                    else None
+                ),
+            )
+            for capability in objective_analysis.required_capabilities:
+                if capability not in classification.required_capabilities:
+                    classification.required_capabilities.append(capability)
+
+            capability_audit = self.capability_auditor.audit(
+                classification.required_capabilities
+            )
+
+            tool_selection = self.tool_selector.select(
+                classification.required_capabilities
+            )
+
+            upgrade_plans = []
+            for missing_capability in capability_audit.missing_capabilities:
+                upgrade_plan = self.upgrade_coordinator.plan_upgrade(
+                    missing_capability,
+                    project_context=request.raw_request,
+                )
+                upgrade_plans.append(upgrade_plan)
+
+            # -----------------------------------------------------------
+            # Upgrade → Re-audit → Re-selection boundary
+            #
+            # Upgrade registration does not imply executable readiness.
+            # The capability auditor and selector both require a callable
+            # implementation to be registered before a capability is
+            # considered usable.
+            # -----------------------------------------------------------
+            capability_audit = self.capability_auditor.audit(
+                classification.required_capabilities
+            )
+
+            tool_selection = self.tool_selector.select(
+                classification.required_capabilities
+            )
+
+            if not capability_audit.complete:
+                missing = ", ".join(
+                    capability_audit.missing_capabilities
+                )
+
+                project.agent_outputs.update({
+                    "request_metadata": project.agent_outputs.get(
+                        "request_metadata", {}
+                    ),
+                    "classification": classification,
+                    "objective_analysis": objective_analysis,
+                    "capability_audit": capability_audit,
+                    "tool_selection": tool_selection,
+                    "upgrade_plans": upgrade_plans,
+                })
+                self.set_stage("capability_upgrade")
+                self.project_memory.save_project(project)
+
+                return PipelineResult(
+                    success=False,
+                    stage="capability_upgrade",
+                    message=(
+                        "Engineering pipeline is blocked because the "
+                        "required capabilities do not yet have executable "
+                        f"implementations: {missing}"
+                    ),
+                    project_id=project.project_id,
+                    data={
+                        "request": request,
+                        "classification": classification,
+                        "objective_analysis": objective_analysis,
+                        "capability_audit": capability_audit,
+                        "tool_selection": tool_selection,
+                        "upgrade_plans": upgrade_plans,
+                    },
+                )
+
+            self.set_stage("architecture")
+            architecture = self.architect_agent.design(
+                request,
+                classification,
+                assessment,
+            )
+
+            design_specification = None
+            design_artifacts = None
+            marketing_specification = None
+            interior_specification = None
+
+            if "ui_ux_design" in classification.categories:
+                design_specification = (
+                    self.design_specification_agent.generate(
+                        request=request,
+                        classification=classification,
+                        assessment=assessment,
+                        architecture=architecture,
+                    )
+                )
+
+                design_artifacts = self.design_artifact_agent.generate(
+                    request=request,
+                    classification=classification,
+                    specification=design_specification,
+                )
+
+            if "digital_marketing" in classification.categories:
+                marketing_specification = (
+                    self.marketing_specification_agent.generate(
+                        request=request,
+                        classification=classification,
+                        assessment=assessment,
+                        architecture=architecture,
+                    )
+                )
+
+            if "interior_design" in classification.categories:
+                interior_specification = (
+                    self.interior_specification_agent.generate(
+                        request=request,
+                        classification=classification,
+                        assessment=assessment,
+                        architecture=architecture,
+                    )
+                )
+
+            workflow = None
+            integration_plan = None
+            llm_reasoning = None
+            execution_plan = None
+            implementation = None
+
+            if (
+                "ui_ux_design" not in classification.categories
+                and "digital_marketing" not in classification.categories
+                and "interior_design" not in classification.categories
+            ):
+                self.set_stage("implementation")
+
+                workflow = self.workflow_agent.design(
+                    request,
+                    architecture,
+                )
+
+                integration_plan = self.integration_agent.design(
+                    request,
+                    architecture,
+                )
+
+                llm_reasoning = self.llm_reasoning.analyze(
+                    request=request.raw_request,
+                    architecture=architecture,
+                    workflow=workflow,
+                    integration_plan=integration_plan,
+                )
+
+                execution_context = {
+                    "project_id": project.project_id,
+                    "request": request.raw_request,
+                    "workflow": workflow,
+                    "integration_plan": integration_plan,
+                }
+
+                tool_arguments = {
+                    "database": {
+                        "operation": "prepare",
+                        "execution_context": execution_context,
+                    },
+                    "crm": {
+                        "operation": "prepare",
+                        "execution_context": execution_context,
+                    },
+                    "workflow_engine": {
+                        "operation": "execute",
+                        "workflow": workflow,
+                        "execution_context": execution_context,
+                    },
+                }
+
+                execution_plan = self.execution_planner.plan(
+                    project=project,
+                    tool_selection=tool_selection,
+                    tool_arguments=tool_arguments,
+                )
+
+                implementation = self.implementation_engine.implement(
+                    project=project,
+                    tool_selection=tool_selection,
+                    execution_plan=execution_plan,
+                    tool_arguments=tool_arguments,
+                    execution_context=execution_context,
+                )
+
+            self.set_stage("qa")
+
+            if "ui_ux_design" in classification.categories:
+                qa_plan = self.design_qa_agent.create_qa_plan(
+                    request=request,
+                    classification=classification,
+                    assessment=assessment,
+                    specification=design_specification,
+                )
+            elif "digital_marketing" in classification.categories:
+                qa_plan = self.marketing_qa_agent.create_qa_plan(
+                    request=request,
+                    classification=classification,
+                    assessment=assessment,
+                    architecture=architecture,
+                    specification=marketing_specification,
+                )
+            elif "interior_design" in classification.categories:
+                qa_plan = self.interior_qa_agent.create_qa_plan(
+                    request=request,
+                    classification=classification,
+                    assessment=assessment,
+                    specification=interior_specification,
+                )
+            else:
+                qa_plan = self.qa_agent.create_test_plan(
+                    request=request,
+                    architecture=architecture,
+                    workflow=workflow,
+                    integration_plan=integration_plan,
+                )
+
+            self.set_stage("documentation")
+
+            if "ui_ux_design" in classification.categories:
+                documentation = (
+                    self.design_documentation_agent.generate(
+                        request=request,
+                        classification=classification,
+                        specification=design_specification,
+                        qa_plan=qa_plan,
+                    )
+                )
+            elif "digital_marketing" in classification.categories:
+                documentation = self.marketing_documentation_agent.generate(
+                    request=request,
+                    classification=classification,
+                    assessment=assessment,
+                    architecture=architecture,
+                    specification=marketing_specification,
+                    qa_plan=qa_plan,
+                )
+            elif "interior_design" in classification.categories:
+                documentation = self.interior_documentation_agent.generate(
+                    request=request,
+                    classification=classification,
+                    specification=interior_specification,
+                    qa_plan=qa_plan,
+                )
+            else:
+                documentation = self.documentation_agent.generate(
+                    request=request,
+                    architecture=architecture,
+                    workflow=workflow,
+                    integration_plan=integration_plan,
+                    qa_plan=qa_plan,
+                )
+
+            self.set_stage("client_update")
+
+            project = self.state.get_project()
+
+            if project is None:
+                raise RuntimeError(
+                    "Active project disappeared before Client Copilot stage."
+                )
+
+            copilot_report = self.client_copilot.generate_report(project)
+
+            self.set_stage("delivery")
+
+            if "ui_ux_design" in classification.categories:
+                delivery_package = (
+                    self.design_delivery_agent.prepare(
+                        request=request,
+                        project_id=project_id,
+                        classification=classification,
+                        specification=design_specification,
+                        qa_plan=qa_plan,
+                        documentation=documentation,
+                    )
+                )
+            elif "digital_marketing" in classification.categories:
+                delivery_package = self.marketing_delivery_agent.prepare(
+                    request=request,
+                    classification=classification,
+                    assessment=assessment,
+                    architecture=architecture,
+                    specification=marketing_specification,
+                    documentation=documentation,
+                    qa_plan=qa_plan,
+                )
+            elif "interior_design" in classification.categories:
+                delivery_package = self.interior_delivery_agent.prepare(
+                    request=request,
+                    project_id=project_id,
+                    classification=classification,
+                    specification=interior_specification,
+                    qa_plan=qa_plan,
+                    documentation=documentation,
+                )
+            else:
+                delivery_package = self.delivery_agent.prepare(
+                    request=request,
+                    project_id=project_id,
+                )
+
+            project = self.state.get_project()
+
+            if project is None:
+                raise RuntimeError(
+                    "Active project disappeared before lifecycle update."
+                )
+
+            production_readiness = None
+            deployment_authorization = None
+            deployment_result = None
+            deployment_audit = None
+
+            if "ui_ux_design" in classification.categories:
+                self.lifecycle.mark_ready_for_final_review(project)
+                self.lifecycle.mark_design_handoff_completed(project)
+            elif "digital_marketing" in classification.categories:
+                self.lifecycle.mark_ready_for_final_review(project)
+                self.lifecycle.mark_marketing_handoff_completed(project)
+            elif "interior_design" in classification.categories:
+                self.lifecycle.mark_ready_for_final_review(project)
+                self.lifecycle.mark_interior_handoff_completed(project)
+            else:
+                self.lifecycle.mark_ready_for_final_review(project)
+
+                production_readiness = self.production_gate.evaluate(
+                    delivery_package
+                )
+
+                project = self.state.get_project()
+
+                if project is None:
+                    raise RuntimeError(
+                        "Active project disappeared after production readiness evaluation."
+                    )
+
+                if not production_readiness.ready:
+                    self.lifecycle.mark_blocked_for_deployment(project)
+
+                if project is None:
+                    raise RuntimeError(
+                        "Active project disappeared before deployment authorization."
+                    )
+
+                deployment_authorization = (
+                    self.deployment_authorization_gate.evaluate(
+                        project=project,
+                        production_readiness=production_readiness,
+                    )
+                )
+
+                if deployment_authorization.authorized:
+                    self.lifecycle.mark_authorized_for_deployment(project)
+
+                deployment_result = self.deployment_executor.execute(
+                    project=project,
+                    authorization=deployment_authorization,
+                )
+
+                if (
+                    deployment_result.success
+                    and deployment_result.mode == "dry_run"
+                    and deployment_result.status == "SIMULATED_SUCCESS"
+                ):
+                    self.lifecycle.mark_deployment_simulated(project)
+
+                deployment_audit = self.deployment_audit.record(
+                    project=project,
+                    authorization=deployment_authorization,
+                    deployment_result=deployment_result,
+                )
+
+            if project is not None:
+                project.requirements = assessment.known_requirements
+                project.architecture = architecture
+                project.workflow = workflow
+                project.integrations = integration_plan
+                project.agent_outputs.update({
+                    "classification": classification,
+                    "capability_audit": capability_audit,
+                    "tool_selection": tool_selection,
+                    "execution_plan": execution_plan,
+                    "implementation": implementation,
+                    "llm_reasoning": llm_reasoning,
+                    "upgrade_plans": upgrade_plans,
+                    "qa_plan": qa_plan,
+                    "documentation": documentation,
+                    "client_copilot": copilot_report,
+                    "delivery": delivery_package,
+                    "production_readiness": production_readiness,
+                    "deployment_authorization": deployment_authorization,
+                    "deployment_result": deployment_result,
+                })
+
+                project.current_stage = "delivery"
+
+                self.project_memory.save_project(project)
+
+            self.state.set_action("engineering_pipeline_completed")
+
+            return PipelineResult(
+                success=True,
+                stage="delivery",
+                message="Engineering pipeline completed successfully.",
+                project_id=project_id,
+                data={
+                    "request": request,
+                    "requirements": assessment,
+                    "classification": classification,
+                    "capability_audit": capability_audit,
+                    "tool_selection": tool_selection,
+                    "execution_plan": execution_plan,
+                    "implementation": implementation,
+                    "llm_reasoning": llm_reasoning,
+                    "upgrade_plans": upgrade_plans,
+                    "architecture": architecture,
+                    "design_specification": design_specification,
+                    "design_artifacts": design_artifacts,
+                    "marketing_specification": marketing_specification,
+                    "interior_specification": interior_specification,
+                    "workflow": workflow,
+                    "integration_plan": integration_plan,
+                    "llm_reasoning": llm_reasoning,
+                    "qa_plan": qa_plan,
+                    "documentation": documentation,
+                    "client_copilot": copilot_report,
+                    "delivery": delivery_package,
+                    "production_readiness": production_readiness,
+                    "deployment_authorization": deployment_authorization,
+                    "deployment_result": deployment_result,
+                },
+            )
+
+        except Exception as exc:
+            self.state.set_error(str(exc))
+
+            project = self.state.get_project()
+
+            return PipelineResult(
+                success=False,
+                stage=project.current_stage if project else "unknown",
+                message=f"Engineering pipeline failed: {exc}",
+                project_id=project.project_id if project else None,
+            )
+
+    def get_status(self) -> Dict[str, Any]:
+        """Return the current engine state."""
+
+        return self.state.snapshot()
+
+
+orchestrator = Orchestrator()

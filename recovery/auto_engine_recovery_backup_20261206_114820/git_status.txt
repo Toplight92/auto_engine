@@ -1,0 +1,5 @@
+## automation/safe-upgrade-hardening...origin/automation/safe-upgrade-hardening
+ M app/core/orchestrator.py
+ M app/upgrade/capability_specification.py
+ M tests/test_orchestrator_pipeline.py
+ M tests/test_sandboxed_implementation.py

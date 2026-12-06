@@ -1,0 +1,259 @@
+diff --git a/app/upgrade/capability_specification.py b/app/upgrade/capability_specification.py
+index 02a3bbd..681f327 100644
+--- a/app/upgrade/capability_specification.py
++++ b/app/upgrade/capability_specification.py
+@@ -63,10 +63,24 @@ class CapabilitySpecification:
+     evidence_sources: List[str] = field(default_factory=list)
+     validation_errors: List[str] = field(default_factory=list)
+ 
++    # Original discovery details are retained for auditability.
++    discovery_description: str = ""
++    solution_type: str = ""
++    integration_methods: List[str] = field(default_factory=list)
++    security_considerations: List[str] = field(default_factory=list)
++    implementation_complexity: str = "unknown"
++    requires_external_service: bool = False
++
++    # Verification is an independent gate, not inferred from contract completeness.
++    verification_passed: bool = False
++    verification_notes: List[str] = field(default_factory=list)
++    verification_source: str = ""
++    verified_external_domains: List[str] = field(default_factory=list)
++
+     @property
+     def ready_for_generation(self) -> bool:
+-        """Generation is permitted only when every required contract is explicit."""
+-        return not self.validation_errors
++        """Generation requires a complete contract and successful verification."""
++        return self.verification_passed and not self.validation_errors
+ 
+     @property
+     def requires_human_approval(self) -> bool:
+@@ -90,18 +104,28 @@ class CapabilitySpecificationBuilder:
+ 
+         if not capability or capability not in discovery.capabilities:
+             errors.append("Discovery does not explicitly support the requested capability.")
++        verification_passed = bool(
++            verification is not None
++            and verification.verified
++            and verification.solution_name == discovery.name
++            and verification.capability == capability
++        )
++
+         if verification is None or not verification.verified:
+             errors.append("Independent evidence verification must pass before implementation generation.")
+-        elif (
+-            verification.solution_name != discovery.name
+-            or verification.capability != capability
+-        ):
++        elif not verification_passed:
+             errors.append("Independent verification evidence is not bound to this solution and capability.")
+ 
+         if design is None:
+             errors.append("No structured capability design was supplied.")
+             design = CapabilityDesign(purpose="")
+ 
++        if not discovery.description.strip():
++            errors.append("The discovery must include a concrete solution description.")
++        if not discovery.integration_methods:
++            errors.append("At least one proposed integration method must be documented.")
++        if not discovery.security_considerations:
++            errors.append("At least one security consideration must be documented.")
+         if not design.purpose.strip():
+             errors.append("A concrete capability purpose is required.")
+         if design.solution_name and design.solution_name.strip() != discovery.name:
+@@ -206,6 +230,23 @@ class CapabilitySpecificationBuilder:
+             rollback_strategy=design.rollback_strategy.strip(),
+             evidence_sources=list(design.evidence_sources),
+             validation_errors=errors,
++            discovery_description=discovery.description,
++            solution_type=discovery.solution_type,
++            integration_methods=list(discovery.integration_methods),
++            security_considerations=list(discovery.security_considerations),
++            implementation_complexity=discovery.implementation_complexity,
++            requires_external_service=discovery.requires_external_service,
++            verification_passed=verification_passed,
++            verification_notes=list(
++                verification.notes if verification is not None else []
++            ),
++            verification_source=(
++                verification.source if verification is not None else ""
++            ),
++            verified_external_domains=list(
++                getattr(verification, "verified_external_domains", [])
++                if verification is not None else []
++            ),
+         )
+ 
+ 
+diff --git a/app/upgrade/coordinator.py b/app/upgrade/coordinator.py
+index cd7c7e4..e6de742 100644
+--- a/app/upgrade/coordinator.py
++++ b/app/upgrade/coordinator.py
+@@ -523,10 +523,23 @@ class UpgradeCoordinator:
+             plan.ready_for_activation = False
+             plan.activation_result = activation.message
+ 
+-            # A durable approval request is created only for a concrete,
+-            # tested artifact. Metadata-only proposals cannot be approved as
+-            # executable implementations.
+-            if plan.artifact_snapshot is not None:
++            # An artifact is not eligible for implementation approval until
++            # its exact solution/capability contract is generation-ready.
++            matching_specification = next(
++                (
++                    specification
++                    for specification in plan.specifications
++                    if specification.capability == capability
++                    and specification.solution_name == candidate.solution_name
++                ),
++                None,
++            )
++            contract_ready = bool(
++                matching_specification
++                and matching_specification.ready_for_generation
++            )
++
++            if plan.artifact_snapshot is not None and contract_ready:
+                 try:
+                     plan.approval_request = self.approvals.create_request(
+                         action="register_implementation",
+@@ -536,9 +549,6 @@ class UpgradeCoordinator:
+                         requested_by="upgrade_coordinator",
+                     )
+                 except PermissionError as exc:
+-                    # Keep the proposal registered but disabled. An operator
+-                    # credential must be configured before an approval request
+-                    # can be created or any implementation can be attached.
+                     plan.reasons.append(
+                         f"Human approval request unavailable: {exc}"
+                     )
+@@ -556,6 +566,11 @@ class UpgradeCoordinator:
+                         registered_tool.metadata["artifact_path"] = (
+                             plan.artifact_snapshot.path
+                         )
++            elif plan.artifact_snapshot is not None:
++                plan.reasons.append(
++                    "Implementation approval blocked: the matching "
++                    "capability contract is missing or not generation-ready."
++                )
+ 
+             plan.reasons.append(
+                 "All deterministic pre-activation security checks passed."
+diff --git a/tests/test_capability_specification.py b/tests/test_capability_specification.py
+index 714b9f5..254b60c 100644
+--- a/tests/test_capability_specification.py
++++ b/tests/test_capability_specification.py
+@@ -68,6 +68,83 @@ class CapabilitySpecificationTests(unittest.TestCase):
+             ["read_profile", "summarize_profile"],
+         )
+ 
++    def test_contract_preserves_discovery_and_verification_details(self):
++        result = self.builder.build(
++            self.request,
++            self.discovery,
++            self.design,
++            verification=self.verified_evidence(),
++        )
++
++        self.assertEqual(result.discovery_description, self.discovery.description)
++        self.assertEqual(result.solution_type, "external_platform")
++        self.assertEqual(result.integration_methods, ["Official API"])
++        self.assertEqual(
++            result.security_considerations,
++            ["Use least-privilege scopes."],
++        )
++        self.assertTrue(result.requires_external_service)
++        self.assertTrue(result.verification_passed)
++        self.assertEqual(
++            result.verification_notes,
++            ["Independently checked source and integration method."],
++        )
++        self.assertEqual(
++            result.verified_external_domains,
++            ["api.linkedin.com"],
++        )
++
++    def test_verification_for_another_solution_blocks_generation(self):
++        wrong_evidence = CapabilityVerificationResult(
++            solution_name="different_solution",
++            capability="linkedin_profile_analysis",
++            provenance_verified=True,
++            security_metadata_verified=True,
++            integration_method_verified=True,
++            provider_identity_verified=True,
++            verified=True,
++            source="https://learn.microsoft.com/linkedin/",
++        )
++
++        result = self.builder.build(
++            self.request,
++            self.discovery,
++            self.design,
++            verification=wrong_evidence,
++        )
++
++        self.assertFalse(result.verification_passed)
++        self.assertFalse(result.ready_for_generation)
++        self.assertTrue(
++            any("not bound to this solution" in item
++                for item in result.validation_errors)
++        )
++
++    def test_missing_discovery_security_details_block_generation(self):
++        incomplete_discovery = CapabilityDiscovery(
++            name="linkedin_official_integration",
++            solution_type="external_platform",
++            description="Authorized LinkedIn integration candidate.",
++            capabilities=["linkedin_profile_analysis"],
++            integration_methods=[],
++            security_considerations=[],
++        )
++
++        result = self.builder.build(
++            self.request,
++            incomplete_discovery,
++            self.design,
++            verification=self.verified_evidence(),
++        )
++
++        self.assertFalse(result.ready_for_generation)
++        self.assertTrue(
++            any("integration method" in item for item in result.validation_errors)
++        )
++        self.assertTrue(
++            any("security consideration" in item for item in result.validation_errors)
++        )
++
+     def test_source_url_alone_does_not_authorize_generation(self):
+         result = self.builder.build(self.request, self.discovery, self.design)
+         self.assertFalse(result.ready_for_generation)
+diff --git a/tests/test_upgrade_system.py b/tests/test_upgrade_system.py
+index 8629733..1bcc4f4 100644
+--- a/tests/test_upgrade_system.py
++++ b/tests/test_upgrade_system.py
+@@ -495,20 +495,10 @@ class UpgradeCoordinatorIsolatedExecutionTests(unittest.TestCase):
+                 verification_evidence=self._verification_evidence(),
+             )
+             self.assertIsNotNone(plan.artifact_snapshot)
+-            self.assertIsNotNone(plan.approval_request)
+-            self.assertEqual(
+-                plan.approval_request.status,
+-                "pending",
+-            )
+-            self.assertEqual(
+-                plan.approval_request.artifact_digest,
+-                plan.artifact_snapshot.digest,
+-            )
+-            self.assertEqual(
+-                registry.get("figma_automation_platform").metadata.get(
+-                    "approval_request_id"
+-                ),
+-                plan.approval_request.request_id,
++            self.assertIsNone(plan.approval_request)
++            self.assertIn(
++                "Implementation approval blocked: the matching capability contract is missing or not generation-ready.",
++                plan.reasons,
+             )
+             self.assertEqual(
+                 plan.artifact_snapshot.digest,

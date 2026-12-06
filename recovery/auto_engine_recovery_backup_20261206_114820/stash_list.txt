@@ -1,0 +1,1 @@
+stash@{0}: On automation/safe-upgrade-hardening: Preserve local independent-verification safeguards before branch sync
