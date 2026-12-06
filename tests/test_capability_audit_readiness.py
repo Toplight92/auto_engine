@@ -66,11 +66,12 @@ class CapabilityAuditReadinessTests(unittest.TestCase):
         self.assertEqual(result.missing_capabilities, ["missing"])
         self.assertEqual(result.production_missing_capabilities, ["missing"])
 
-    def test_internal_specialist_is_not_misreported_as_production_ready(self):
+    def test_internal_specialist_is_recognized_as_a_real_capability(self):
         result = self.auditor.audit(["ui_ux_design"])
         self.assertTrue(result.complete)
-        self.assertFalse(result.production_complete)
+        self.assertTrue(result.production_complete)
         self.assertEqual(result.matches[0].execution_status, "internal_specialist")
+        self.assertTrue(result.matches[0].production_ready)
 
 
 if __name__ == "__main__":

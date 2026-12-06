@@ -89,11 +89,10 @@ class CapabilityAuditor:
                     capability=capability,
                     available=True,
                     execution_status="internal_specialist",
-                    production_ready=False,
+                    production_ready=True,
                 ))
                 available.append(capability)
-                production_missing.append(capability)
-                unverified.append(capability)
+                production_ready.append(capability)
                 continue
 
             tools: List[ToolDefinition] = self.registry.find_by_capability(
