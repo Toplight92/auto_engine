@@ -111,3 +111,33 @@ def test_empty_goal_rejected():
 def test_whitespace_goal_rejected():
     with pytest.raises(ValueError):
         DataAnalysisPlanner().plan("   ")
+
+
+
+def test_explicit_numeric_field_is_selected_instead_of_first_column():
+    data = [
+        {"orders": 10, "sales": 100},
+        {"orders": 20, "sales": 200},
+    ]
+    plan = DataAnalysisPlanner().plan("Show the sales trend", data)
+    assert step(plan, "trend").arguments["field"] == "sales"
+
+
+def test_mixed_type_column_is_not_treated_as_numeric():
+    data = [
+        {"region": "Lagos", "sales": 100},
+        {"region": 2, "sales": 200},
+    ]
+    plan = DataAnalysisPlanner().plan("Find the sales trend and group by region", data)
+    assert step(plan, "trend").arguments["field"] == "sales"
+    assert "group" not in operations(plan)
+
+
+def test_average_request_creates_numeric_summary():
+    plan = DataAnalysisPlanner().plan("Calculate the average sales", DATA)
+    assert step(plan, "summary").arguments["field"] == "sales"
+
+
+def test_filter_without_a_comparison_value_is_not_planned():
+    plan = DataAnalysisPlanner().plan("Filter the records", DATA)
+    assert "filter" not in operations(plan)
