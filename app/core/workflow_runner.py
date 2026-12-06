@@ -67,6 +67,17 @@ class WorkflowRunner:
                 continue
 
             executable_count += 1
+            if tool_name == "workflow_engine":
+                pending.append(step_name)
+                results.append({
+                    "step": step_name,
+                    "tool_name": tool_name,
+                    "status": "nested_workflow_not_allowed",
+                })
+                if stop_on_failure:
+                    break
+                continue
+
             if not isinstance(tool_name, str) or not tool_name.strip():
                 pending.append(step_name)
                 results.append({"step": step_name, "status": "invalid_tool"})

@@ -45,6 +45,15 @@ class ToolExecutorTests(unittest.TestCase):
         self.assertEqual(result.output, 10)
         self.assertFalse(result.requires_approval)
 
+    def test_declared_unsuccessful_output_is_not_reported_as_success(self):
+        self.executor.register_implementation(
+            "test_tool",
+            lambda: {"success": False, "error": "downstream rejected request"},
+        )
+        result = self.executor.execute("test_tool")
+        self.assertFalse(result.success)
+        self.assertEqual(result.error, "downstream rejected request")
+
     def test_unknown_tool_is_rejected(self):
         result = self.executor.execute("unknown_tool")
 

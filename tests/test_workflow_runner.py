@@ -127,6 +127,15 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual(result.step_results[0]["status"], "not_production_ready")
         self.assertEqual(calls, [])
 
+    def test_nested_workflow_invocation_is_rejected(self):
+        result = self.runner.run(
+            self.workflow(self.step("nested", "workflow_engine")), dry_run=False,
+        )
+        self.assertFalse(result.success)
+        self.assertEqual(
+            result.step_results[0]["status"], "nested_workflow_not_allowed",
+        )
+
     def test_free_text_step_is_never_interpreted_as_an_action(self):
         result = self.runner.run(
             self.workflow(SimpleNamespace(name="instruction", action="run arbitrary code")),

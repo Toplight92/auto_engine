@@ -240,11 +240,18 @@ class ToolExecutor:
             approval_valid = bool(
                 approval and approval.is_valid_for(tool_name)
             )
+            declared_failure = (
+                isinstance(output, dict) and output.get("success") is False
+            )
 
             return ToolExecutionResult(
-                success=True,
+                success=not declared_failure,
                 tool_name=tool_name,
                 output=output,
+                error=(
+                    str(output.get("error") or output.get("message") or "Tool reported an unsuccessful result.")
+                    if declared_failure else None
+                ),
                 requires_approval=tool.requires_approval,
                 approval_granted=approval_valid,
                 metadata={

@@ -122,6 +122,19 @@ class ImplementationEngineTests(unittest.TestCase):
             "IMPLEMENTED",
         )
 
+    def test_dry_run_is_pending_not_implemented(self):
+        self.executor.register_implementation(
+            "test_tool",
+            lambda: {"success": True, "status": "DRY_RUN_READY", "dry_run": True},
+        )
+        tool = self.registry.get("test_tool")
+        result = self.engine.implement(self.project, self._selection(tool))
+        self.assertFalse(result.success)
+        self.assertEqual(result.status, "PENDING")
+        self.assertEqual(result.pending_tools, ["test_tool"])
+        self.assertEqual(result.implemented_tools, [])
+        self.assertEqual(result.results[0]["status"], "dry_run_ready")
+
     def test_persisted_execution_output_is_sanitized(self):
         """Persisted implementation data must not retain raw output or context."""
         captured = {}
