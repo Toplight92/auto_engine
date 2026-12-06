@@ -39,7 +39,7 @@ def execute_crm(**kwargs: Any) -> Dict[str, Any]:
     }
 
 
-def execute_workflow_engine(**kwargs: Any) -> Dict[str, Any]:
+def execute_workflow_engine(*, _executor: Any = None, **kwargs: Any) -> Dict[str, Any]:
     workflow = kwargs.get("workflow")
     if workflow is None:
         return {
@@ -51,7 +51,7 @@ def execute_workflow_engine(**kwargs: Any) -> Dict[str, Any]:
     context = _project_context(kwargs)
     approvals = kwargs.get("approvals")
     dry_run = kwargs.get("dry_run", True)
-    result = WorkflowRunner(tool_executor).run(
+    result = WorkflowRunner(_executor or tool_executor).run(
         workflow,
         project_id=str(context.get("project_id") or ""),
         approvals=approvals,
@@ -70,4 +70,7 @@ def execute_workflow_engine(**kwargs: Any) -> Dict[str, Any]:
 def register_foundational_implementations(executor: Any) -> None:
     executor.register_implementation("database", execute_database)
     executor.register_implementation("crm", execute_crm)
-    executor.register_implementation("workflow_engine", execute_workflow_engine)
+    executor.register_implementation(
+        "workflow_engine",
+        lambda **kwargs: execute_workflow_engine(_executor=executor, **kwargs),
+    )

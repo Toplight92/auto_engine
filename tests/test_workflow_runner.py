@@ -86,6 +86,33 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual(result.failed_step, "first")
         self.assertEqual(len(result.step_results), 1)
 
+    def test_simulated_output_is_not_counted_as_verified(self):
+        self.executor.register_implementation(
+            "local_task",
+            lambda **kw: {"status": "simulated", "execution_mode": "reference"},
+        )
+        result = self.runner.run(
+            self.workflow(self.step("simulation", "local_task")),
+            dry_run=False,
+        )
+        self.assertFalse(result.success)
+        self.assertEqual(result.failed_step, "simulation")
+
+    def test_dependency_must_complete_before_dependent_action(self):
+        self.executor.register_implementation("local_task", lambda **kw: {"success": True})
+        result = self.runner.run(
+            self.workflow(
+                self.step("first", "local_task"),
+                SimpleNamespace(
+                    name="second", tool_name="local_task", arguments={},
+                    requires_human_approval=False, depends_on=["uncompleted"],
+                ),
+            ),
+            dry_run=False,
+        )
+        self.assertFalse(result.success)
+        self.assertEqual(result.step_results[1]["status"], "dependency_not_completed")
+
     def test_simulated_or_unready_tool_is_not_executed(self):
         self.registry.register(ToolDefinition(
             name="simulated_task", description="simulated", category="test",

@@ -5,7 +5,10 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, Mapping, Optional
 
-from app.tools.executor import ToolApproval, ToolExecutor, tool_executor
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from app.tools.executor import ToolExecutor
 
 
 @dataclass
@@ -29,15 +32,18 @@ class WorkflowRunResult:
 class WorkflowRunner:
     """Run only explicit, registered tool actions; never interpret free text as code."""
 
-    def __init__(self, executor: Optional[ToolExecutor] = None) -> None:
-        self.executor = executor or tool_executor
+    def __init__(self, executor: Optional["ToolExecutor"] = None) -> None:
+        if executor is None:
+            from app.tools.executor import tool_executor
+            executor = tool_executor
+        self.executor = executor
 
     def run(
         self,
         workflow: Any,
         *,
         project_id: str = "",
-        approvals: Optional[Mapping[str, ToolApproval]] = None,
+        approvals: Optional[Mapping[str, Any]] = None,
         dry_run: bool = True,
         stop_on_failure: bool = True,
     ) -> WorkflowRunResult:
@@ -92,6 +98,19 @@ class WorkflowRunner:
                     break
                 continue
 
+            dependencies = list(getattr(step, "depends_on", []) or [])
+            if any(dependency not in completed for dependency in dependencies):
+                pending.append(step_name)
+                results.append({
+                    "step": step_name,
+                    "tool_name": tool_name,
+                    "status": "dependency_not_completed",
+                    "dependencies": dependencies,
+                })
+                if stop_on_failure:
+                    break
+                continue
+
             approval_required = bool(
                 getattr(step, "requires_human_approval", False)
                 or tool.requires_approval
@@ -139,8 +158,13 @@ class WorkflowRunner:
                 **safe_arguments,
             )
             output = execution.output
-            output_success = not (
-                isinstance(output, dict) and output.get("success") is False
+            output_status = str(output.get("status", "")).strip().lower() if isinstance(output, dict) else ""
+            execution_mode = str(output.get("execution_mode", "")).strip().lower() if isinstance(output, dict) else ""
+            output_success = (
+                output is not None
+                and not (isinstance(output, dict) and output.get("success") is False)
+                and output_status not in {"failed", "error", "simulated", "reference", "pending"}
+                and execution_mode not in {"simulation", "simulated", "reference"}
             )
             verified = bool(execution.success and output_success)
             if verified:
