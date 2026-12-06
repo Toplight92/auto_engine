@@ -449,6 +449,8 @@ class Orchestrator:
             design_artifacts = None
             marketing_specification = None
             interior_specification = None
+            data_analysis_plan = None
+            data_analysis_result = None
 
             if "data_analysis" in classification.categories:
                 data_analysis_plan = self.data_analysis_planner.plan(
@@ -527,8 +529,6 @@ class Orchestrator:
             llm_reasoning = None
             execution_plan = None
             implementation = None
-            data_analysis_plan = None
-            data_analysis_result = None
 
             if (
                 "ui_ux_design" not in classification.categories
