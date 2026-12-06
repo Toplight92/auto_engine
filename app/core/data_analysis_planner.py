@@ -48,7 +48,7 @@ class DataAnalysisPlanner:
             pattern = r"(?<!\w)" + re.escape(candidate.strip().casefold()) + r"(?!\w)"
             if re.search(pattern, goal.casefold()):
                 matches.append(candidate)
-        return sorted(matches, key=lambda value: (-len(value), value.casefold()))
+        return sorted(matches, key=lambda value: (goal.casefold().find(value.casefold()), -len(value)))
 
     @classmethod
     def _select_field(cls, candidates, goal, *, exclude=()):
