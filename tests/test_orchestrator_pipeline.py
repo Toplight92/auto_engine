@@ -871,12 +871,7 @@ class OrchestratorPipelineTests(unittest.TestCase):
         self.assertFalse(project.deployment_readiness.get("secure_credentials", False))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
-
-    def test_data_analysis_request_waits_for_dataset_instead_of_running_empty_tool(self):
+def test_data_analysis_request_waits_for_dataset_instead_of_running_empty_tool(self):
         with TemporaryDirectory() as temp_dir:
             orchestrator = Orchestrator(
                 state=EngineState(),
@@ -943,3 +938,7 @@ if __name__ == "__main__":
             self.assertEqual(saved_analysis["input_row_count"], 3)
             self.assertNotIn("rows", saved_analysis)
             self.assertNotIn("data", saved_analysis)
+
+
+if __name__ == "__main__":
+    unittest.main()
