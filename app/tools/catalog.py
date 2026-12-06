@@ -58,7 +58,7 @@ FOUNDATIONAL_TOOLS = [
         category="communication",
         capabilities=["messaging"],
         protected=True,
-        metadata={"execution_status": "provider_unconfigured", "backend": "smtp", "production_ready": "false"},
+        metadata={"execution_status": "simulated", "backend": "local_reference", "production_ready": "false"},
         requires_approval=True,
     ),
     ToolDefinition(
@@ -96,11 +96,11 @@ FOUNDATIONAL_TOOLS = [
     ),
     ToolDefinition(
         name="email",
-        description="Send, receive, classify, and automate email workflows.",
+        description="Prepare emails locally and send through a configured SMTP provider.",
         category="communication",
         capabilities=["email"],
         protected=True,
-        metadata={"execution_status":"simulated","backend":"local_reference","production_ready":"false"},
+        metadata={"execution_status": "provider_unconfigured", "backend": "smtp", "production_ready": "false"},
         requires_approval=True,
     ),
     ToolDefinition(
