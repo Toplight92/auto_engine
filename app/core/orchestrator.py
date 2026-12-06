@@ -798,7 +798,8 @@ class Orchestrator:
                 self.lifecycle.mark_ready_for_final_review(project)
 
                 production_readiness = self.production_gate.evaluate(
-                    delivery_package
+                    delivery_package,
+                    capability_audit=capability_audit,
                 )
 
                 project = self.state.get_project()
@@ -866,6 +867,18 @@ class Orchestrator:
                     "client_copilot": copilot_report,
                     "delivery": delivery_package,
                     "production_readiness": production_readiness,
+                    "production_execution_ready": (
+                        production_readiness.ready
+                        if production_readiness is not None
+                        else None
+                    ),
+                    "production_missing_capabilities": list(
+                        getattr(
+                            capability_audit,
+                            "production_missing_capabilities",
+                            [],
+                        )
+                    ),
                     "deployment_authorization": deployment_authorization,
                     "deployment_result": deployment_result,
                 })
@@ -879,7 +892,13 @@ class Orchestrator:
             return PipelineResult(
                 success=True,
                 stage="delivery",
-                message="Engineering pipeline completed successfully.",
+                message=(
+                    "Engineering preparation completed, but production "
+                    "deployment is blocked by readiness checks."
+                    if production_readiness is not None
+                    and not production_readiness.ready
+                    else "Engineering pipeline completed successfully."
+                ),
                 project_id=project_id,
                 data={
                     "request": request,

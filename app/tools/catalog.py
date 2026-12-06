@@ -133,6 +133,7 @@ FOUNDATIONAL_TOOLS = [
         category="data",
         capabilities=["data_analysis", "analytics", "statistics", "kpi_analysis"],
         protected=True,
+        metadata={"execution_status": "local_native", "backend": "local_python", "production_ready": "true"},
     ),
 ]
 

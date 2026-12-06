@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 
 from app.agents.delivery import DeliveryPackage
 from app.core.production_gate import ProductionReadinessGate
@@ -59,6 +60,56 @@ class ProductionReadinessGateTests(unittest.TestCase):
         self.assertTrue(result.ready)
         self.assertEqual(result.status, "READY_FOR_PRODUCTION")
         self.assertEqual(result.blocking_reasons, [])
+
+    def test_capability_gaps_block_production_even_when_other_checks_pass(self):
+        package = self.make_package(
+            {
+                "qa_validation": True,
+                "client_acceptance": True,
+                "provider_configuration": True,
+                "secure_credentials": True,
+                "monitoring_logging": True,
+            }
+        )
+        capability_audit = SimpleNamespace(
+            production_complete=False,
+            production_missing_capabilities=["email", "database"],
+        )
+
+        result = self.gate.evaluate(
+            package,
+            capability_audit=capability_audit,
+        )
+
+        self.assertFalse(result.ready)
+        check = next(check for check in result.checks if check.check_id == "PR-008")
+        self.assertFalse(check.passed)
+        self.assertIn("email", check.details)
+        self.assertIn("database", check.details)
+
+    def test_verified_capabilities_allow_capability_readiness_check(self):
+        package = self.make_package(
+            {
+                "qa_validation": True,
+                "client_acceptance": True,
+                "provider_configuration": True,
+                "secure_credentials": True,
+                "monitoring_logging": True,
+            }
+        )
+        capability_audit = SimpleNamespace(
+            production_complete=True,
+            production_missing_capabilities=[],
+        )
+
+        result = self.gate.evaluate(
+            package,
+            capability_audit=capability_audit,
+        )
+
+        self.assertTrue(result.ready)
+        check = next(check for check in result.checks if check.check_id == "PR-008")
+        self.assertTrue(check.passed)
 
     def test_missing_client_acceptance_blocks_gate(self):
         package = self.make_package(
