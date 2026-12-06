@@ -873,3 +873,73 @@ class OrchestratorPipelineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+    def test_data_analysis_request_waits_for_dataset_instead_of_running_empty_tool(self):
+        with TemporaryDirectory() as temp_dir:
+            orchestrator = Orchestrator(
+                state=EngineState(),
+                project_memory=ProjectMemory(base_dir=temp_dir),
+                llm_reasoning=FakeLLMReasoning(),
+            )
+            result = orchestrator.run_engineering_pipeline(
+                ClientRequest(
+                    raw_request="Perform data analysis on our sales dataset.",
+                    client_name="Analytics Client",
+                )
+            )
+
+            self.assertFalse(result.success)
+            self.assertEqual(result.stage, "requirements")
+            self.assertEqual(result.data["missing_input"], "structured_dataset")
+            project = orchestrator.state.get_project()
+            self.assertEqual(
+                project.agent_outputs["data_analysis"]["status"],
+                "awaiting_input",
+            )
+
+
+    def test_supplied_dataset_runs_through_orchestrator_analysis_pipeline(self):
+        data = [
+            {"period": "2025-03-01", "sales": 200},
+            {"period": "2025-01-01", "sales": 100},
+            {"period": "2025-02-01", "sales": 150},
+        ]
+        with TemporaryDirectory() as temp_dir:
+            orchestrator = Orchestrator(
+                state=EngineState(),
+                project_memory=ProjectMemory(base_dir=temp_dir),
+                llm_reasoning=FakeLLMReasoning(),
+            )
+            result = orchestrator.run_engineering_pipeline(
+                ClientRequest(
+                    raw_request="Perform data analysis and show the sales trend.",
+                    client_name="Analytics Client",
+                    data=data,
+                )
+            )
+
+            self.assertTrue(result.success, result.message)
+            analysis = result.data["data_analysis_result"]
+            self.assertTrue(analysis.success)
+            trend = next(
+                item["result"]
+                for item in analysis.results
+                if item["operation"] == "trend"
+            )
+            self.assertEqual(trend["first_value"], 100)
+            self.assertEqual(trend["last_value"], 200)
+            self.assertNotIn(
+                "data_analysis",
+                result.data["implementation"].implemented_tools,
+            )
+
+            saved_project = orchestrator.project_memory.load_project_object(
+                result.project_id
+            )
+            saved_analysis = saved_project.agent_outputs["data_analysis"]
+            self.assertEqual(saved_analysis["status"], "completed")
+            self.assertEqual(saved_analysis["input_row_count"], 3)
+            self.assertNotIn("rows", saved_analysis)
+            self.assertNotIn("data", saved_analysis)

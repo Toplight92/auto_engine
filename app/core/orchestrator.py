@@ -19,6 +19,8 @@ from app.core.deployment_authorization import DeploymentAuthorizationGate
 from app.core.deployment import DeploymentExecutor
 from app.core.implementation import ImplementationEngine
 from app.core.execution_planner import ExecutionPlanner
+from app.core.data_analysis_planner import DataAnalysisPlanner
+from app.core.data_analysis_executor import DataAnalysisExecutor
 from app.core.llm_reasoning import LLMReasoning
 from app.core.deployment_audit import DeploymentAudit
 from app.client.copilot import ClientCopilot
@@ -48,7 +50,7 @@ from app.agents.interior_specification import InteriorDesignSpecificationAgent
 from app.agents.interior_qa import InteriorDesignQAAgent
 from app.agents.interior_documentation import InteriorDesignDocumentationAgent
 from app.agents.interior_delivery import InteriorDesignDeliveryAgent
-from app.tools.selector import ToolSelector
+from app.tools.selector import ToolSelector, ToolSelectionResult
 
 
 @dataclass
@@ -127,6 +129,10 @@ class Orchestrator:
         self.implementation_engine = ImplementationEngine(
             state=self.state,
             project_memory=self.project_memory,
+        )
+        self.data_analysis_planner = DataAnalysisPlanner()
+        self.data_analysis_executor = DataAnalysisExecutor(
+            executor=self.implementation_engine.tool_executor,
         )
         self.deployment_audit = DeploymentAudit(
             state=self.state,
@@ -293,6 +299,7 @@ class Orchestrator:
                     client_name=request.client_name,
                     source=request.source,
                     description=request.raw_request,
+                    data=request.data,
                 )
 
             self.set_stage("requirements")
@@ -402,6 +409,35 @@ class Orchestrator:
                     },
                 )
 
+            if "data_analysis" in classification.categories and request.data is None:
+                project.agent_outputs.update({
+                    "classification": classification,
+                    "capability_audit": capability_audit,
+                    "tool_selection": tool_selection,
+                    "data_analysis": {
+                        "status": "awaiting_input",
+                        "required_input": "structured_dataset",
+                    },
+                })
+                self.set_stage("requirements")
+                self.project_memory.save_project(project)
+                return PipelineResult(
+                    success=False,
+                    stage="requirements",
+                    message=(
+                        "Data analysis is available, but this request needs a "
+                        "structured dataset before analysis can run. Supply "
+                        "records as a list of objects, or connect a supported "
+                        "data source through a configured integration."
+                    ),
+                    project_id=project.project_id,
+                    data={
+                        "classification": classification,
+                        "capability_audit": capability_audit,
+                        "missing_input": "structured_dataset",
+                    },
+                )
+
             self.set_stage("architecture")
             architecture = self.architect_agent.design(
                 request,
@@ -413,6 +449,42 @@ class Orchestrator:
             design_artifacts = None
             marketing_specification = None
             interior_specification = None
+
+            if "data_analysis" in classification.categories:
+                data_analysis_plan = self.data_analysis_planner.plan(
+                    request.raw_request,
+                    request.data,
+                )
+                data_analysis_result = self.data_analysis_executor.execute(
+                    data_analysis_plan,
+                    request.data,
+                )
+                project.agent_outputs["data_analysis"] = {
+                    "status": "completed" if data_analysis_result.success else "failed",
+                    "goal": data_analysis_plan.goal,
+                    "operations": [
+                        step.operation for step in data_analysis_plan.steps
+                    ],
+                    "input_row_count": len(request.data),
+                    "completed_step_count": len(data_analysis_result.results),
+                    "error": data_analysis_result.error,
+                }
+                if not data_analysis_result.success:
+                    self.set_stage("implementation")
+                    self.project_memory.save_project(project)
+                    return PipelineResult(
+                        success=False,
+                        stage="implementation",
+                        message=(
+                            "The data analysis pipeline could not complete: "
+                            f"{data_analysis_result.error or 'unknown analysis error'}"
+                        ),
+                        project_id=project.project_id,
+                        data={
+                            "data_analysis_plan": data_analysis_plan,
+                            "data_analysis_result": data_analysis_result,
+                        },
+                    )
 
             if "ui_ux_design" in classification.categories:
                 design_specification = (
@@ -455,6 +527,8 @@ class Orchestrator:
             llm_reasoning = None
             execution_plan = None
             implementation = None
+            data_analysis_plan = None
+            data_analysis_result = None
 
             if (
                 "ui_ux_design" not in classification.categories
@@ -503,15 +577,30 @@ class Orchestrator:
                     },
                 }
 
+                execution_tool_selection = tool_selection
+                if "data_analysis" in classification.categories:
+                    execution_tool_selection = ToolSelectionResult(
+                        required_capabilities=list(tool_selection.required_capabilities),
+                        selected_tools=[
+                            tool for tool in tool_selection.selected_tools
+                            if tool.name != "data_analysis"
+                        ],
+                        missing_capabilities=list(tool_selection.missing_capabilities),
+                        approval_required_tools=[
+                            name for name in tool_selection.approval_required_tools
+                            if name != "data_analysis"
+                        ],
+                    )
+
                 execution_plan = self.execution_planner.plan(
                     project=project,
-                    tool_selection=tool_selection,
+                    tool_selection=execution_tool_selection,
                     tool_arguments=tool_arguments,
                 )
 
                 implementation = self.implementation_engine.implement(
                     project=project,
-                    tool_selection=tool_selection,
+                    tool_selection=execution_tool_selection,
                     execution_plan=execution_plan,
                     tool_arguments=tool_arguments,
                     execution_context=execution_context,
@@ -753,6 +842,8 @@ class Orchestrator:
                     "design_artifacts": design_artifacts,
                     "marketing_specification": marketing_specification,
                     "interior_specification": interior_specification,
+                    "data_analysis_plan": data_analysis_plan,
+                    "data_analysis_result": data_analysis_result,
                     "workflow": workflow,
                     "integration_plan": integration_plan,
                     "llm_reasoning": llm_reasoning,
