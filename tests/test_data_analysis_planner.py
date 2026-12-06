@@ -130,7 +130,9 @@ def test_mixed_type_column_is_not_treated_as_numeric():
     ]
     plan = DataAnalysisPlanner().plan("Find the sales trend and group by region", data)
     assert step(plan, "trend").arguments["field"] == "sales"
-    assert "group" not in operations(plan)
+    group = step(plan, "group")
+    assert group.arguments["group_by"] == "region"
+    assert group.arguments["value_field"] == "sales"
 
 
 def test_average_request_creates_numeric_summary():
