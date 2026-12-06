@@ -58,7 +58,7 @@ FOUNDATIONAL_TOOLS = [
         category="communication",
         capabilities=["messaging"],
         protected=True,
-        metadata={"execution_status":"simulated","backend":"local_reference","production_ready":"false"},
+        metadata={"execution_status": "provider_unconfigured", "backend": "smtp", "production_ready": "false"},
         requires_approval=True,
     ),
     ToolDefinition(
