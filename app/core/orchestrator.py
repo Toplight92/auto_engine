@@ -261,6 +261,7 @@ class Orchestrator:
         *,
         existing_project: Optional[Project] = None,
         workflow_approvals: Optional[Dict[str, Any]] = None,
+        execute_workflows: bool = False,
     ) -> PipelineResult:
         """Run the current planning and engineering pipeline.
 
@@ -626,6 +627,9 @@ class Orchestrator:
                         "operation": "execute",
                         "workflow": workflow,
                         "approvals": workflow_approvals or {},
+                        # Execution remains a dry run unless the caller explicitly
+                        # opts in to running the mapped, production-ready actions.
+                        "dry_run": not execute_workflows,
                         "execution_context": execution_context,
                     },
                 }

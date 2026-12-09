@@ -980,7 +980,8 @@ class OrchestratorPipelineTests(unittest.TestCase):
                     ),
                     client_name="Local Workflow Integration Test",
                     source="orchestrator_workflow_integration",
-                )
+                ),
+                execute_workflows=True,
             )
 
             self.assertTrue(result.success, result.message)
