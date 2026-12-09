@@ -1,5 +1,6 @@
 """Build a standalone, per-client runtime scaffold."""
 import re
+from pathlib import Path
 from typing import Any
 
 def build_client_runtime_package(manifest: dict[str, Any]) -> dict[str, Any]:
@@ -129,3 +130,31 @@ No hosting has been provisioned and no independent deployment test has run.
       "package_status":"generated_scaffold","production_ready":False,
       "auto_engine_runtime_dependency":False,"files":files,
       "limitations":["Business task handlers are not implemented.","No hosting resources provisioned.","Authentication, TLS, monitoring and restore drills require review.","Independent deployment and acceptance tests have not run."]}
+
+
+def write_client_runtime_package(package: dict[str, Any], destination: str | Path) -> Path:
+    """Write package files into a new directory; never overwrite existing data."""
+    if not isinstance(package, dict) or package.get("package_status") != "generated_scaffold":
+        raise ValueError("A generated client runtime package is required.")
+    files = package.get("files")
+    if not isinstance(files, dict) or not files:
+        raise ValueError("Package contains no files.")
+    for name, content in files.items():
+        if (not isinstance(name, str) or not name or name in (".", "..")
+                or "/" in name or "\\" in name or not isinstance(content, str)):
+            raise ValueError("Package contains an unsafe file entry.")
+    target = Path(destination).expanduser()
+    if target.exists():
+        raise FileExistsError(f"Refusing to overwrite existing client directory: {target}")
+    target.mkdir(parents=True, exist_ok=False)
+    try:
+        for name, content in files.items():
+            with (target / name).open("x", encoding="utf-8", newline="") as handle:
+                handle.write(content)
+    except Exception:
+        for child in target.iterdir():
+            if child.is_file():
+                child.unlink()
+        target.rmdir()
+        raise
+    return target

@@ -1,6 +1,8 @@
 import unittest
+import tempfile
+from pathlib import Path
 from app.core.client_runtime import build_client_runtime_manifest
-from app.core.client_runtime_package import build_client_runtime_package
+from app.core.client_runtime_package import build_client_runtime_package, write_client_runtime_package
 class PackageTests(unittest.TestCase):
  def make(self,scheduled=False):
   return build_client_runtime_manifest(project_id="client-42",client_name="Example",required_capabilities=["workflow_engine"],integrations=[{"system":"CRM","token":"secret-do-not-copy"}],workflow_trigger="recurring schedule" if scheduled else "manual")
@@ -16,4 +18,24 @@ class PackageTests(unittest.TestCase):
   with self.assertRaises(ValueError): build_client_runtime_package({"deployment":{"mode":"shared"}})
   m=self.make(); m["tenant_namespace"]="../../"; 
   with self.assertRaises(ValueError): build_client_runtime_package(m)
+
+ def test_generated_python_files_compile(self):
+  package=build_client_runtime_package(self.make(True))
+  for name,content in package["files"].items():
+   if name.endswith(".py"): compile(content,name,"exec")
+ def test_export_writes_package_without_overwriting(self):
+  package=build_client_runtime_package(self.make())
+  with tempfile.TemporaryDirectory() as root:
+   target=Path(root)/"client-42"
+   written=write_client_runtime_package(package,target)
+   self.assertTrue((written/"app.py").is_file())
+   self.assertTrue((written/"docker-compose.yml").is_file())
+   with self.assertRaises(FileExistsError): write_client_runtime_package(package,target)
+ def test_export_rejects_path_traversal(self):
+  package=build_client_runtime_package(self.make())
+  package["files"]["../outside"]="bad"
+  with tempfile.TemporaryDirectory() as root:
+   with self.assertRaises(ValueError): write_client_runtime_package(package,Path(root)/"client")
+   self.assertFalse((Path(root)/"outside").exists())
+
 if __name__=="__main__": unittest.main()
