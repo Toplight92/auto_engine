@@ -27,6 +27,16 @@ class SchedulerTests(unittest.TestCase):
         job=self.service.schedule("Once","report",{"value":4},"once",due); time.sleep(1.05); self.service.run_due()
         found=next(x for x in self.store.list() if x["schedule_id"]==job["schedule_id"])
         self.assertEqual(found["status"],"completed"); self.assertEqual(self.calls,[4])
+    def test_interrupted_job_is_recovered_after_restart(self):
+        due=(datetime.now(timezone.utc)+timedelta(minutes=5)).isoformat()
+        job=self.service.schedule("Interrupted","report",{"value":9},"once",due)
+        with self.store.connect() as db:
+            db.execute("UPDATE jobs SET status='running' WHERE id=?",(job["schedule_id"],))
+        reopened=SQLiteScheduleStore(self.path)
+        recovered=next(x for x in reopened.list() if x["schedule_id"]==job["schedule_id"])
+        self.assertEqual(recovered["status"],"scheduled")
+        self.assertIn("may be repeated",recovered["last_error"])
+
     def test_cancel_pending_job(self):
         due=(datetime.now(timezone.utc)+timedelta(minutes=1)).isoformat()
         job=self.service.schedule("Cancel","report",{},"once",due)

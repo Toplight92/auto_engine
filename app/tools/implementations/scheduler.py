@@ -38,6 +38,11 @@ class SQLiteScheduleStore:
                 attempts INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL, updated TEXT NOT NULL,
                 error TEXT, result TEXT)""")
             db.execute("CREATE INDEX IF NOT EXISTS jobs_due ON jobs(status,due)")
+            # A process may stop after claiming a job. Re-queue it on startup;
+            # this is at-least-once delivery, so target actions should be idempotent.
+            now=_utc().isoformat()
+            db.execute("UPDATE jobs SET status='scheduled',due=?,updated=?,error=? WHERE status='running'",
+                       (now,now,"Recovered after worker restart; execution may be repeated."))
     @contextmanager
     def connect(self):
         db=sqlite3.connect(str(self.path),timeout=10,isolation_level=None)
