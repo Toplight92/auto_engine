@@ -15,15 +15,9 @@ def _project_context(kwargs: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def execute_database(**kwargs: Any) -> Dict[str, Any]:
-    context = _project_context(kwargs)
-    return {
-        "operation": kwargs.get("operation", "prepare"),
-        "status": "simulated",
-        "execution_mode": "reference",
-        "backend": "local_reference",
-        "project_id": context["project_id"],
-        "message": "Database operation simulated; no production provider was contacted.",
-    }
+    """Delegate database operations to the scoped PostgreSQL adapter."""
+    from app.tools.implementations.postgres_database import execute_postgres_database
+    return execute_postgres_database(**kwargs)
 
 
 def execute_crm(**kwargs: Any) -> Dict[str, Any]:
@@ -66,7 +60,42 @@ def execute_workflow_engine(*, _executor: Any = None, **kwargs: Any) -> Dict[str
 
 
 def register_foundational_implementations(executor: Any) -> None:
-    executor.register_implementation("database", execute_database)
+    from app.tools.implementations.postgres_database import (
+        database_configured,
+        execute_postgres_database,
+    )
+
+    database_tool = executor.registry.get("database")
+    if database_tool is not None:
+        database_tool.metadata.update({
+            "execution_status": "provider_configured" if database_configured() else "provider_unconfigured",
+            "backend": "postgresql",
+            "production_ready": "false",
+            "integration_gap": "Configure the database URL and table allowlist, then run an approved test_connection.",
+        })
+
+    def database_implementation(**kwargs: Any) -> Dict[str, Any]:
+        result = execute_postgres_database(**kwargs)
+        if database_tool is not None:
+            if result.get("status") == "verified":
+                database_tool.metadata.update({
+                    "execution_status": "provider_verified",
+                    "backend": "postgresql",
+                    "production_ready": "true",
+                    "integration_gap": "",
+                })
+            elif result.get("status") in {
+                "provider_unconfigured", "connection_or_query_failed",
+            }:
+                database_tool.metadata.update({
+                    "execution_status": "provider_unconfigured" if result.get("status") == "provider_unconfigured" else "provider_configured",
+                    "backend": "postgresql",
+                    "production_ready": "false",
+                    "integration_gap": "PostgreSQL connection must be successfully verified before production use.",
+                })
+        return result
+
+    executor.register_implementation("database", database_implementation)
 
     from app.tools.implementations.hubspot_crm import (
         execute_hubspot_crm,

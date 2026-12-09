@@ -12,17 +12,15 @@ from app.tools.selector import ToolSelectionResult
 
 
 class ImplementationEngineTests(unittest.TestCase):
-    def test_reference_database_execution_is_marked_simulated(self):
+    def test_database_prepare_is_local_and_does_not_contact_provider(self):
         from app.tools.implementations.foundational import execute_database
 
-        result = execute_database(
-            operation="create",
-            execution_context={"project_id": "project-1"},
-        )
+        result = execute_database(operation="prepare")
 
-        self.assertEqual(result["status"], "simulated")
-        self.assertEqual(result["execution_mode"], "reference")
-        self.assertEqual(result["backend"], "local_reference")
+        self.assertTrue(result["success"])
+        self.assertEqual(result["status"], "prepared")
+        self.assertEqual(result["provider"], "postgresql")
+        self.assertFalse(result["provider_contacted"])
 
     def test_crm_without_provider_credentials_is_not_simulated(self):
         from unittest.mock import patch

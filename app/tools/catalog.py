@@ -38,11 +38,12 @@ FOUNDATIONAL_TOOLS = [
     ),
     ToolDefinition(
         name="database",
-        description="Read, write, query, and manage structured database data.",
+        description="Read and write allowlisted PostgreSQL tables using bounded, parameterized operations.",
         category="data",
         capabilities=["database"],
         protected=True,
-        metadata={"execution_status": "simulated", "backend": "local_reference", "production_ready": "false"},
+        metadata={"execution_status": "provider_unconfigured", "backend": "postgresql", "production_ready": "false", "integration_gap": "PostgreSQL runtime configuration and successful connection verification required."},
+        requires_approval=True,
     ),
     ToolDefinition(
         name="crm",
