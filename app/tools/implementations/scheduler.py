@@ -52,7 +52,7 @@ class SQLiteScheduleStore:
         sid=uuid.uuid4().hex; now=_utc().isoformat()
         with self.lock, self.connect() as db:
             db.execute("INSERT INTO jobs(id,task,tool,args,kind,interval,due,status,created,updated) VALUES(?,?,?,?,?,?,?,'scheduled',?,?)",
-                       (sid,task,tool,json.dumps(args,separators=(",",":"),ensure_ascii=False),kind,due,interval,now,now))
+                       (sid,task,tool,json.dumps(args,separators=(",",":"),ensure_ascii=False),kind,interval,due,now,now))
         return {"schedule_id":sid,"task":task,"tool_name":tool,"schedule_type":kind,"next_run_at":due,"status":"scheduled"}
     def cancel(self, sid):
         with self.lock, self.connect() as db:
