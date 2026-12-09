@@ -838,6 +838,12 @@ class OrchestratorPipelineTests(unittest.TestCase):
         # orchestrator must report that honestly rather than success.
         self.assertFalse(result.success)
         self.assertFalse(result.data["execution_completed"])
+        self.assertIsNotNone(result.data["execution_validation"])
+        self.assertFalse(result.data["execution_validation"].passed)
+        self.assertTrue(
+            any("dry run" in item.lower()
+                for item in result.data["execution_validation"].failures)
+        )
         self.assertIsNotNone(result.data["implementation"])
         self.assertFalse(result.data["implementation"].success)
         self.assertEqual(result.stage, "delivery")
@@ -991,7 +997,7 @@ class OrchestratorPipelineTests(unittest.TestCase):
             self.assertTrue(result.data["execution_validation"].passed)
             self.assertEqual(
                 result.data["execution_validation"].verified_steps,
-                ["Execute local_task"],
+                ["Execute local_task 1"],
             )
             self.assertEqual(calls, [result.project_id])
 

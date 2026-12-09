@@ -58,7 +58,7 @@ class WorkflowEngineerAgent:
                 continue
             if tool_name == "workflow_engine":
                 continue
-            step_name = f"Execute {tool_name}"
+            step_name = f"Execute {tool_name} {len(mapped_steps) + 1}"
             mapped_steps.append(WorkflowStep(
                 name=step_name,
                 action=getattr(planned, "description", "") or f"Execute registered tool {tool_name}.",
