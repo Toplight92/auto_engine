@@ -833,7 +833,13 @@ class OrchestratorPipelineTests(unittest.TestCase):
 
         result = orchestrator.run_engineering_pipeline(request)
 
-        self.assertTrue(result.success)
+        # Planning and handover artifacts are produced, but the current
+        # generic workflow plan has no executable child action. The
+        # orchestrator must report that honestly rather than success.
+        self.assertFalse(result.success)
+        self.assertFalse(result.data["execution_completed"])
+        self.assertIsNotNone(result.data["implementation"])
+        self.assertFalse(result.data["implementation"].success)
         self.assertEqual(result.stage, "delivery")
         self.assertIsNotNone(result.project_id)
 
@@ -849,6 +855,7 @@ class OrchestratorPipelineTests(unittest.TestCase):
         self.assertIn("client_copilot", result.data)
         self.assertIn("delivery", result.data)
         self.assertIn("production_readiness", result.data)
+        self.assertEqual(result.data["production_readiness"].status, "BLOCKED")
         self.assertIn("deployment_authorization", result.data)
         self.assertIn("deployment_result", result.data)
 

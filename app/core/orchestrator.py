@@ -916,15 +916,31 @@ class Orchestrator:
 
             self.state.set_action("engineering_pipeline_completed")
 
+            execution_completed = (
+                bool(implementation.success)
+                if implementation is not None
+                else (
+                    bool(data_analysis_result.success)
+                    if data_analysis_result is not None
+                    else True
+                )
+            )
+
             return PipelineResult(
-                success=True,
+                success=execution_completed,
                 stage="delivery",
                 message=(
-                    "Engineering preparation completed, but production "
-                    "deployment is blocked by readiness checks."
-                    if production_readiness is not None
-                    and not production_readiness.ready
-                    else "Engineering pipeline completed successfully."
+                    "Engineering preparation reached delivery, but workflow "
+                    "execution remains pending or failed; production deployment "
+                    "must remain blocked."
+                    if not execution_completed
+                    else (
+                        "Engineering preparation completed, but production "
+                        "deployment is blocked by readiness checks."
+                        if production_readiness is not None
+                        and not production_readiness.ready
+                        else "Engineering pipeline completed successfully."
+                    )
                 ),
                 project_id=project_id,
                 data={
@@ -960,6 +976,7 @@ class Orchestrator:
                     "production_readiness": production_readiness,
                     "deployment_authorization": deployment_authorization,
                     "deployment_result": deployment_result,
+                    "execution_completed": execution_completed,
                 },
             )
 
