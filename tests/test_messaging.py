@@ -114,6 +114,14 @@ def test_tool_requires_approval_and_readiness_after_connection_check():
         assert denied.success is False
         assert denied.requires_approval is True
         assert tool.metadata["production_ready"] == "false"
+        with patch("app.tools.implementations.messaging.http_api") as send_mock:
+            denied_send = executor.execute(
+                "messaging", operation="send", channel="sms",
+                recipient="+447700900123", message="Must be approved",
+            )
+        assert denied_send.success is False
+        assert denied_send.requires_approval is True
+        send_mock.assert_not_called()
 
         approval = ToolApproval(
             tool_name="messaging", status="approved",

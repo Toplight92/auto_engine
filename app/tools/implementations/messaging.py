@@ -41,6 +41,13 @@ def _sender(channel: str) -> Optional[str]:
     return value if _PHONE.fullmatch(value) else None
 
 
+def messaging_configured() -> bool:
+    """Return true only when credentials and at least one sender are configured."""
+    return _credentials() is not None and any(
+        _sender(channel) is not None for channel in ("sms", "whatsapp")
+    )
+
+
 def _recipient(value: Any, channel: str) -> Optional[str]:
     if not isinstance(value, str):
         return None
@@ -187,23 +194,32 @@ def execute_messaging(**kwargs: Any) -> Dict[str, Any]:
 def register_messaging_implementation(executor: Any) -> None:
     """Register Twilio messaging and expose readiness only after verification."""
     tool = executor.registry.get("messaging")
+    configured = messaging_configured()
     if tool is not None:
         tool.metadata.update({
-            "execution_status": "provider_unconfigured",
+            "execution_status": "provider_configured" if configured else "provider_unconfigured",
             "backend": "twilio",
             "production_ready": "false",
-            "integration_gap": "Configure Twilio credentials and verify the account before sending.",
+            "integration_gap": (
+                "Verify the Twilio account with an approved test_connection."
+                if configured else
+                "Configure Twilio credentials and at least one SMS or WhatsApp sender."
+            ),
         })
 
     def implementation(**kwargs: Any) -> Dict[str, Any]:
         result = execute_messaging(**kwargs)
         if tool is not None:
             if result.get("status") == "verified":
+                sender_ready = messaging_configured()
                 tool.metadata.update({
                     "execution_status": "provider_verified",
                     "backend": "twilio",
-                    "production_ready": "true",
-                    "integration_gap": "",
+                    "production_ready": "true" if sender_ready else "false",
+                    "integration_gap": (
+                        "" if sender_ready else
+                        "Account verified, but configure at least one valid SMS or WhatsApp sender before production use."
+                    ),
                 })
             elif result.get("status") in {
                 "provider_unconfigured", "provider_rejected",
