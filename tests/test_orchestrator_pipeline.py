@@ -878,6 +878,138 @@ class OrchestratorPipelineTests(unittest.TestCase):
         self.assertFalse(project.deployment_readiness.get("secure_credentials", False))
 
 
+    def test_orchestrator_executes_mapped_local_workflow_action_once(self):
+        """Client intake must reach one real local action, QA planning, and gated delivery."""
+        from app.core.execution_planner import ExecutionPlanner
+        from app.core.implementation import ImplementationEngine
+        from app.tools.executor import ToolExecutor
+        from app.tools.implementations.foundational import execute_workflow_engine
+        from app.tools.registry import ToolDefinition, ToolRegistry
+        from app.tools.selector import ToolSelector
+        from app.upgrade.capability_audit import CapabilityAuditor
+
+        state = EngineState()
+        with TemporaryDirectory() as temp_dir:
+            memory = ProjectMemory(base_dir=temp_dir)
+            orchestrator = Orchestrator(
+                state=state,
+                project_memory=memory,
+                llm_reasoning=FakeLLMReasoning(),
+            )
+
+            registry = ToolRegistry()
+            registry.register(ToolDefinition(
+                name="workflow_engine",
+                description="Controlled workflow controller",
+                category="automation",
+                capabilities=["workflow_engine", "workflow_automation"],
+                metadata={
+                    "execution_status": "local_native",
+                    "backend": "controlled_registered_tools",
+                    "production_ready": "true",
+                },
+            ))
+            registry.register(ToolDefinition(
+                name="local_task",
+                description="Safe local integration-test action",
+                category="test",
+                capabilities=["test_local_action"],
+                metadata={
+                    "execution_status": "local_native",
+                    "backend": "test",
+                    "production_ready": "true",
+                },
+            ))
+
+            executor = ToolExecutor(registry=registry)
+            calls = []
+            executor.register_implementation(
+                "workflow_engine",
+                lambda **kwargs: execute_workflow_engine(
+                    _executor=executor,
+                    **kwargs,
+                ),
+            )
+            executor.register_implementation(
+                "local_task",
+                lambda **kwargs: (
+                    calls.append(kwargs["execution_context"]["project_id"])
+                    or {"success": True, "result": "local action completed"}
+                ),
+            )
+
+            orchestrator.tool_selector = ToolSelector(
+                registry=registry,
+                executor=executor,
+            )
+            orchestrator.capability_auditor = CapabilityAuditor(
+                registry=registry,
+                executor=executor,
+            )
+            orchestrator.execution_planner = ExecutionPlanner(
+                state=state,
+                registry=registry,
+            )
+            orchestrator.implementation_engine = ImplementationEngine(
+                state=state,
+                project_memory=memory,
+                tool_executor_instance=executor,
+            )
+
+            original_classify = orchestrator.classifier_agent.classify
+
+            def classify_with_test_action(request, assessment):
+                classification = original_classify(request, assessment)
+                classification.required_capabilities = [
+                    "workflow_engine",
+                    "test_local_action",
+                ]
+                return classification
+
+            orchestrator.classifier_agent.classify = classify_with_test_action
+            orchestrator.objective_capability_analyzer.analyze = (
+                lambda *args, **kwargs: SimpleNamespace(
+                    required_capabilities=[]
+                )
+            )
+
+            result = orchestrator.run_engineering_pipeline(
+                ClientRequest(
+                    raw_request=(
+                        "Build a workflow automation that completes a safe local task."
+                    ),
+                    client_name="Local Workflow Integration Test",
+                    source="orchestrator_workflow_integration",
+                )
+            )
+
+            self.assertTrue(result.success, result.message)
+            self.assertTrue(result.data["execution_completed"])
+            self.assertTrue(result.data["implementation"].success)
+            self.assertEqual(result.data["implementation"].status, "IMPLEMENTED")
+            self.assertEqual(calls, [result.project_id])
+
+            workflow_actions = [
+                step for step in result.data["workflow"].steps
+                if step.tool_name == "local_task"
+            ]
+            self.assertEqual(len(workflow_actions), 1)
+            self.assertEqual(
+                result.data["implementation"].implemented_tools,
+                ["workflow_engine"],
+            )
+
+            self.assertIn("qa_plan", result.data)
+            self.assertIn("delivery", result.data)
+            self.assertIsNotNone(result.data["production_readiness"])
+            self.assertEqual(
+                result.data["production_readiness"].status,
+                "BLOCKED",
+            )
+            failed_checks = result.data["production_readiness"].failed_checks
+            self.assertIn("QA validation passed", failed_checks)
+            self.assertIn("Client acceptance", failed_checks)
+
     def test_data_analysis_request_waits_for_dataset_instead_of_running_empty_tool(self):
             with TemporaryDirectory() as temp_dir:
                 orchestrator = Orchestrator(
