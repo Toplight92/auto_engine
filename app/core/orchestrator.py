@@ -25,6 +25,7 @@ from app.core.data_ingestion import load_csv_records, load_json_records, load_xl
 from app.core.analytics.reporting import build_analysis_report, export_analysis_report
 from app.core.llm_reasoning import LLMReasoning
 from app.core.deployment_audit import DeploymentAudit
+from app.core.client_runtime import build_client_runtime_manifest
 from app.client.copilot import ClientCopilot
 from app.upgrade.capability_audit import CapabilityAuditor
 from app.upgrade.coordinator import UpgradeCoordinator
@@ -454,7 +455,19 @@ class Orchestrator:
                 )
 
             if "data_analysis" in classification.categories and request.data is None:
+                client_runtime_manifest = build_client_runtime_manifest(
+                    project_id=project.project_id,
+                    client_name=project.client_name,
+                    required_capabilities=classification.required_capabilities,
+                    integrations=(
+                        list(integration_plan.integrations)
+                        if integration_plan is not None
+                        else []
+                    ),
+                    workflow_trigger=getattr(workflow, "trigger", ""),
+                )
                 project.agent_outputs.update({
+                    "client_runtime_manifest": client_runtime_manifest,
                     "classification": classification,
                     "capability_audit": capability_audit,
                     "tool_selection": tool_selection,
@@ -914,6 +927,7 @@ class Orchestrator:
                     "documentation": documentation,
                     "client_copilot": copilot_report,
                     "delivery": delivery_package,
+                    "client_runtime_manifest": client_runtime_manifest,
                     "production_readiness": production_readiness,
                     "production_execution_ready": (
                         production_readiness.ready
