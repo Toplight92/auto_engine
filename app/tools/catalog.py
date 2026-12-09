@@ -56,11 +56,11 @@ FOUNDATIONAL_TOOLS = [
     ),
     ToolDefinition(
         name="messaging",
-        description="Send and receive messages through supported communication platforms.",
+        description="Send approved SMS and WhatsApp messages through a configured Twilio account.",
         category="communication",
         capabilities=["messaging"],
         protected=True,
-        metadata={"execution_status": "simulated", "backend": "local_reference", "production_ready": "false"},
+        metadata={"execution_status": "provider_unconfigured", "backend": "twilio", "production_ready": "false", "integration_gap": "Twilio credentials and successful account verification required."},
         requires_approval=True,
     ),
     ToolDefinition(
