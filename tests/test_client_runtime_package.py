@@ -1,5 +1,9 @@
 import unittest
 import tempfile
+import importlib.util
+import os
+import sys
+import sqlite3
 from pathlib import Path
 from app.core.client_runtime import build_client_runtime_manifest
 from app.core.client_runtime_package import build_client_runtime_package, write_client_runtime_package
@@ -37,5 +41,31 @@ class PackageTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as root:
    with self.assertRaises(ValueError): write_client_runtime_package(package,Path(root)/"client")
    self.assertFalse((Path(root)/"outside").exists())
+
+ def test_worker_recovers_interrupted_jobs_on_restart(self):
+  package=build_client_runtime_package(self.make())
+  with tempfile.TemporaryDirectory() as root:
+   worker_path=Path(root)/"worker.py"
+   (Path(root)/"tasks.py").write_text("def handle(task_name, payload): pass\n")
+   worker_path.write_text(package["files"]["worker.py"])
+   db_path=str(Path(root)/"client.sqlite3")
+   with sqlite3.connect(db_path) as d:
+    d.execute("CREATE TABLE jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT 'queued')")
+    d.execute("INSERT INTO jobs(task,payload,status) VALUES ('send_email','{}','running')")
+    d.execute("INSERT INTO jobs(task,payload,status) VALUES ('create_report','{}','queued')")
+   previous=os.environ.get("CLIENT_DATABASE_PATH")
+   os.environ["CLIENT_DATABASE_PATH"]=db_path
+   sys.path.insert(0,root)
+   try:
+    spec=importlib.util.spec_from_file_location("generated_client_worker",worker_path)
+    module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    module.initialize()
+   finally:
+    sys.path.remove(root)
+    if previous is None: os.environ.pop("CLIENT_DATABASE_PATH",None)
+    else: os.environ["CLIENT_DATABASE_PATH"]=previous
+   with sqlite3.connect(db_path) as d:
+    rows=d.execute("SELECT status,attempt_count FROM jobs ORDER BY id").fetchall()
+   self.assertEqual(rows,[("queued",0),("queued",0)])
 
 if __name__=="__main__": unittest.main()

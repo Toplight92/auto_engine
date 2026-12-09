@@ -17,7 +17,7 @@ TOKEN=os.environ.get("CLIENT_API_TOKEN","")
 def dbopen():
     os.makedirs(os.path.dirname(DB),exist_ok=True)
     d=sqlite3.connect(DB,timeout=10)
-    d.execute("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT 'queued')")
+    d.execute("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT 'queued', attempt_count INTEGER DEFAULT 0)")
     d.execute("CREATE TABLE IF NOT EXISTS schedules(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, interval INTEGER, due REAL, enabled INTEGER DEFAULT 1)")
     d.commit()
     return d
@@ -53,14 +53,39 @@ if __name__=="__main__": dbopen().close(); ThreadingHTTPServer(("0.0.0.0",8080),
     worker = r'''import json, os, sqlite3, time
 from tasks import handle
 DB=os.environ.get("CLIENT_DATABASE_PATH","/data/client.sqlite3")
-while True:
- d=sqlite3.connect(DB,timeout=10); row=d.execute("SELECT id,task,payload FROM jobs WHERE status='queued' ORDER BY id LIMIT 1").fetchone()
- if row is None: d.close(); time.sleep(2); continue
- jid,task,payload=row; changed=d.execute("UPDATE jobs SET status='running' WHERE id=? AND status='queued'",(jid,)).rowcount; d.commit(); d.close()
- if not changed: continue
- try: handle(task,json.loads(payload)); status="completed"
- except Exception as exc: status="failed"; print(f"Job {jid} failed: {type(exc).__name__}: {exc}",flush=True)
- d=sqlite3.connect(DB,timeout=10); d.execute("UPDATE jobs SET status=? WHERE id=?",(status,jid)); d.commit(); d.close()
+def dbopen():
+ return sqlite3.connect(DB,timeout=10)
+def initialize():
+ d=dbopen()
+ d.execute("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT 'queued', attempt_count INTEGER DEFAULT 0)")
+ columns={row[1] for row in d.execute("PRAGMA table_info(jobs)")}
+ if "attempt_count" not in columns:
+  d.execute("ALTER TABLE jobs ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 0")
+ d.execute("UPDATE jobs SET status='queued' WHERE status='running'")
+ d.commit(); d.close()
+def run_once():
+ d=dbopen()
+ try:
+  d.execute("BEGIN IMMEDIATE")
+  row=d.execute("SELECT id,task,payload FROM jobs WHERE status='queued' ORDER BY id LIMIT 1").fetchone()
+  if row is None:
+   d.rollback(); d.close(); return False
+  jid,task,payload=row
+  d.execute("UPDATE jobs SET status='running',attempt_count=COALESCE(attempt_count,0)+1 WHERE id=? AND status='queued'",(jid,))
+  d.commit(); d.close()
+ except Exception:
+  d.rollback(); d.close(); raise
+ try:
+  handle(task,json.loads(payload)); status="completed"
+ except Exception as exc:
+  status="failed"; print(f"Job {jid} failed: {type(exc).__name__}: {exc}",flush=True)
+ d=dbopen(); d.execute("UPDATE jobs SET status=? WHERE id=? AND status='running'",(status,jid)); d.commit(); d.close()
+ return True
+def run():
+ initialize()
+ while True:
+  if not run_once(): time.sleep(2)
+if __name__=="__main__": run()
 '''
     scheduler = r'''import os, sqlite3, time
 DB=os.environ.get("CLIENT_DATABASE_PATH","/data/client.sqlite3")
@@ -89,6 +114,9 @@ while True:
     command: ["python","worker.py"]
     env_file: .env
     volumes: [client_data:/data]
+    depends_on:
+      api:
+        condition: service_healthy
     restart: unless-stopped
 """
     if scheduled: compose += """  scheduler:
@@ -96,6 +124,9 @@ while True:
     command: ["python","scheduler.py"]
     env_file: .env
     volumes: [client_data:/data]
+    depends_on:
+      api:
+        condition: service_healthy
     restart: unless-stopped
 """
     compose += "volumes:\n  client_data:\n"
