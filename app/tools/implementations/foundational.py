@@ -27,15 +27,9 @@ def execute_database(**kwargs: Any) -> Dict[str, Any]:
 
 
 def execute_crm(**kwargs: Any) -> Dict[str, Any]:
-    context = _project_context(kwargs)
-    return {
-        "operation": kwargs.get("operation", "prepare"),
-        "status": "simulated",
-        "execution_mode": "reference",
-        "backend": "local_reference",
-        "project_id": context["project_id"],
-        "message": "CRM operation simulated; no production provider was contacted.",
-    }
+    """Delegate CRM operations to the HubSpot provider adapter."""
+    from app.tools.implementations.hubspot_crm import execute_hubspot_crm
+    return execute_hubspot_crm(**kwargs)
 
 
 def execute_workflow_engine(*, _executor: Any = None, **kwargs: Any) -> Dict[str, Any]:
@@ -73,7 +67,44 @@ def execute_workflow_engine(*, _executor: Any = None, **kwargs: Any) -> Dict[str
 
 def register_foundational_implementations(executor: Any) -> None:
     executor.register_implementation("database", execute_database)
-    executor.register_implementation("crm", execute_crm)
+
+    from app.tools.implementations.hubspot_crm import (
+        execute_hubspot_crm,
+        hubspot_configured,
+    )
+
+    crm_tool = executor.registry.get("crm")
+    if crm_tool is not None:
+        crm_tool.metadata.update({
+            "execution_status": "provider_configured" if hubspot_configured() else "provider_unconfigured",
+            "backend": "hubspot",
+            "production_ready": "false",
+            "integration_gap": "Run an approved HubSpot test_connection operation before production use.",
+        })
+
+    def crm_implementation(**kwargs: Any) -> Dict[str, Any]:
+        result = execute_hubspot_crm(**kwargs)
+        if crm_tool is not None:
+            if result.get("status") == "verified":
+                crm_tool.metadata.update({
+                    "execution_status": "provider_verified",
+                    "backend": "hubspot",
+                    "production_ready": "true",
+                    "integration_gap": "",
+                })
+            elif result.get("status") in {
+                "provider_unconfigured", "provider_rejected",
+                "connection_failed", "invalid_provider_response",
+            }:
+                crm_tool.metadata.update({
+                    "execution_status": "provider_unconfigured" if result.get("status") == "provider_unconfigured" else "provider_configured",
+                    "backend": "hubspot",
+                    "production_ready": "false",
+                    "integration_gap": "HubSpot connection must be successfully verified before production use.",
+                })
+        return result
+
+    executor.register_implementation("crm", crm_implementation)
     executor.register_implementation(
         "workflow_engine",
         lambda **kwargs: execute_workflow_engine(_executor=executor, **kwargs),

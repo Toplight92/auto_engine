@@ -50,7 +50,8 @@ FOUNDATIONAL_TOOLS = [
         category="business",
         capabilities=["crm"],
         protected=True,
-        metadata={"execution_status": "simulated", "backend": "local_reference", "production_ready": "false"},
+        metadata={"execution_status": "provider_unconfigured", "backend": "hubspot", "production_ready": "false", "integration_gap": "HubSpot private-app token and successful connection verification required."},
+        requires_approval=True,
     ),
     ToolDefinition(
         name="messaging",
