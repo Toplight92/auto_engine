@@ -455,19 +455,7 @@ class Orchestrator:
                 )
 
             if "data_analysis" in classification.categories and request.data is None:
-                client_runtime_manifest = build_client_runtime_manifest(
-                    project_id=project.project_id,
-                    client_name=project.client_name,
-                    required_capabilities=classification.required_capabilities,
-                    integrations=(
-                        list(integration_plan.integrations)
-                        if integration_plan is not None
-                        else []
-                    ),
-                    workflow_trigger=getattr(workflow, "trigger", ""),
-                )
                 project.agent_outputs.update({
-                    "client_runtime_manifest": client_runtime_manifest,
                     "classification": classification,
                     "capability_audit": capability_audit,
                     "tool_selection": tool_selection,
@@ -912,6 +900,13 @@ class Orchestrator:
                     list(integration_plan.integrations)
                     if integration_plan is not None
                     else []
+                )
+                client_runtime_manifest = build_client_runtime_manifest(
+                    project_id=project.project_id,
+                    client_name=project.client_name,
+                    required_capabilities=classification.required_capabilities,
+                    integrations=project.integrations,
+                    workflow_trigger=getattr(workflow, "trigger", ""),
                 )
                 project.agent_outputs.update({
                     "classification": classification,
