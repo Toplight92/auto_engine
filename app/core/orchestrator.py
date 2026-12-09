@@ -26,6 +26,7 @@ from app.core.analytics.reporting import build_analysis_report, export_analysis_
 from app.core.llm_reasoning import LLMReasoning
 from app.core.deployment_audit import DeploymentAudit
 from app.core.client_runtime import build_client_runtime_manifest
+from app.core.client_runtime_package import build_client_runtime_package
 from app.client.copilot import ClientCopilot
 from app.upgrade.capability_audit import CapabilityAuditor
 from app.upgrade.coordinator import UpgradeCoordinator
@@ -908,6 +909,7 @@ class Orchestrator:
                     integrations=project.integrations,
                     workflow_trigger=getattr(workflow, "trigger", ""),
                 )
+                client_runtime_package = build_client_runtime_package(client_runtime_manifest)
                 project.agent_outputs.update({
                     "classification": classification,
                     "capability_audit": capability_audit,
@@ -923,6 +925,7 @@ class Orchestrator:
                     "client_copilot": copilot_report,
                     "delivery": delivery_package,
                     "client_runtime_manifest": client_runtime_manifest,
+                    "client_runtime_package": client_runtime_package,
                     "production_readiness": production_readiness,
                     "production_execution_ready": (
                         production_readiness.ready

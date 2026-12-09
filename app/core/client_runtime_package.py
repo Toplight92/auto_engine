@@ -1,0 +1,131 @@
+"""Build a standalone, per-client runtime scaffold."""
+import re
+from typing import Any
+
+def build_client_runtime_package(manifest: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(manifest, dict) or manifest.get("deployment", {}).get("mode") != "independent_client_runtime":
+        raise ValueError("An independent client runtime manifest is required.")
+    namespace = manifest.get("tenant_namespace", "")
+    if not isinstance(namespace, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", namespace):
+        raise ValueError("Unsafe client namespace.")
+    scheduled = any(isinstance(x, dict) and x.get("name") == "client_scheduler" and x.get("required") for x in manifest.get("runtime_services", []))
+    app = r'''import json, os, sqlite3
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+DB=os.environ.get("CLIENT_DATABASE_PATH","/data/client.sqlite3")
+TOKEN=os.environ.get("CLIENT_API_TOKEN","")
+def dbopen():
+    os.makedirs(os.path.dirname(DB),exist_ok=True)
+    d=sqlite3.connect(DB,timeout=10)
+    d.execute("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT 'queued')")
+    d.execute("CREATE TABLE IF NOT EXISTS schedules(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, interval INTEGER, due REAL, enabled INTEGER DEFAULT 1)")
+    d.commit()
+    return d
+class API(BaseHTTPRequestHandler):
+    def reply(self,status,obj):
+        b=json.dumps(obj).encode(); self.send_response(status); self.send_header("Content-Type","application/json"); self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b)
+    def do_GET(self):
+        if self.path!="/health": return self.reply(404,{"error":"not_found"})
+        try: d=dbopen(); d.execute("SELECT 1"); d.close(); self.reply(200,{"status":"healthy"})
+        except Exception: self.reply(503,{"status":"unhealthy"})
+    def do_POST(self):
+        if not TOKEN or self.headers.get("Authorization")!="Bearer "+TOKEN: return self.reply(401,{"error":"unauthorized"})
+        if self.path not in ("/jobs","/schedules"): return self.reply(404,{"error":"not_found"})
+        try:
+            n=int(self.headers.get("Content-Length","0"))
+            if n<2 or n>65536: return self.reply(400,{"error":"invalid_size"})
+            x=json.loads(self.rfile.read(n)); task=x.get("task_name"); payload=x.get("payload",{})
+            if not isinstance(task,str) or not task.strip() or len(task)>120 or not isinstance(payload,dict): return self.reply(400,{"error":"invalid_fields"})
+            d=dbopen()
+            if self.path=="/jobs":
+                c=d.execute("INSERT INTO jobs(task,payload) VALUES (?,?)",(task,json.dumps(payload))); result={"job_id":c.lastrowid,"status":"queued"}
+            else:
+                interval=x.get("interval_seconds")
+                if isinstance(interval,bool) or not isinstance(interval,int) or not 1<=interval<=31536000: d.close(); return self.reply(400,{"error":"invalid_interval"})
+                import time
+                c=d.execute("INSERT INTO schedules(task,payload,interval,due) VALUES (?,?,?,?)",(task,json.dumps(payload),interval,time.time()+interval)); result={"schedule_id":c.lastrowid,"status":"scheduled"}
+            d.commit(); d.close(); self.reply(202,result)
+        except Exception: self.reply(400,{"error":"invalid_request"})
+    def log_message(self,*a): pass
+if not TOKEN or TOKEN=="replace-with-a-long-random-client-secret": raise RuntimeError("Set a unique CLIENT_API_TOKEN in .env")
+if __name__=="__main__": dbopen().close(); ThreadingHTTPServer(("0.0.0.0",8080),API).serve_forever()
+'''
+    worker = r'''import json, os, sqlite3, time
+from tasks import handle
+DB=os.environ.get("CLIENT_DATABASE_PATH","/data/client.sqlite3")
+while True:
+ d=sqlite3.connect(DB,timeout=10); row=d.execute("SELECT id,task,payload FROM jobs WHERE status='queued' ORDER BY id LIMIT 1").fetchone()
+ if row is None: d.close(); time.sleep(2); continue
+ jid,task,payload=row; changed=d.execute("UPDATE jobs SET status='running' WHERE id=? AND status='queued'",(jid,)).rowcount; d.commit(); d.close()
+ if not changed: continue
+ try: handle(task,json.loads(payload)); status="completed"
+ except Exception as exc: status="failed"; print(f"Job {jid} failed: {type(exc).__name__}: {exc}",flush=True)
+ d=sqlite3.connect(DB,timeout=10); d.execute("UPDATE jobs SET status=? WHERE id=?",(status,jid)); d.commit(); d.close()
+'''
+    scheduler = r'''import os, sqlite3, time
+DB=os.environ.get("CLIENT_DATABASE_PATH","/data/client.sqlite3")
+while True:
+ now=time.time(); d=sqlite3.connect(DB,timeout=10)
+ due=d.execute("SELECT id,task,payload,interval FROM schedules WHERE enabled=1 AND due<=?",(now,)).fetchall()
+ for sid,task,payload,interval in due:
+  d.execute("INSERT INTO jobs(task,payload) VALUES (?,?)",(task,payload))
+  d.execute("UPDATE schedules SET due=? WHERE id=?",(now+interval,sid))
+ d.commit(); d.close(); time.sleep(2)
+'''
+    compose = """services:
+  api:
+    build: .
+    env_file: .env
+    ports: ["127.0.0.1:8080:8080"]
+    volumes: [client_data:/data]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  worker:
+    build: .
+    command: ["python","worker.py"]
+    env_file: .env
+    volumes: [client_data:/data]
+    restart: unless-stopped
+"""
+    if scheduled: compose += """  scheduler:
+    build: .
+    command: ["python","scheduler.py"]
+    env_file: .env
+    volumes: [client_data:/data]
+    restart: unless-stopped
+"""
+    compose += "volumes:\n  client_data:\n"
+    files = {
+      "app.py":app,"worker.py":worker,
+      "tasks.py":'def handle(task_name, payload):\n    raise NotImplementedError(f"No client handler implemented for: {task_name}")\n',
+      "requirements.txt":"",
+      ".env.example":"CLIENT_API_TOKEN=replace-with-a-long-random-client-secret\nCLIENT_DATABASE_PATH=/data/client.sqlite3\n",
+      ".dockerignore":".env\n.git\n__pycache__\n*.pyc\n",
+      "Dockerfile":"FROM python:3.12-slim\nENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1\nWORKDIR /app\nCOPY . .\nRUN useradd --system --uid 10001 clientapp && mkdir -p /data && chown -R clientapp:clientapp /app /data\nUSER clientapp\nEXPOSE 8080\nCMD [\"python\",\"app.py\"]\n",
+      "docker-compose.yml":compose,
+      "README.md":f"""# Client runtime {namespace}
+
+Independent client-owned runtime scaffold. It has its own API, persistent SQLite
+volume, background worker, and {"recurring scheduler" if scheduled else "no scheduler"}.
+It does not import or require Auto Engine.
+
+This is NOT a finished client product. tasks.py intentionally raises
+NotImplementedError until the client's actual business handlers are implemented.
+Unimplemented jobs are marked failed, never reported as successful.
+
+Copy .env.example to .env and set a unique long random CLIENT_API_TOKEN.
+Never reuse Auto Engine credentials or commit .env. Run docker compose up --build -d.
+The API binds to localhost. Public exposure requires TLS, reviewed authentication
+and authorization, rate limiting, monitoring, backups and tested restores.
+
+No hosting has been provisioned and no independent deployment test has run.
+"""
+    }
+    if scheduled: files["scheduler.py"]=scheduler
+    return {"schema_version":"1.0","project_namespace":namespace,
+      "package_status":"generated_scaffold","production_ready":False,
+      "auto_engine_runtime_dependency":False,"files":files,
+      "limitations":["Business task handlers are not implemented.","No hosting resources provisioned.","Authentication, TLS, monitoring and restore drills require review.","Independent deployment and acceptance tests have not run."]}
