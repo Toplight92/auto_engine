@@ -150,6 +150,8 @@ class Orchestrator:
         """Register a project as the active project."""
 
         self.state.set_project(project)
+        self.client_copilot.record_stage_update(project)
+        self.project_memory.save_project(project)
         self.state.set_action("project_initialized")
 
         return PipelineResult(
@@ -199,6 +201,7 @@ class Orchestrator:
             )
 
         project.current_stage = stage
+        self.client_copilot.record_stage_update(project)
         self.state.set_action(f"stage_changed:{stage}")
         self.project_memory.save_project(project)
 
