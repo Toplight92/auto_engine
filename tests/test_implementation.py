@@ -24,17 +24,21 @@ class ImplementationEngineTests(unittest.TestCase):
         self.assertEqual(result["execution_mode"], "reference")
         self.assertEqual(result["backend"], "local_reference")
 
-    def test_reference_crm_execution_is_marked_simulated(self):
+    def test_crm_without_provider_credentials_is_not_simulated(self):
+        from unittest.mock import patch
         from app.tools.implementations.foundational import execute_crm
 
-        result = execute_crm(
-            operation="create_contact",
-            execution_context={"project_id": "project-1"},
-        )
+        with patch.dict("os.environ", {"AUTO_ENGINE_HUBSPOT_ACCESS_TOKEN": ""}):
+            result = execute_crm(
+                operation="create_contact",
+                properties={"email": "client@example.com"},
+                execution_context={"project_id": "project-1"},
+            )
 
-        self.assertEqual(result["status"], "simulated")
-        self.assertEqual(result["execution_mode"], "reference")
-        self.assertEqual(result["backend"], "local_reference")
+        self.assertFalse(result["success"])
+        self.assertEqual(result["status"], "provider_unconfigured")
+        self.assertEqual(result["provider"], "hubspot")
+        self.assertFalse(result["provider_contacted"])
 
     def test_unmapped_workflow_steps_are_not_executed_or_marked_successful(self):
         from app.tools.implementations.foundational import execute_workflow_engine
