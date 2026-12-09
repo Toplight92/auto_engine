@@ -1,93 +1,52 @@
-"""Tests for the safe scheduler implementation."""
-
-import unittest
-
-from app.tools.implementations.scheduler import execute_scheduler
-
+"""Tests for persistent scheduler storage and controlled execution."""
+import tempfile, time, unittest
+from datetime import datetime,timedelta,timezone
+from pathlib import Path
+from app.tools.executor import ToolExecutor
+from app.tools.registry import ToolDefinition,ToolRegistry
+from app.tools.implementations.scheduler import SQLiteScheduleStore,SchedulerService
 
 class SchedulerTests(unittest.TestCase):
-    """Verify deterministic local schedule management."""
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.registry=ToolRegistry(); self.executor=ToolExecutor(registry=self.registry)
+        self.registry.register(ToolDefinition(name="report",description="Local report",category="test",metadata={"production_ready":"true"}))
+        self.calls=[]; self.executor.register_implementation("report",lambda value:self.calls.append(value) or {"success":True,"status":"completed"})
+        self.path=Path(self.temp.name)/"jobs.sqlite3"; self.store=SQLiteScheduleStore(self.path); self.service=SchedulerService(self.executor,self.store)
+    def test_job_survives_store_restart(self):
+        due=(datetime.now(timezone.utc)+timedelta(minutes=5)).isoformat()
+        job=self.service.schedule("Report","report",{"value":1},"once",due)
+        self.assertEqual(SQLiteScheduleStore(self.path).list()[0]["schedule_id"],job["schedule_id"])
+    def test_due_recurring_job_executes_and_reschedules(self):
+        self.service.schedule("Repeat","report",{"value":7},"recurring",interval_seconds=60)
+        result=self.service.run_due()
+        self.assertEqual(result["processed_count"],1); self.assertEqual(self.calls,[7])
+        self.assertEqual(self.store.list()[0]["status"],"scheduled")
+    def test_one_time_job_executes_and_completes(self):
+        due=(datetime.now(timezone.utc)+timedelta(seconds=1)).isoformat()
+        job=self.service.schedule("Once","report",{"value":4},"once",due); time.sleep(1.05); self.service.run_due()
+        found=next(x for x in self.store.list() if x["schedule_id"]==job["schedule_id"])
+        self.assertEqual(found["status"],"completed"); self.assertEqual(self.calls,[4])
+    def test_cancel_pending_job(self):
+        due=(datetime.now(timezone.utc)+timedelta(minutes=1)).isoformat()
+        job=self.service.schedule("Cancel","report",{},"once",due)
+        self.assertEqual(self.store.cancel(job["schedule_id"])["status"],"cancelled")
+    def test_unregistered_or_unready_target_rejected(self):
+        with self.assertRaises(ValueError): self.service.schedule("Bad","missing",{},"recurring",interval_seconds=60)
+    def test_recursive_scheduler_target_rejected(self):
+        with self.assertRaises(ValueError): self.service.schedule("Loop","scheduler",{},"recurring",interval_seconds=60)
+    def test_credentials_and_approval_payloads_rejected(self):
+        for key in ("token","password","approval","connection_factory","execution_context"):
+            with self.subTest(key=key),self.assertRaises(ValueError):
+                self.service.schedule("Bad","report",{key:"secret"},"recurring",interval_seconds=60)
+    def test_approval_gated_target_does_not_execute(self):
+        self.registry.get("report").requires_approval=True; called=[]
+        self.executor.register_implementation("report",lambda:called.append(True),replace=True)
+        self.service.schedule("Gated","report",{},"recurring",interval_seconds=60)
+        self.service.run_due(); self.assertEqual(called,[])
+    def test_naive_timestamp_rejected(self):
+        with self.assertRaises(ValueError): self.service.schedule("Bad","report",{},"once","2026-12-10T09:00:00")
+    def test_short_interval_rejected(self):
+        with self.assertRaises(ValueError): self.service.schedule("Fast","report",{},"recurring",interval_seconds=5)
 
-    def test_schedule_once(self):
-        result = execute_scheduler(
-            operation="schedule_once",
-            task="Generate daily report",
-            run_at="2026-09-12T09:00:00Z",
-        )
-
-        self.assertTrue(result["success"])
-        self.assertEqual(result["status"], "scheduled")
-        self.assertEqual(result["schedule_type"], "once")
-        self.assertFalse(result["executed"])
-
-    def test_schedule_recurring(self):
-        result = execute_scheduler(
-            operation="schedule_recurring",
-            task="Check incoming work",
-            interval_seconds=3600,
-        )
-
-        self.assertTrue(result["success"])
-        self.assertEqual(result["schedule_type"], "recurring")
-        self.assertEqual(result["interval_seconds"], 3600)
-        self.assertFalse(result["executed"])
-
-    def test_schedule_recurring_with_start_time(self):
-        result = execute_scheduler(
-            operation="schedule_recurring",
-            task="Run workflow",
-            interval_seconds=900,
-            start_at="2026-09-12T10:00:00Z",
-        )
-
-        self.assertTrue(result["success"])
-        self.assertEqual(
-            result["start_at"],
-            "2026-09-12T10:00:00Z",
-        )
-
-    def test_cancel_schedule(self):
-        result = execute_scheduler(
-            operation="cancel",
-            schedule_id="schedule-123",
-        )
-
-        self.assertTrue(result["success"])
-        self.assertEqual(result["status"], "cancelled")
-        self.assertFalse(result["executed"])
-
-    def test_schedule_requires_task(self):
-        result = execute_scheduler(
-            operation="schedule_once",
-            run_at="2026-09-12T09:00:00Z",
-        )
-
-        self.assertFalse(result["success"])
-        self.assertIn("task", result["error"])
-
-    def test_invalid_timestamp_is_rejected(self):
-        with self.assertRaises(ValueError):
-            execute_scheduler(
-                operation="schedule_once",
-                task="Run task",
-                run_at="not-a-timestamp",
-            )
-
-    def test_invalid_interval_is_rejected(self):
-        with self.assertRaises(ValueError):
-            execute_scheduler(
-                operation="schedule_recurring",
-                task="Run task",
-                interval_seconds=0,
-            )
-
-    def test_unsupported_operation_is_rejected(self):
-        with self.assertRaises(ValueError):
-            execute_scheduler(
-                operation="execute_python",
-                task="unsafe",
-            )
-
-
-if __name__ == "__main__":
-    unittest.main()
+if __name__=="__main__": unittest.main()

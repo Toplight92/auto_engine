@@ -107,11 +107,12 @@ FOUNDATIONAL_TOOLS = [
     ),
     ToolDefinition(
         name="scheduler",
-        description="Schedule delayed, recurring, and time-based automation tasks.",
+        description="Persist and execute delayed or recurring registered-tool actions through the controlled executor.",
         category="automation",
         capabilities=["scheduling"],
         protected=True,
-        metadata={"execution_status":"simulated","backend":"local_reference","production_ready":"false"},
+        metadata={"execution_status":"local_native","backend":"sqlite_persistent_worker","production_ready":"true"},
+        requires_approval=True,
     ),
     ToolDefinition(
         name="authentication",
