@@ -65,7 +65,7 @@ class SQLiteScheduleStore:
         limit=max(1,min(int(limit),500))
         with self.lock, self.connect() as db:
             rows=db.execute("SELECT * FROM jobs"+(" WHERE status=?" if status else "")+" ORDER BY created DESC LIMIT ?",((status,limit) if status else (limit,))).fetchall()
-        return [{"schedule_id":r["id"],"task":r["task"],"tool_name":r["tool"],"schedule_type":r["kind],"interval_seconds":r["interval"],"next_run_at":r["due"],"status":r["status"],"attempts":r["attempts"],"last_error":r["error"],"last_result":json.loads(r["result"]) if r["result"] else None} for r in rows]
+        return [{"schedule_id":r["id"],"task":r["task"],"tool_name":r["tool"],"schedule_type":r["kind"],"interval_seconds":r["interval"],"next_run_at":r["due"],"status":r["status"],"attempts":r["attempts"],"last_error":r["error"],"last_result":json.loads(r["result"]) if r["result"] else None} for r in rows]
     def claim(self):
         now=_utc().isoformat()
         with self.lock, self.connect() as db:
