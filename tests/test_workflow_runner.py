@@ -38,6 +38,31 @@ class WorkflowRunnerTests(unittest.TestCase):
             requires_human_approval=approval,
         )
 
+    def test_workflow_designer_binds_only_planned_tools_and_arguments(self):
+        from app.agents.workflow_engineer import WorkflowDefinition, WorkflowEngineerAgent
+        from app.core.execution_plan import ExecutionPlan, ToolExecutionStep
+        workflow = WorkflowDefinition(name="test", trigger="start")
+        plan = ExecutionPlan(steps=[
+            ToolExecutionStep(tool_name="email", arguments={"subject": "hello"}, requires_approval=True),
+            ToolExecutionStep(tool_name="workflow_engine", arguments={"workflow": "nested"}),
+        ])
+        mapped = WorkflowEngineerAgent().bind_execution_plan(workflow, plan)
+        actions = [step for step in mapped.steps if step.step_type == "tool_action"]
+        self.assertEqual(len(actions), 1)
+        self.assertEqual(actions[0].tool_name, "email")
+        self.assertEqual(actions[0].arguments["subject"], "hello")
+        self.assertTrue(actions[0].requires_human_approval)
+
+    def test_workflow_runner_blocks_unmapped_plan_before_side_effects(self):
+        calls = []
+        self.executor.register_implementation("local_task", lambda **kw: calls.append(True))
+        workflow = self.workflow(self.step("one", "local_task"))
+        workflow.unmapped_tools = ["capability:missing_provider"]
+        result = self.runner.run(workflow, dry_run=False)
+        self.assertFalse(result.success)
+        self.assertEqual(result.status, "PENDING")
+        self.assertEqual(calls, [])
+
     def test_dry_run_does_not_call_tool(self):
         calls = []
         self.executor.register_implementation("local_task", lambda **kw: calls.append(kw) or {"success": True})

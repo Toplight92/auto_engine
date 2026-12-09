@@ -260,6 +260,7 @@ class Orchestrator:
         request: ClientRequest,
         *,
         existing_project: Optional[Project] = None,
+        workflow_approvals: Optional[Dict[str, Any]] = None,
     ) -> PipelineResult:
         """Run the current planning and engineering pipeline.
 
@@ -623,6 +624,7 @@ class Orchestrator:
                     "workflow_engine": {
                         "operation": "execute",
                         "workflow": workflow,
+                        "approvals": workflow_approvals or {},
                         "execution_context": execution_context,
                     },
                 }
@@ -647,6 +649,29 @@ class Orchestrator:
                     tool_selection=execution_tool_selection,
                     tool_arguments=tool_arguments,
                 )
+                workflow_execution_plan = execution_plan
+                workflow = self.workflow_agent.bind_execution_plan(workflow, workflow_execution_plan)
+                execution_context["workflow"] = workflow
+                tool_arguments["workflow_engine"]["workflow"] = workflow
+
+                workflow_controller = next(
+                    (tool for tool in execution_tool_selection.selected_tools if tool.name == "workflow_engine"),
+                    None,
+                )
+                if workflow_controller is not None:
+                    execution_tool_selection = ToolSelectionResult(
+                        required_capabilities=list(execution_tool_selection.required_capabilities),
+                        selected_tools=[workflow_controller],
+                        missing_capabilities=list(execution_tool_selection.missing_capabilities),
+                        approval_required_tools=[],
+                        simulated_tools=list(execution_tool_selection.simulated_tools),
+                        production_missing_capabilities=list(execution_tool_selection.production_missing_capabilities),
+                    )
+                    execution_plan = self.execution_planner.plan(
+                        project=project,
+                        tool_selection=execution_tool_selection,
+                        tool_arguments=tool_arguments,
+                    )
 
                 implementation = self.implementation_engine.implement(
                     project=project,
@@ -859,6 +884,7 @@ class Orchestrator:
                     "capability_audit": capability_audit,
                     "tool_selection": tool_selection,
                     "execution_plan": execution_plan,
+                    "workflow_execution_plan": workflow_execution_plan,
                     "implementation": implementation,
                     "llm_reasoning": llm_reasoning,
                     "upgrade_plans": upgrade_plans,

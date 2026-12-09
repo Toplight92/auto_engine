@@ -35,6 +35,7 @@ class WorkflowDefinition:
     exception_handling: List[str] = field(default_factory=list)
     completion_condition: str = ""
     logging_requirements: List[str] = field(default_factory=list)
+    unmapped_tools: List[str] = field(default_factory=list)
 
 
 class WorkflowEngineerAgent:
@@ -44,6 +45,34 @@ class WorkflowEngineerAgent:
 
     def __init__(self, state: Optional[EngineState] = None) -> None:
         self.state = state or engine_state
+
+    def bind_execution_plan(self, workflow: WorkflowDefinition, execution_plan: Any) -> WorkflowDefinition:
+        """Append explicit tool actions from a validated execution plan."""
+        mapped_steps: List[WorkflowStep] = []
+        previous: Optional[str] = None
+        unmapped = list(getattr(execution_plan, "missing_tools", []) or [])
+        for planned in list(getattr(execution_plan, "steps", []) or []):
+            tool_name = getattr(planned, "tool_name", None)
+            if not isinstance(tool_name, str) or not tool_name.strip():
+                unmapped.append("execution_plan_step_without_tool_name")
+                continue
+            if tool_name == "workflow_engine":
+                continue
+            step_name = f"Execute {tool_name}"
+            mapped_steps.append(WorkflowStep(
+                name=step_name,
+                action=getattr(planned, "description", "") or f"Execute registered tool {tool_name}.",
+                step_type="tool_action",
+                requires_human_approval=bool(getattr(planned, "requires_approval", False)),
+                on_error="Stop dependent actions and escalate the failure.",
+                tool_name=tool_name,
+                arguments=dict(getattr(planned, "arguments", {}) or {}),
+                depends_on=[previous] if previous else [],
+            ))
+            previous = step_name
+        workflow.steps.extend(mapped_steps)
+        workflow.unmapped_tools = list(dict.fromkeys(unmapped))
+        return workflow
 
     def design(
         self,

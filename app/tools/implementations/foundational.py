@@ -63,6 +63,7 @@ def execute_workflow_engine(*, _executor: Any = None, **kwargs: Any) -> Dict[str
     )
     payload = result.to_dict()
     payload.update({
+        "success": result.success,
         "operation": "workflow_execution",
         "execution_mode": "controlled_local",
         "provider_contacted": False,

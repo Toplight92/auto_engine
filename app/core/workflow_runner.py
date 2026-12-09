@@ -50,6 +50,14 @@ class WorkflowRunner:
         approvals = approvals or {}
         name = str(getattr(workflow, "name", "Unnamed workflow"))
         steps = list(getattr(workflow, "steps", []) or [])
+        unmapped_tools = list(getattr(workflow, "unmapped_tools", []) or [])
+        if unmapped_tools:
+            return WorkflowRunResult(
+                success=False, status="PENDING", workflow_name=name,
+                dry_run=dry_run,
+                pending_steps=[f"unmapped:{item}" for item in unmapped_tools],
+                message="Workflow was not run because the execution plan contains unmapped tools or capabilities.",
+            )
         completed: list[str] = []
         pending: list[str] = []
         results: list[Dict[str, Any]] = []
