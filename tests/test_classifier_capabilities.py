@@ -74,6 +74,22 @@ class ClassifierCapabilityTests(unittest.TestCase):
         )
 
 
+    def test_workflow_controller_is_required_for_workflow_based_specialists(self):
+        classifier = ClassifierAgent()
+        cases = [
+            ("Build CRM automation for new leads and customer follow-up.", "crm_automation"),
+            ("Build a customer chatbot that automates follow-up messages.", "chatbot"),
+            ("Create document automation to process incoming client forms.", "document_automation"),
+            ("Build an autonomous AI agent to research and automate tasks.", "ai_agent"),
+        ]
+        for raw_request, expected_category in cases:
+            with self.subTest(category=expected_category):
+                classification = classifier.classify(
+                    ClientRequest(raw_request=raw_request)
+                )
+                self.assertIn(expected_category, classification.categories)
+                self.assertIn("workflow_engine", classification.required_capabilities)
+
     def test_graphic_design_requests_classify_correctly(self):
         """Graphic Design requests must map to the graphic_design capability."""
 
