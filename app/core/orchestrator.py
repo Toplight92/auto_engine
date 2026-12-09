@@ -686,6 +686,7 @@ class Orchestrator:
                     execution_context=execution_context,
                 )
 
+            execution_validation = None
             self.set_stage("qa")
 
             if "ui_ux_design" in classification.categories:
@@ -717,6 +718,21 @@ class Orchestrator:
                     workflow=workflow,
                     integration_plan=integration_plan,
                 )
+
+            if implementation is not None and any(
+                isinstance(item, dict)
+                and item.get("tool_name") == "workflow_engine"
+                for item in implementation.results
+            ):
+                execution_validation = self.qa_agent.validate_execution(
+                    workflow,
+                    implementation,
+                )
+                validation_project = self.state.get_project()
+                if validation_project is not None:
+                    validation_project.deployment_readiness[
+                        "execution_trace_validation"
+                    ] = execution_validation.passed
 
             self.set_stage("documentation")
 
@@ -894,6 +910,7 @@ class Orchestrator:
                     "llm_reasoning": llm_reasoning,
                     "upgrade_plans": upgrade_plans,
                     "qa_plan": qa_plan,
+                    "execution_validation": execution_validation,
                     "documentation": documentation,
                     "client_copilot": copilot_report,
                     "delivery": delivery_package,
@@ -929,6 +946,16 @@ class Orchestrator:
                     else True
                 )
             )
+            if implementation is not None and any(
+                isinstance(item, dict)
+                and item.get("tool_name") == "workflow_engine"
+                for item in implementation.results
+            ):
+                execution_completed = bool(
+                    execution_completed
+                    and execution_validation is not None
+                    and execution_validation.passed
+                )
 
             return PipelineResult(
                 success=execution_completed,
@@ -974,6 +1001,7 @@ class Orchestrator:
                     "integration_plan": integration_plan,
                     "llm_reasoning": llm_reasoning,
                     "qa_plan": qa_plan,
+                    "execution_validation": execution_validation,
                     "documentation": documentation,
                     "client_copilot": copilot_report,
                     "delivery": delivery_package,

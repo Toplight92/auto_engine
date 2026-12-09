@@ -988,6 +988,11 @@ class OrchestratorPipelineTests(unittest.TestCase):
             self.assertTrue(result.data["execution_completed"])
             self.assertTrue(result.data["implementation"].success)
             self.assertEqual(result.data["implementation"].status, "IMPLEMENTED")
+            self.assertTrue(result.data["execution_validation"].passed)
+            self.assertEqual(
+                result.data["execution_validation"].verified_steps,
+                ["Execute local_task"],
+            )
             self.assertEqual(calls, [result.project_id])
 
             workflow_actions = [
