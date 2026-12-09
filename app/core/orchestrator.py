@@ -579,6 +579,7 @@ class Orchestrator:
             integration_plan = None
             llm_reasoning = None
             execution_plan = None
+            workflow_execution_plan = None
             implementation = None
 
             if (
