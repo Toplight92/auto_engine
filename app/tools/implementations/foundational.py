@@ -17,6 +17,8 @@ def _project_context(kwargs: Dict[str, Any]) -> Dict[str, Any]:
 def execute_database(**kwargs: Any) -> Dict[str, Any]:
     """Delegate database operations to the scoped PostgreSQL adapter."""
     from app.tools.implementations.postgres_database import execute_postgres_database
+    # Connection factories are an internal test seam, never a client-supplied tool argument.
+    kwargs.pop("connection_factory", None)
     return execute_postgres_database(**kwargs)
 
 
@@ -75,6 +77,8 @@ def register_foundational_implementations(executor: Any) -> None:
         })
 
     def database_implementation(**kwargs: Any) -> Dict[str, Any]:
+        # Never permit a workflow/client argument to inject executable Python.
+        kwargs.pop("connection_factory", None)
         result = execute_postgres_database(**kwargs)
         if database_tool is not None:
             if result.get("status") == "verified":

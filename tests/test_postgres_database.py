@@ -121,10 +121,9 @@ class PostgresReadinessTests(unittest.TestCase):
             register_foundational_implementations(executor)
             tool = registry.get("database")
             self.assertEqual(tool.metadata["production_ready"], "false")
-            denied = executor.execute(
-                "database", operation="test_connection",
-                connection_factory=lambda: FakeConnection(),
-            )
+            with patch("app.tools.implementations.postgres_database._connection_factory",
+                       side_effect=lambda: FakeConnection()):
+                denied = executor.execute("database", operation="test_connection")
             self.assertFalse(denied.success)
             self.assertTrue(denied.requires_approval)
             self.assertEqual(tool.metadata["production_ready"], "false")
@@ -134,11 +133,11 @@ class PostgresReadinessTests(unittest.TestCase):
                 approved_by="integration-admin",
                 reason="Verify configured PostgreSQL provider",
             )
-            verified = executor.execute(
-                "database", approval=approval,
-                operation="test_connection",
-                connection_factory=lambda: FakeConnection(),
-            )
+            with patch("app.tools.implementations.postgres_database._connection_factory",
+                       side_effect=lambda: FakeConnection()):
+                verified = executor.execute(
+                    "database", approval=approval, operation="test_connection",
+                )
             self.assertTrue(verified.success)
             self.assertEqual(verified.output["status"], "verified")
             self.assertEqual(tool.metadata["execution_status"], "provider_verified")
