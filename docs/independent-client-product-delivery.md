@@ -1,0 +1,80 @@
+# Independent Client Product Delivery Contract
+
+## The builder-and-handover principle
+
+Auto Engine is the engineering contractor. The client commissions a result; Auto Engine designs, builds, verifies, packages or deploys it, hands it over, and returns to its engineering workspace. The client must be able to use and operate the delivered result without Auto Engine running, remaining connected, or supplying a background service.
+
+**Auto Engine builds the product. The client owns and operates the delivered product. Auto Engine remains available to build the next client's product.**
+
+The delivered product is not a remote feature of Auto Engine. It is a separate client-owned deliverable with its own files or source, runtime, data, configuration, integrations, credentials, hosting, scheduled work, monitoring, and backups as applicable.
+
+## What Auto Engine may deliver
+
+The delivery form is selected from the actual requirements, not forced into one application shape.
+
+- **Data analytics:** cleaned datasets, SQL analysis, reproducible analysis scripts, spreadsheets, reports, KPI packs, visual dashboards, or a hosted analytics application.
+- **Web and software products:** websites, web applications, dashboards, portals, APIs, internal tools, mobile-ready experiences, and their deployment assets.
+- **Automation and integrations:** standalone workflows, scheduled jobs, business process automation, API integrations, CRM-connected workflows, notifications, and operational handover instructions.
+- **Prompt and AI engineering:** tested prompt libraries, structured prompt workflows, evaluation sets, agent configurations, and deployable AI-enabled tools where the required model/provider access is available.
+- **Design and creative work:** graphics, brand assets, UI/UX files, design systems, interior concepts, floor plans, renderings, specifications, bills of materials, and presentation packages where supported tools and inputs are available.
+- **Knowledge and business deliverables:** research, documentation, operating procedures, decision reports, and other requested files.
+
+A deliverable may be a file package, a source-code repository, a hosted product, a client-operated workflow, or a combination. A design image or report is handed over as an artifact; a web application or automation is handed over with its independent runtime and operating instructions.
+
+## Required engineering lifecycle
+
+1. **Commission and intake** — capture the client's goal, users, constraints, acceptance criteria, budget/hosting limits, data, integrations, and preferred delivery form.
+2. **Scope and capability assessment** — break the request into work packages; identify the specialist agents, tools, provider access, and external services required. Distinguish verified capabilities from simulated, unavailable, or credential-blocked ones.
+3. **Capability acquisition when needed** — research missing capabilities, implement or configure them through the controlled upgrade process, test them in isolation, and obtain required human approvals. Never present a planned capability as an available one.
+4. **Design and build** — produce the actual client-specific deliverables, not just a generic scaffold. Keep client data, secrets, files, and project state separated from other clients.
+5. **Independent quality assurance** — test against the agreed acceptance criteria. Verify functionality, data correctness, usability, security, deployment, and recovery as relevant. Failed checks block handover or are clearly recorded as accepted limitations.
+6. **Package or deploy** — provide the files/repository or deploy into an account/runtime controlled by the client. Provision separate storage, database, services, secrets, domains, scheduler, and monitoring when the product requires them.
+7. **Handover** — provide the deliverables, access/ownership transfer, setup and operating instructions, environment/configuration inventory, integration details, backup/restore instructions, known limitations, and acceptance evidence. Secrets must be transferred through an approved secret-sharing or account-invitation process, never embedded in source or ordinary reports.
+8. **Independence test** — stop or disconnect Auto Engine and verify that the client can still access and operate the product, including its APIs, dashboards, scheduled jobs, persistence, and essential integrations. If this test is not performed, the handover must say so and must not claim proven independence.
+9. **Close and return to engineering** — record the handover and version, close the build engagement, and release Auto Engine to accept another project.
+
+## Independence and ownership rules
+
+- No delivered product may require the Auto Engine process, its local database, its scheduler, its agent memory, or its credentials to remain running after handover.
+- Client runtime resources and secrets are provisioned per client and are not shared accidentally across projects.
+- Client data and artifacts are not mixed with another client's workspace.
+- A hosted product runs in the client's hosting/account where possible, or in a clearly identified separately managed hosting arrangement agreed with the client.
+- A file-only deliverable must be complete and usable in the format promised; it must not be described as a hosted or continuously running service.
+- Provider-dependent features work only after the client's provider account, authorization, and configuration are supplied and verified.
+- Human approval remains required for consequential external actions, purchases, account changes, public releases, and other configured approval gates.
+
+## Maintenance is a separate engagement
+
+After handover, Auto Engine does not continuously operate the client's product by default. If the client requests maintenance, Auto Engine receives an authorized maintenance request, obtains the current product version and relevant access, diagnoses the issue, prepares a scoped change, tests it, deploys or packages the update, verifies it, and hands it back. The client's independent runtime remains the source of truth. Maintenance access should be time-limited, least-privilege, logged, and revoked or rotated when the work is complete.
+
+## Delivery states (must not be conflated)
+
+- `planned`: requirements and intended solution recorded.
+- `building`: implementation is in progress.
+- `built`: client-specific artifacts exist.
+- `qa_passed`: agreed checks passed and evidence is recorded.
+- `packaged`: deliverables are assembled for handover.
+- `deployed`: the product has been deployed to the agreed target.
+- `handed_over`: ownership/access and operating materials have been transferred.
+- `independence_verified`: operation was tested while Auto Engine was stopped or disconnected.
+- `maintenance`: a separate authorized maintenance engagement is active.
+
+A generated scaffold is not a built product. A successful build is not a successful deployment. A deployment is not a handover. A handover is not proof of independence unless the independence test passes.
+
+## Implementation roadmap and acceptance gates
+
+This contract defines the target architecture; it does not claim every stage is already implemented. Build toward it in this order:
+
+1. **Delivery contract and state model:** represent work packages, artifacts, environments, owners, acceptance checks, deployment state, handover state, and maintenance history in project records.
+2. **Artifact production and export:** make every specialist agent return concrete, versioned artifacts with manifests, checksums, formats, and clear delivery instructions.
+3. **Deployment adapters:** implement explicit adapters for supported hosting/runtime targets; provision client-owned resources and never silently fall back to Auto Engine's own runtime.
+4. **Client runtime lifecycle:** create, configure, start, stop, inspect, update, back up, restore, and retire isolated client runtimes.
+5. **Handover bundle:** generate a client-facing package with artifacts, access transfer steps, operations guide, environment inventory, backup/recovery guide, limitations, and QA evidence.
+6. **Independence verification:** run automated acceptance tests after Auto Engine is stopped/disconnected; include API/UI checks, background jobs, scheduled work, persistence, restart, and backup restoration where applicable.
+7. **Maintenance workflow:** accept a new authorized request against a handed-over version, apply a controlled change, run regression tests, and return the updated product.
+
+The first real end-to-end demonstration must build one representative client product, deploy it outside Auto Engine, hand it over, stop Auto Engine, and prove that the client product still works. Repeat this for materially different delivery types before making broad claims about all capability groups.
+
+## Current implementation status
+
+The repository already has project orchestration, specialist agents, capability readiness checks, analytics and workflow components, a client runtime manifest, and a generated standalone runtime scaffold. The scaffold's business task handler is intentionally unimplemented and its generator is not proof of a deployed client product. Deployment provisioning, full artifact handover, client ownership transfer, and end-to-end independence verification remain future implementation and test work. Capability availability must continue to be assessed per request and per provider configuration.

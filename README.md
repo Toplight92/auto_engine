@@ -13,6 +13,10 @@ Auto Engine is a local-first, provider-neutral AI Automation Engineer designed t
 - Require human approval where appropriate.
 - Never claim an action or capability succeeded unless it has been verified.
 
+## Independent client delivery
+
+Auto Engine follows a builder-and-handover model: it builds a client-specific deliverable, verifies it, packages or deploys it independently, hands it over, and returns to engineering. The client product must not depend on Auto Engine staying online. Maintenance is a separate, authorized engagement. See [the independent client product delivery contract](docs/independent-client-product-delivery.md) for the lifecycle, ownership rules, delivery states, and implementation gates.
+
 ## AI architecture
 
 The primary development direction uses a locally hosted Qwen model through llama.cpp. The system is designed to remain provider-neutral rather than depending on a single AI vendor.
