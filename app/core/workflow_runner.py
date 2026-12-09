@@ -135,8 +135,11 @@ class WorkflowRunner:
                 or tool.requires_approval
             )
             approval = approvals.get(tool_name)
+            approval_validator = getattr(approval, "is_valid_for", None)
             if approval_required and (
-                approval is None or not approval.is_valid_for(tool_name)
+                approval is None
+                or not callable(approval_validator)
+                or not approval_validator(tool_name)
             ):
                 pending.append(step_name)
                 results.append({

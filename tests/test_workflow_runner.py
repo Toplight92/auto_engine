@@ -89,6 +89,39 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual(result.status, "PENDING")
         self.assertEqual(calls, [])
 
+    def test_workflow_controller_executes_mapped_tool_end_to_end(self):
+        from app.tools.implementations.foundational import execute_workflow_engine
+        calls = []
+        self.executor.register_implementation(
+            "local_task",
+            lambda value, **kw: calls.append(value) or {"success": True, "value": value},
+        )
+        workflow = self.workflow(self.step("prepare", "local_task", {"value": "client-data"}))
+        result = execute_workflow_engine(
+            _executor=self.executor,
+            workflow=workflow,
+            execution_context={"project_id": "project-42"},
+            dry_run=False,
+        )
+        self.assertTrue(result["success"])
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(calls, ["client-data"])
+        self.assertEqual(result["completed_steps"], ["prepare"])
+
+    def test_invalid_approval_object_is_rejected_safely(self):
+        calls = []
+        self.executor.register_implementation(
+            "approved_task", lambda **kw: calls.append(True) or {"success": True},
+        )
+        result = self.runner.run(
+            self.workflow(self.step("send", "approved_task")),
+            approvals={"approved_task": {"status": "approved"}},
+            dry_run=False,
+        )
+        self.assertFalse(result.success)
+        self.assertEqual(result.step_results[0]["status"], "approval_required")
+        self.assertEqual(calls, [])
+
     def test_valid_approval_allows_approved_tool(self):
         self.executor.register_implementation("approved_task", lambda **kw: {"success": True})
         approval = ToolApproval(
