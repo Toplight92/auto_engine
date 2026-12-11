@@ -822,6 +822,20 @@ class Orchestrator:
                 delivery_package = self.delivery_agent.prepare(
                     request=request,
                     project_id=project_id,
+                    artifact_evidence={
+                        "request": request,
+                        "requirements": assessment,
+                        "classification": classification,
+                        "architecture": architecture,
+                        "workflow": workflow,
+                        "integration_plan": integration_plan,
+                        "implementation": implementation,
+                        "execution_validation": execution_validation,
+                        "data_analysis_report": data_analysis_report,
+                        "design_artifacts": design_artifacts,
+                        "qa_plan": qa_plan,
+                        "documentation": documentation,
+                    },
                 )
 
             project = self.state.get_project()
