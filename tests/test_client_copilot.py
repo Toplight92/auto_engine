@@ -103,6 +103,30 @@ class ClientCopilotTests(unittest.TestCase):
             timeline[1]["expected_client_outcome"],
         )
 
+    def test_report_explains_recorded_components_and_business_value(self):
+        project = Project(
+            project_id="CUSTODIAN-8",
+            current_stage="implementation",
+            workflow={
+                "trigger": "New customer order",
+                "steps": [
+                    {"name": "Validate order", "action": "Check required fields"},
+                    {"name": "Notify team", "action": "Send order notification"},
+                ],
+            },
+            integrations=[
+                {"system": "CRM", "integration_type": "API"},
+                {"system": "Email", "integration_type": "SMTP"},
+            ],
+        )
+        report = self.copilot.generate_report(project)
+        details = " ".join(report.work_details)
+        self.assertIn("New customer order", details)
+        self.assertIn("Validate order", details)
+        self.assertIn("CRM", details)
+        self.assertIn("2 workflow step(s)", report.business_value_explanation)
+        self.assertIn("actual automation must", report.business_value_explanation)
+
     def test_prior_stages_are_not_reported_complete_without_recorded_evidence(self):
         project = Project(
             project_id="CUSTODIAN-7",
