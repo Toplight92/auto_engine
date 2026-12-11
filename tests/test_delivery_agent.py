@@ -30,7 +30,7 @@ class DeliveryAgentTests(unittest.TestCase):
         )
         self.assertEqual(
             package.completed_artifacts,
-            ["documentation", "requirements", "request"],
+            ["documentation", "request", "requirements"],
         )
 
     def test_checklist_items_are_not_reported_as_completed_artifacts(self):
