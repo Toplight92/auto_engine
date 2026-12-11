@@ -46,6 +46,8 @@ class DeploymentResult:
     deployment_id: Optional[str] = None
     rollback_deployment_id: Optional[str] = None
     triggered_at: Optional[str] = None
+    provider_status: Optional[str] = None
+    health_verified: Optional[bool] = None
 
 
 class DeploymentExecutor:
@@ -62,6 +64,59 @@ class DeploymentExecutor:
         self.state = state or engine_state
         self.dry_run = dry_run
         self.railway_adapter = railway_adapter
+
+    def verify_deployment(self, result: DeploymentResult) -> DeploymentResult:
+        """Read back Railway status without treating a trigger as a healthy release."""
+
+        if (
+            result.provider != "railway"
+            or result.status != "DEPLOYMENT_TRIGGERED"
+            or not result.deployment_id
+            or self.railway_adapter is None
+        ):
+            return result
+        try:
+            provider_status = self.railway_adapter.get_deployment_status(
+                result.deployment_id
+            )
+        except Exception:
+            result.success = False
+            result.status = "VERIFICATION_UNAVAILABLE"
+            result.health_verified = False
+            result.error = "Railway deployment status could not be verified."
+            result.message = "The deployment was triggered, but its current provider status could not be verified."
+            return result
+
+        result.provider_status = provider_status.status
+        result.health_verified = provider_status.healthy
+        if provider_status.healthy:
+            result.success = True
+            result.status = "DEPLOYMENT_HEALTHY"
+            result.message = "Railway reports the deployment as successful. Client acceptance, handover, and independence are still separate gates."
+            step_status = "passed"
+            details = "Railway reports SUCCESS for the triggered deployment."
+        elif provider_status.failed:
+            result.success = False
+            result.status = "DEPLOYMENT_FAILED"
+            result.error = f"Railway deployment reached {provider_status.status}."
+            result.message = "Railway reports that the deployment failed or crashed. Handover is blocked."
+            step_status = "failed"
+            details = f"Railway reports {provider_status.status}."
+        else:
+            result.success = False
+            result.status = "DEPLOYMENT_PENDING"
+            result.message = f"Railway deployment is still in state {provider_status.status}. Health is not yet verified."
+            step_status = "pending"
+            details = f"Railway reports {provider_status.status}; check again later."
+        result.steps.append(
+            DeploymentStep(
+                step_id="RAILWAY-VERIFY-001",
+                name="Verify Railway deployment status",
+                status=step_status,
+                details=details,
+            )
+        )
+        return result
 
     def execute(
         self,
