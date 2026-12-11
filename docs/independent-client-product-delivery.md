@@ -77,4 +77,17 @@ The first real end-to-end demonstration must build one representative client pro
 
 ## Current implementation status
 
-The repository already has project orchestration, specialist agents, capability readiness checks, analytics and workflow components, a client runtime manifest, and a generated standalone runtime scaffold. The scaffold's business task handler is intentionally unimplemented and its generator is not proof of a deployed client product. Deployment provisioning, full artifact handover, client ownership transfer, and end-to-end independence verification remain future implementation and test work. Capability availability must continue to be assessed per request and per provider configuration.
+The repository has project orchestration, specialist agents, capability readiness checks, analytics and workflow components, a client runtime manifest, and a generated standalone runtime scaffold.
+
+The first artifact-export foundation is now implemented:
+
+- The orchestrator collects actual structured outputs from the general, UI/UX, digital-marketing, and interior-design delivery paths.
+- Exported outputs are written into a new, timestamped project delivery directory; existing delivery directories are not intentionally overwritten.
+- A manifest records each exported file's name, byte size, and SHA-256 checksum.
+- Recognized credential/secret fields are redacted during JSON serialization.
+- The export location and file list are recorded in the pipeline result and delivery package.
+- Delivery artifact lists are based on supplied outputs rather than checklist items.
+
+This is an initial structured JSON export, not yet a complete multi-format artifact system. It does not yet package binary design assets, native Figma/CAD project files, spreadsheet workbooks, or a source-code repository unless those are separately produced and supported by a future exporter. A successful export proves only that the listed files were written; it does not prove client acceptance, deployment, ownership transfer, or independent operation.
+
+The generated runtime scaffold's business task handler is intentionally unimplemented and its generator is not proof of a deployed client product. Client-owned deployment provisioning, complete multi-format handover, ownership transfer, and end-to-end independence verification remain future implementation and test work. Capability availability must continue to be assessed per request and per provider configuration.
