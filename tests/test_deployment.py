@@ -4,6 +4,7 @@ import unittest
 from app.core.deployment import DeploymentExecutor
 from app.core.deployment_authorization import DeploymentAuthorizationResult
 from app.core.deployment_target import DeploymentTarget
+from app.core.railway_deployment import DeploymentExecutionApproval, RailwayDeploymentResult
 from app.core.models import Project
 from app.core.state import EngineState
 
@@ -35,6 +36,8 @@ class DeploymentExecutorTests(unittest.TestCase):
             "owner_account_id": "client-account",
             "client_controlled": True,
             "control_verified": True,
+            "provider_project_id": "railway-project-1",
+            "environment_id": "railway-env-1",
         }
         values.update(overrides)
         return DeploymentTarget(**values)
@@ -100,6 +103,79 @@ class DeploymentExecutorTests(unittest.TestCase):
         self.assertEqual(result.status, "DISABLED")
         self.assertEqual(result.mode, "production")
         self.assertEqual(result.steps, [])
+
+    def test_railway_production_dispatch_requires_exact_execution_approval(self):
+        class FakeAdapter:
+            def __init__(self):
+                self.calls = []
+
+            def deploy(self, **kwargs):
+                self.calls.append(kwargs)
+                return RailwayDeploymentResult(
+                    status="DEPLOYMENT_TRIGGERED",
+                    success=True,
+                    project_id="railway-project-1",
+                    service_id="app-123",
+                    environment_id="railway-env-1",
+                    message="Trigger accepted; health is not verified.",
+                    deployment_id="deployment-789",
+                    rollback_deployment_id="deployment-456",
+                    checks=["Client project and service preflight passed."],
+                    triggered_at="2026-12-11T12:00:00+00:00",
+                )
+
+        adapter = FakeAdapter()
+        executor = DeploymentExecutor(
+            state=self.state, dry_run=False, railway_adapter=adapter
+        )
+        approval = DeploymentExecutionApproval(
+            project_id="railway-project-1",
+            service_id="app-123",
+            environment_id="railway-env-1",
+            approved_by="Test Client",
+            approval_reference="approval-123",
+            approved_at="2026-12-11T11:00:00+00:00",
+            rollback_deployment_id="deployment-456",
+        )
+        result = executor.execute(
+            self.project,
+            self._authorization(True),
+            self._target(provider="railway"),
+            execution_approval=approval,
+        )
+        self.assertEqual(result.status, "DEPLOYMENT_TRIGGERED")
+        self.assertTrue(result.success)
+        self.assertEqual(result.deployment_id, "deployment-789")
+        self.assertEqual(result.rollback_deployment_id, "deployment-456")
+        self.assertEqual(result.provider_project_id, "railway-project-1")
+        self.assertEqual(len(adapter.calls), 1)
+        self.assertEqual(adapter.calls[0]["service_id"], "app-123")
+        self.assertEqual(adapter.calls[0]["environment_id"], "railway-env-1")
+
+    def test_railway_production_dispatch_without_adapter_is_blocked(self):
+        executor = DeploymentExecutor(state=self.state, dry_run=False)
+        result = executor.execute(
+            self.project,
+            self._authorization(True),
+            self._target(provider="railway"),
+        )
+        self.assertEqual(result.status, "DISABLED")
+        self.assertIsNone(result.deployment_id)
+
+    def test_railway_production_requires_provider_project_and_environment(self):
+        class FakeAdapter:
+            def deploy(self, **kwargs):
+                raise AssertionError("Adapter must not be called.")
+
+        executor = DeploymentExecutor(
+            state=self.state, dry_run=False, railway_adapter=FakeAdapter()
+        )
+        result = executor.execute(
+            self.project,
+            self._authorization(True),
+            self._target(provider="railway", environment_id=None),
+        )
+        self.assertEqual(result.status, "TARGET_REJECTED")
 
     def test_deployment_updates_engine_state(self):
         self.executor.execute(self.project, self._authorization(True))
