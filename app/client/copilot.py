@@ -153,7 +153,7 @@ class ClientCopilot:
         if stage == "capability_upgrade":
             pending_decisions.append("A capability gap must be resolved and re-audited before dependent work proceeds.")
 
-        completed = self._completed_stages(stage)
+        completed = self._completed_stages(project)
         next_steps = [
             action,
             "Review the evidence and unresolved items for this stage.",
@@ -302,15 +302,39 @@ class ClientCopilot:
             return "VERIFIED by a recorded passing test performed while Auto Engine was stopped or disconnected. Review the test evidence and tested product version."
         return "A test record exists, but independence is NOT VERIFIED: it must pass and explicitly prove Auto Engine was stopped or disconnected during the test."
 
-    def _completed_stages(self, current_stage: str) -> List[str]:
+    def _completed_stages(self, project: Project) -> List[str]:
+        """List prior stages only when the project record contains supporting evidence."""
         stages = (
             "intake", "requirements", "classification", "capability_upgrade",
             "architecture", "implementation", "qa", "documentation",
             "client_update", "delivery",
         )
+        current_stage = project.current_stage
         if current_stage not in stages:
             return []
-        return list(stages[:stages.index(current_stage)])
+
+        outputs = project.agent_outputs if isinstance(project.agent_outputs, dict) else {}
+        execution_validation = outputs.get("execution_validation")
+        qa_passed = self._read_value(execution_validation, "passed") is True
+        evidence = {
+            "intake": bool(project.description or project.title or outputs.get("request") or outputs.get("intake")),
+            "requirements": bool(project.requirements),
+            "classification": outputs.get("classification") is not None,
+            "capability_upgrade": any(
+                outputs.get(key) is not None
+                for key in ("capability_upgrade", "capability_upgrade_result", "capability_activation")
+            ),
+            "architecture": bool(project.architecture or outputs.get("architecture")),
+            "implementation": outputs.get("implementation") is not None,
+            "qa": qa_passed or outputs.get("qa_result") is not None,
+            "documentation": outputs.get("documentation") is not None,
+            "client_update": bool(project.client_updates or outputs.get("client_copilot")),
+            "delivery": outputs.get("delivery") is not None,
+        }
+        return [
+            stage for stage in stages[:stages.index(current_stage)]
+            if evidence.get(stage, False)
+        ]
 
     def _build_client_message(
         self,
