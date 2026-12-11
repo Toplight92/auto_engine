@@ -27,6 +27,8 @@ class DeliveryPackage:
     risks: List[str] = field(default_factory=list)
     production_ready: bool = False
     deployment_readiness: dict = field(default_factory=dict)
+    exported_files: List[str] = field(default_factory=list)
+    export_manifest: Optional[str] = None
 
 
 class DeliveryAgent:
