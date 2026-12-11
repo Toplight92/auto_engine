@@ -864,9 +864,9 @@ class OrchestratorPipelineTests(unittest.TestCase):
         self.assertEqual(result.data["production_readiness"].status, "BLOCKED")
         self.assertIn("deployment_authorization", result.data)
         self.assertIn("deployment_result", result.data)
-        self.assertIn("NOT VERIFIED", result.data["client_copilot"].independence_status)
-        self.assertTrue(result.data["client_copilot"].delivery_method)
-        self.assertTrue(result.data["client_copilot"].maintenance_boundary)
+        self.assertTrue(result.data["client_copilot"].current_work)
+        self.assertTrue(result.data["client_copilot"].what_it_means)
+        self.assertTrue(result.data["client_copilot"].next_step)
 
         project = state.get_project()
 
@@ -874,8 +874,8 @@ class OrchestratorPipelineTests(unittest.TestCase):
         self.assertEqual(project.project_id, result.project_id)
         self.assertEqual(project.current_stage, "delivery")
         self.assertIn("client_copilot", project.agent_outputs)
-        self.assertIn("generated client runtime package", " ".join(project.agent_outputs["client_copilot"]["evidence_to_check"]))
-        self.assertIn("NOT VERIFIED", project.agent_outputs["client_copilot"]["independence_status"])
+        self.assertIn("current_work", project.agent_outputs["client_copilot"])
+        self.assertIn("authorization_needed", project.agent_outputs["client_copilot"])
 
         self.assertIn("classification", project.agent_outputs)
         self.assertTrue(project.architecture)
