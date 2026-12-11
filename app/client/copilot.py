@@ -116,6 +116,8 @@ class CopilotReport:
     maintenance_boundary: str = ""
     deliverables_summary: str = ""
     client_usage_guidance: str = ""
+    work_details: List[str] = field(default_factory=list)
+    business_value_explanation: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -195,6 +197,8 @@ class ClientCopilot:
             ),
             deliverables_summary=self._deliverables_summary(project),
             client_usage_guidance=self._client_usage_guidance(project),
+            work_details=self._work_details(project),
+            business_value_explanation=self._business_value_explanation(project, stage),
         )
 
     def record_stage_update(self, project: Project) -> CopilotReport:
@@ -334,6 +338,69 @@ class ClientCopilot:
             summary += " A client-facing operating guide must still explain the actual access method, normal user actions, exception handling, and support route for the delivered product."
             return summary
         return "Client-specific usage instructions are not yet recorded. Before handover, document how the client accesses the product, the steps they perform, what outputs to expect, how errors are handled, and where to get support."
+
+    def _work_details(self, project: Project) -> List[str]:
+        """Describe only concrete components recorded in the current project."""
+        details: List[str] = []
+        architecture = project.architecture
+        components = self._read_value(architecture, "components") or []
+        for component in components:
+            name = self._read_value(component, "name") or self._read_value(component, "component")
+            purpose = self._read_value(component, "description") or self._read_value(component, "purpose")
+            if name:
+                details.append(f"Architecture component: {name}" + (f" — {purpose}" if purpose else ""))
+
+        workflow = project.workflow
+        trigger = self._read_value(workflow, "trigger")
+        if trigger:
+            details.append(f"Workflow trigger: {trigger}")
+        steps = self._read_value(workflow, "steps") or []
+        for index, step in enumerate(steps, start=1):
+            name = self._read_value(step, "name") or f"Step {index}"
+            action = self._read_value(step, "action") or self._read_value(step, "description")
+            details.append(f"Workflow step {index}: {name}" + (f" — {action}" if action else ""))
+
+        for integration in project.integrations or []:
+            system = self._read_value(integration, "system") or self._read_value(integration, "name")
+            kind = self._read_value(integration, "integration_type")
+            if system:
+                details.append(f"Planned integration: {system}" + (f" ({kind})" if kind else ""))
+
+        outputs = project.agent_outputs if isinstance(project.agent_outputs, dict) else {}
+        implementation = outputs.get("implementation")
+        results = self._read_value(implementation, "results") or []
+        for result in results:
+            tool = self._read_value(result, "tool_name")
+            status = self._read_value(result, "status")
+            if tool:
+                details.append(f"Implementation record: {tool}" + (f" — {status}" if status else ""))
+        if not details:
+            details.append("No component-level architecture, workflow, integration, or implementation details are recorded yet. The Custodian should not infer what has been built.")
+        return details
+
+    def _business_value_explanation(self, project: Project, stage: str) -> str:
+        workflow = project.workflow
+        steps = self._read_value(workflow, "steps") or []
+        integrations = project.integrations or []
+        if steps and integrations:
+            return (
+                f"The recorded design contains {len(steps)} workflow step(s) and "
+                f"{len(integrations)} planned integration(s). The intended business benefit is "
+                "to move information between the client's systems and carry out the agreed steps "
+                "with less manual handling. This is the design intent; actual automation must "
+                "still be confirmed by successful execution and QA evidence."
+            )
+        if steps:
+            return (
+                f"The recorded workflow contains {len(steps)} step(s). It is intended to make "
+                "the client's agreed process more consistent and reduce repetitive manual work. "
+                "Do not claim time savings or successful automation until execution is verified."
+            )
+        return (
+            "The business benefit must be tied to the client's confirmed requirements. "
+            "The current project record does not yet contain enough workflow detail to explain "
+            "a specific operational benefit without making assumptions."
+        )
 
     def _completed_stages(self, project: Project) -> List[str]:
         """List prior stages only when the project record contains supporting evidence."""
