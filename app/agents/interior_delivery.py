@@ -21,6 +21,8 @@ class InteriorDesignDeliveryPackage:
     outstanding_items: List[str] = field(default_factory=list)
     risks: List[str] = field(default_factory=list)
     intent_outputs: Dict[str, List[str]] = field(default_factory=dict)
+    exported_files: List[str] = field(default_factory=list)
+    export_manifest: str | None = None
 
 
 class InteriorDesignDeliveryAgent:
@@ -45,13 +47,15 @@ class InteriorDesignDeliveryAgent:
         )
 
         completed_artifacts = [
-            "request",
-            "requirements",
-            "classification",
-            "architecture",
-            "interior_design_specification",
-            "interior_design_qa",
-            "interior_design_documentation",
+            name
+            for name, value in {
+                "request": request,
+                "classification": classification,
+                "interior_design_specification": specification,
+                "interior_design_qa": qa_plan,
+                "interior_design_documentation": documentation,
+            }.items()
+            if value is not None
         ]
 
         design_handoff_items = [
