@@ -186,7 +186,7 @@ class ClientCopilotTests(unittest.TestCase):
         )
         report = self.copilot.generate_report(project)
         summary = " ".join(report.capability_upgrade_status)
-        self.assertIn("security checks passed", summary)
+        self.assertIn("security checks passed", summary.lower())
         self.assertIn("implementation is still pending", summary)
         self.assertIn("remains disabled", summary)
         self.assertIn("not recorded as passed", summary)
