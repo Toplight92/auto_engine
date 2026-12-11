@@ -1,7 +1,7 @@
 """Safe deployment executor for the Auto Engine pipeline.
 
-This module currently supports DRY-RUN deployment only.
-It performs no real production deployment actions.
+Dry-run remains the default. Production dispatch is opt-in through an
+injected provider adapter and an exact, project-scoped execution approval.
 """
 from __future__ import annotations
 
