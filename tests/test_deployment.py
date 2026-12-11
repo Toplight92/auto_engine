@@ -152,6 +152,83 @@ class DeploymentExecutorTests(unittest.TestCase):
         self.assertEqual(adapter.calls[0]["service_id"], "app-123")
         self.assertEqual(adapter.calls[0]["environment_id"], "railway-env-1")
 
+    def test_railway_deployment_is_not_success_until_provider_reports_success(self):
+        class FakeAdapter:
+            def deploy(self, **kwargs):
+                return RailwayDeploymentResult(
+                    status="DEPLOYMENT_TRIGGERED",
+                    success=True,
+                    project_id="railway-project-1",
+                    service_id="app-123",
+                    environment_id="railway-env-1",
+                    message="Trigger accepted.",
+                    deployment_id="deployment-789",
+                )
+
+            def get_deployment_status(self, deployment_id):
+                from app.core.railway_deployment import RailwayDeploymentStatus
+                return RailwayDeploymentStatus(deployment_id, "BUILDING")
+
+        executor = DeploymentExecutor(
+            state=self.state, dry_run=False, railway_adapter=FakeAdapter()
+        )
+        approval = DeploymentExecutionApproval(
+            project_id="railway-project-1",
+            service_id="app-123",
+            environment_id="railway-env-1",
+            approved_by="Test Client",
+            approval_reference="approval-123",
+            approved_at="2026-12-11T11:00:00+00:00",
+            rollback_deployment_id="deployment-456",
+        )
+        triggered = executor.execute(
+            self.project, self._authorization(True),
+            self._target(provider="railway"), execution_approval=approval,
+        )
+        verified = executor.verify_deployment(triggered)
+        self.assertEqual(verified.status, "DEPLOYMENT_PENDING")
+        self.assertFalse(verified.success)
+        self.assertFalse(verified.health_verified)
+        self.assertEqual(verified.provider_status, "BUILDING")
+
+    def test_railway_deployment_success_requires_success_provider_status(self):
+        class FakeAdapter:
+            def deploy(self, **kwargs):
+                return RailwayDeploymentResult(
+                    status="DEPLOYMENT_TRIGGERED",
+                    success=True,
+                    project_id="railway-project-1",
+                    service_id="app-123",
+                    environment_id="railway-env-1",
+                    message="Trigger accepted.",
+                    deployment_id="deployment-789",
+                )
+
+            def get_deployment_status(self, deployment_id):
+                from app.core.railway_deployment import RailwayDeploymentStatus
+                return RailwayDeploymentStatus(deployment_id, "SUCCESS")
+
+        executor = DeploymentExecutor(
+            state=self.state, dry_run=False, railway_adapter=FakeAdapter()
+        )
+        approval = DeploymentExecutionApproval(
+            project_id="railway-project-1",
+            service_id="app-123",
+            environment_id="railway-env-1",
+            approved_by="Test Client",
+            approval_reference="approval-123",
+            approved_at="2026-12-11T11:00:00+00:00",
+            rollback_deployment_id="deployment-456",
+        )
+        triggered = executor.execute(
+            self.project, self._authorization(True),
+            self._target(provider="railway"), execution_approval=approval,
+        )
+        verified = executor.verify_deployment(triggered)
+        self.assertEqual(verified.status, "DEPLOYMENT_HEALTHY")
+        self.assertTrue(verified.success)
+        self.assertTrue(verified.health_verified)
+
     def test_railway_production_dispatch_without_adapter_is_blocked(self):
         executor = DeploymentExecutor(state=self.state, dry_run=False)
         result = executor.execute(
