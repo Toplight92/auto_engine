@@ -118,6 +118,7 @@ class CopilotReport:
     client_usage_guidance: str = ""
     work_details: List[str] = field(default_factory=list)
     business_value_explanation: str = ""
+    capability_upgrade_status: List[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -199,6 +200,7 @@ class ClientCopilot:
             client_usage_guidance=self._client_usage_guidance(project),
             work_details=self._work_details(project),
             business_value_explanation=self._business_value_explanation(project, stage),
+            capability_upgrade_status=self._capability_upgrade_status(project),
         )
 
     def record_stage_update(self, project: Project) -> CopilotReport:
@@ -401,6 +403,72 @@ class ClientCopilot:
             "The current project record does not yet contain enough workflow detail to explain "
             "a specific operational benefit without making assumptions."
         )
+
+    def _capability_upgrade_status(self, project: Project) -> List[str]:
+        """Explain upgrade progress without confusing registration with activation."""
+        outputs = project.agent_outputs if isinstance(project.agent_outputs, dict) else {}
+        plans = outputs.get("upgrade_plans") or []
+        if not isinstance(plans, (list, tuple)):
+            plans = [plans]
+
+        summaries: List[str] = []
+        for plan in plans:
+            capability = self._read_value(plan, "capability") or "unnamed capability"
+            status = str(self._read_value(plan, "status") or "unknown").lower()
+            decision = str(self._read_value(plan, "decision") or "not recorded").lower()
+            selected = self._read_value(plan, "selected_solution")
+            tests_passed = self._read_value(plan, "automated_tests_passed") is True
+            approval = self._read_value(plan, "approval_request")
+            quarantined = self._read_value(plan, "quarantined") is True
+            reasons = self._read_value(plan, "reasons") or []
+
+            if status == "active" or decision == "already_available":
+                state = "Already available: the capability audit reported it production-ready."
+            elif quarantined or status == "quarantined":
+                state = "Quarantined: security or validation checks blocked progression; it must not be used."
+            elif status == "rejected" or decision == "reject":
+                state = "Rejected by the security policy; it must not be activated."
+            elif status == "implementation_pending":
+                state = (
+                    "Security checks passed and a version was registered, but the executable "
+                    "implementation is still pending. The capability remains disabled."
+                )
+            elif status == "proposed":
+                state = "Proposed only: research or planning is not proof of a working capability."
+            else:
+                state = f"Current recorded state: {status}; do not treat it as active without explicit readiness evidence."
+
+            details = [f"{capability}: {state}"]
+            if selected:
+                details.append(f"Selected solution: {selected}.")
+            details.append(
+                "Isolated executable tests passed."
+                if tests_passed
+                else "Isolated executable tests are not recorded as passed."
+            )
+            if approval:
+                approval_status = self._read_value(approval, "status") or "request recorded"
+                details.append(f"Human implementation approval: {approval_status}.")
+            elif status == "implementation_pending":
+                details.append("No completed implementation approval is recorded.")
+            if reasons:
+                details.append("Recorded blockers or notes: " + "; ".join(str(item) for item in reasons[:4]))
+            summaries.append(" ".join(details))
+
+        if not summaries:
+            legacy = outputs.get("capability_upgrade_result") or outputs.get("capability_upgrade")
+            if legacy is not None:
+                status = str(self._read_value(legacy, "status") or "unknown").lower()
+                summaries.append(
+                    f"Legacy capability-upgrade record found with status '{status}'. "
+                    "Its evidence must be checked before treating the capability as active."
+                )
+            else:
+                summaries.append(
+                    "No capability-upgrade plan is recorded for this project. "
+                    "Do not assume a capability has been acquired or activated."
+                )
+        return summaries
 
     def _completed_stages(self, project: Project) -> List[str]:
         """List prior stages only when the project record contains supporting evidence."""
