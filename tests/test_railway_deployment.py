@@ -45,6 +45,30 @@ class RailwayDeploymentAdapterTests(unittest.TestCase):
             rollback_deployment_id="deployment-old",
         )
 
+    def test_read_deployment_status_confirms_success(self):
+        result = self.adapter.get_deployment_status("deployment-new")
+        self.assertEqual(result.deployment_id, "deployment-new")
+        self.assertEqual(result.status, "SUCCESS")
+        self.assertTrue(result.healthy)
+        self.assertFalse(result.failed)
+
+    def test_read_deployment_status_preserves_pending_state(self):
+        self.transport.execute = lambda query, variables: {
+            "deployment": {"id": variables["deploymentId"], "status": "BUILDING"}
+        }
+        result = self.adapter.get_deployment_status("deployment-new")
+        self.assertEqual(result.status, "BUILDING")
+        self.assertFalse(result.healthy)
+        self.assertFalse(result.failed)
+
+    def test_read_deployment_status_marks_crash_as_failure(self):
+        self.transport.execute = lambda query, variables: {
+            "deployment": {"id": variables["deploymentId"], "status": "CRASHED"}
+        }
+        result = self.adapter.get_deployment_status("deployment-new")
+        self.assertTrue(result.failed)
+        self.assertFalse(result.healthy)
+
     def test_deployment_is_triggered_only_after_provider_preflight(self):
         result = self.adapter.deploy(
             project_id="project-1",
