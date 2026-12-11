@@ -114,6 +114,8 @@ class CopilotReport:
     handover_explanation: str = ""
     independence_status: str = ""
     maintenance_boundary: str = ""
+    deliverables_summary: str = ""
+    client_usage_guidance: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -191,6 +193,8 @@ class ClientCopilot:
                 "It needs its own scope, approval, access review, regression testing, and updated handover. "
                 "Auto Engine does not remain a required background service after delivery."
             ),
+            deliverables_summary=self._deliverables_summary(project),
+            client_usage_guidance=self._client_usage_guidance(project),
         )
 
     def record_stage_update(self, project: Project) -> CopilotReport:
@@ -301,6 +305,35 @@ class ClientCopilot:
         if passed is True and (stopped or disconnected):
             return "VERIFIED by a recorded passing test performed while Auto Engine was stopped or disconnected. Review the test evidence and tested product version."
         return "A test record exists, but independence is NOT VERIFIED: it must pass and explicitly prove Auto Engine was stopped or disconnected during the test."
+
+    def _deliverables_summary(self, project: Project) -> str:
+        outputs = project.agent_outputs if isinstance(project.agent_outputs, dict) else {}
+        delivery = outputs.get("delivery")
+        artifacts = self._read_value(delivery, "completed_artifacts") or []
+        package = outputs.get("client_runtime_package")
+        package_status = self._read_value(package, "package_status")
+        parts = []
+        if artifacts:
+            parts.append("Delivery preparation currently lists these artifact categories: " + ", ".join(str(item) for item in artifacts) + ".")
+            parts.append("This preparation list is not proof that every concrete file or product has been generated and verified.")
+        if package_status == "generated_scaffold":
+            parts.append("The client runtime package is currently a generated scaffold; its business task handlers are not implemented, so it is not a finished client product.")
+        if not parts:
+            return "No concrete deliverables or handover manifest are recorded yet. Confirm the actual files, source, hosted service, or automation that the client will receive."
+        return " ".join(parts)
+
+    def _client_usage_guidance(self, project: Project) -> str:
+        outputs = project.agent_outputs if isinstance(project.agent_outputs, dict) else {}
+        documentation = outputs.get("documentation")
+        workflow_steps = self._read_value(documentation, "workflow_summary") or []
+        handover_steps = self._read_value(documentation, "handover_steps") or []
+        if workflow_steps:
+            summary = "The current project documentation describes this workflow: " + " ".join(str(step) for step in workflow_steps) + "."
+            if handover_steps:
+                summary += " Handover preparation also lists: " + " ".join(str(step) for step in handover_steps) + "."
+            summary += " A client-facing operating guide must still explain the actual access method, normal user actions, exception handling, and support route for the delivered product."
+            return summary
+        return "Client-specific usage instructions are not yet recorded. Before handover, document how the client accesses the product, the steps they perform, what outputs to expect, how errors are handled, and where to get support."
 
     def _completed_stages(self, project: Project) -> List[str]:
         """List prior stages only when the project record contains supporting evidence."""
