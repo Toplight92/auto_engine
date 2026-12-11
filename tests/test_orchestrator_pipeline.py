@@ -1146,7 +1146,7 @@ class OrchestratorPipelineTests(unittest.TestCase):
             )
             result = orchestrator.run_engineering_pipeline(
                 ClientRequest(
-                    raw_request="Clean duplicate rows from the dataset and show the sales trend.",
+                    raw_request="Perform data analysis, clean duplicate rows from the dataset, and show the sales trend.",
                     client_name="Analytics Client",
                     data_content=csv_content,
                     data_format="csv",
