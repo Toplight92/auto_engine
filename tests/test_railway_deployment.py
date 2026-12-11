@@ -24,6 +24,8 @@ class FakeRailwayTransport:
             return {"deployments": {"edges": [{"node": item} for item in self.deployments]}}
         if "DeployClientService" in query:
             return {"serviceInstanceDeployV2": "deployment-new"}
+        if "DeploymentStatus" in query:
+            return {"deployment": {"id": variables["deploymentId"], "status": "SUCCESS", "createdAt": "2026-12-11T12:00:00+00:00"}}
         raise AssertionError("Unexpected GraphQL operation")
 
 
