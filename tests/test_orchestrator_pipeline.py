@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 from app.core.models import ClientRequest, Project
+from app.core.deployment import DeploymentExecutor
 from app.core.orchestrator import Orchestrator
 from app.core.state import EngineState
 from app.memory.project_memory import ProjectMemory
@@ -27,6 +28,18 @@ class FakeLLMReasoning:
 
 class OrchestratorPipelineTests(unittest.TestCase):
     """Verify that the central orchestrator connects the pipeline stages."""
+
+    def test_orchestrator_accepts_explicit_deployment_executor(self):
+        state = EngineState()
+        memory = ProjectMemory()
+        executor = DeploymentExecutor(state=state, dry_run=False)
+        orchestrator = Orchestrator(
+            state=state,
+            project_memory=memory,
+            llm_reasoning=FakeLLMReasoning(),
+            deployment_executor=executor,
+        )
+        self.assertIs(orchestrator.deployment_executor, executor)
 
     def test_domain_requirements_reach_architecture(self):
         """Domain requirements must reach the architecture agent."""
