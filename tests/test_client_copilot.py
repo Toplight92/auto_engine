@@ -65,6 +65,8 @@ class ClientCopilotTests(unittest.TestCase):
         self.assertIn("Not yet selected or recorded", report.delivery_method)
         self.assertIn("separate, authorized maintenance engagement", report.maintenance_boundary)
         self.assertIn("handover", report.handover_explanation.lower())
+        self.assertIn("generated scaffold", report.deliverables_summary)
+        self.assertIn("Client-specific usage instructions are not yet recorded", report.client_usage_guidance)
 
     def test_independence_requires_pass_and_auto_engine_shutdown_or_disconnect(self):
         project = Project(
