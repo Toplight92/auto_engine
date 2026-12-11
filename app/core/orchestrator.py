@@ -931,6 +931,9 @@ class Orchestrator:
                     target=deployment_target,
                     execution_approval=deployment_execution_approval,
                 )
+                deployment_result = self.deployment_executor.verify_deployment(
+                    deployment_result
+                )
 
                 if (
                     deployment_result.success
