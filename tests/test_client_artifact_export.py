@@ -94,5 +94,32 @@ class ClientArtifactExportTests(unittest.TestCase):
             )
 
 
+    def test_cleaned_records_are_exported_as_formula_safe_csv(self):
+        package = build_client_artifact_package(
+            project_id="CLIENT-42",
+            client_name="Example Client",
+            outputs={
+                "qa_plan": {"passed": True},
+                "analysis_records": [
+                    {"customer": "Lagos", "amount": 100},
+                    {"customer": "=HYPERLINK(1)", "amount": -25},
+                ],
+            },
+        )
+        self.assertIn("cleaned-data.csv", package["files"])
+        self.assertIn("'=HYPERLINK(1)", package["files"]["cleaned-data.csv"])
+
+    def test_cleaned_records_must_be_tabular(self):
+        with self.assertRaises(ValueError):
+            build_client_artifact_package(
+                project_id="CLIENT-42",
+                client_name=None,
+                outputs={
+                    "qa_plan": {"passed": True},
+                    "analysis_records": [{"valid": 1}, "not a row"],
+                },
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
