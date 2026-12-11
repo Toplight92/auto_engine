@@ -35,9 +35,6 @@ class DeploymentTarget:
     control_verified: bool
     credential_reference: Optional[str] = None
     region: Optional[str] = None
-    # Provider-native IDs are distinct from Auto Engine's local project ID.
-    provider_project_id: Optional[str] = None
-    environment_id: Optional[str] = None
 
 
 @dataclass
