@@ -167,11 +167,13 @@ class RailwayDeploymentAdapter:
             errors.append("Approval service does not match the deployment service.")
         if approval.environment_id != environment_id:
             errors.append("Approval environment does not match the deployment environment.")
-        if not approval.approved_by.strip():
+        if not isinstance(approval.approved_by, str) or not approval.approved_by.strip():
             errors.append("Approval must identify the approving client representative.")
-        if not approval.approval_reference.strip():
+        if not isinstance(approval.approval_reference, str) or not approval.approval_reference.strip():
             errors.append("A traceable approval reference is required.")
         try:
+            if not isinstance(approval.approved_at, str):
+                raise ValueError("timestamp must be a string")
             approved_at = datetime.fromisoformat(
                 approval.approved_at.replace("Z", "+00:00")
             )
