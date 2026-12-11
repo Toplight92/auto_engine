@@ -978,6 +978,7 @@ class Orchestrator:
                         for item in client_artifact_export["files"]
                     ]
                     delivery_package.export_manifest = client_artifact_export["manifest"]
+                if hasattr(delivery_package, "outstanding_items"):
                     delivery_package.outstanding_items = [
                         item for item in delivery_package.outstanding_items
                         if "Export the actual client deliverables" not in item
