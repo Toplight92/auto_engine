@@ -743,6 +743,14 @@ class OrchestratorPipelineTests(unittest.TestCase):
         self.assertIn("qa_plan", result.data)
         self.assertIn("documentation", result.data)
         self.assertIn("delivery", result.data)
+        self.assertEqual(
+            result.data["client_artifact_export"]["status"],
+            "exported",
+        )
+        self.assertGreater(
+            result.data["client_artifact_export"]["artifact_count"],
+            0,
+        )
 
         project = state.get_project()
 
@@ -793,6 +801,14 @@ class OrchestratorPipelineTests(unittest.TestCase):
         self.assertIn("qa_plan", result.data)
         self.assertIn("documentation", result.data)
         self.assertIn("delivery", result.data)
+        self.assertEqual(
+            result.data["client_artifact_export"]["status"],
+            "exported",
+        )
+        self.assertGreater(
+            result.data["client_artifact_export"]["artifact_count"],
+            0,
+        )
 
         project = state.get_project()
 
@@ -860,6 +876,14 @@ class OrchestratorPipelineTests(unittest.TestCase):
         self.assertIn("documentation", result.data)
         self.assertIn("client_copilot", result.data)
         self.assertIn("delivery", result.data)
+        self.assertEqual(
+            result.data["client_artifact_export"]["status"],
+            "exported",
+        )
+        self.assertGreater(
+            result.data["client_artifact_export"]["artifact_count"],
+            0,
+        )
         self.assertIn("production_readiness", result.data)
         self.assertEqual(result.data["production_readiness"].status, "BLOCKED")
         self.assertIn("deployment_authorization", result.data)
@@ -1019,6 +1043,14 @@ class OrchestratorPipelineTests(unittest.TestCase):
 
             self.assertIn("qa_plan", result.data)
             self.assertIn("delivery", result.data)
+        self.assertEqual(
+            result.data["client_artifact_export"]["status"],
+            "exported",
+        )
+        self.assertGreater(
+            result.data["client_artifact_export"]["artifact_count"],
+            0,
+        )
             self.assertIsNotNone(result.data["production_readiness"])
             self.assertEqual(
                 result.data["production_readiness"].status,
