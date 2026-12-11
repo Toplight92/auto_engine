@@ -172,7 +172,11 @@ class RailwayDeploymentAdapter:
         if not approval.approval_reference.strip():
             errors.append("A traceable approval reference is required.")
         try:
-            datetime.fromisoformat(approval.approved_at.replace("Z", "+00:00"))
+            approved_at = datetime.fromisoformat(
+                approval.approved_at.replace("Z", "+00:00")
+            )
+            if approved_at.tzinfo is None or approved_at.utcoffset() is None:
+                errors.append("Approval timestamp must include a timezone.")
         except (AttributeError, TypeError, ValueError):
             errors.append("Approval timestamp must be a valid ISO-8601 timestamp.")
         if not approval.rollback_deployment_id and not approval.first_deployment_without_rollback_approved:
@@ -296,6 +300,17 @@ class RailwayDeploymentAdapter:
                     checks=checks,
                     errors=["Approved rollback deployment does not belong to the requested service or is not in the recent deployment history."],
                 )
+        elif latest_deployment_id:
+            return RailwayDeploymentResult(
+                status="BLOCKED",
+                success=False,
+                project_id=project_id,
+                service_id=service_id,
+                environment_id=environment_id,
+                message="Railway deployment was blocked because an existing deployment requires a verified rollback target.",
+                checks=checks,
+                errors=["An existing deployment was found; first-deployment no-rollback approval cannot replace a rollback target."],
+            )
         elif not approval.first_deployment_without_rollback_approved:
             return RailwayDeploymentResult(
                 status="BLOCKED",
