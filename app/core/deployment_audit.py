@@ -28,6 +28,7 @@ class DeploymentAuditRecord:
     message: str = ""
     error: Optional[str] = None
     steps: List[Dict[str, Any]] = field(default_factory=list)
+    target: Optional[Dict[str, Any]] = None
 
 
 class DeploymentAudit:
@@ -81,6 +82,7 @@ class DeploymentAudit:
             message=deployment_result.message,
             error=deployment_result.error,
             steps=steps,
+            target=deployment_result.target,
         )
 
         self.project_memory.record_event(
