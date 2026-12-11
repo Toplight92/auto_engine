@@ -147,7 +147,7 @@ def write_client_artifact_package(
         for filename, content in sorted(files.items()):
             if (
                 not isinstance(filename, str)
-                or not re.fullmatch(r"[a-z0-9][a-z0-9-]*\.json", filename)
+                or not re.fullmatch(r"[a-z0-9][a-z0-9-]*\.(?:json|csv)", filename)
                 or not isinstance(content, str)
             ):
                 raise ValueError("Package contains an unsafe artifact entry.")
