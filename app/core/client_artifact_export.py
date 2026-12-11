@@ -16,6 +16,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from app.core.analytics.reporting import export_records_csv
+
 
 _SECRET_KEY_PARTS = (
     "secret", "password", "token", "api_key", "apikey",
@@ -98,6 +100,10 @@ def build_client_artifact_package(
         files[filename] = json.dumps(
             payload, ensure_ascii=False, indent=2, sort_keys=True
         ) + "\n"
+
+    cleaned_records = outputs.get("analysis_records")
+    if cleaned_records is not None:
+        files["cleaned-data.csv"] = export_records_csv(cleaned_records)
 
     if not files:
         raise ValueError("No exportable client deliverables were supplied.")
