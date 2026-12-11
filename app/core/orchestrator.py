@@ -508,6 +508,7 @@ class Orchestrator:
             data_analysis_plan = None
             data_analysis_result = None
             data_analysis_report = None
+            analysis_records = None
 
             if "data_analysis" in classification.categories:
                 data_analysis_plan = self.data_analysis_planner.plan(
@@ -551,6 +552,23 @@ class Orchestrator:
                     source_row_count=len(request.data),
                 )
                 project.agent_outputs["data_analysis"]["report"] = data_analysis_report
+
+                # Export a row-level CSV only when the requested plan actually
+                # performed a dataset transformation. Summary-only analysis
+                # remains aggregate-only and does not expose source rows.
+                exportable_transformations = {
+                    "clean_duplicates", "fill_missing", "drop_missing", "trim_text"
+                }
+                for step_result in data_analysis_result.results:
+                    if step_result.get("operation") not in exportable_transformations:
+                        continue
+                    output = step_result.get("result")
+                    if isinstance(output, dict):
+                        candidate_records = output.get("data")
+                        if isinstance(candidate_records, list) and all(
+                            isinstance(row, dict) for row in candidate_records
+                        ):
+                            analysis_records = candidate_records
 
             if "ui_ux_design" in classification.categories:
                 design_specification = (
@@ -839,6 +857,7 @@ class Orchestrator:
                         "implementation": implementation,
                         "execution_validation": execution_validation,
                         "data_analysis_report": data_analysis_report,
+                        "analysis_records": analysis_records,
                         "design_artifacts": design_artifacts,
                         "qa_plan": qa_plan,
                         "documentation": documentation,
