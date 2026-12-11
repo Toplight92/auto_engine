@@ -20,6 +20,8 @@ from app.core.production_gate import ProductionReadinessGate
 from app.core.lifecycle import ProjectLifecycle
 from app.core.deployment_authorization import DeploymentAuthorizationGate
 from app.core.deployment import DeploymentExecutor
+from app.core.deployment_target import DeploymentTarget
+from app.core.railway_deployment import DeploymentExecutionApproval
 from app.core.implementation import ImplementationEngine
 from app.core.execution_planner import ExecutionPlanner
 from app.core.data_analysis_planner import DataAnalysisPlanner
@@ -96,6 +98,7 @@ class Orchestrator:
         state: Optional[EngineState] = None,
         project_memory: Optional[ProjectMemory] = None,
         llm_reasoning: Optional[LLMReasoning] = None,
+        deployment_executor: Optional[DeploymentExecutor] = None,
     ) -> None:
         self.state = state or engine_state
         self.project_memory = project_memory or ProjectMemory()
@@ -132,7 +135,9 @@ class Orchestrator:
         self.production_gate = ProductionReadinessGate(state=self.state)
         self.lifecycle = ProjectLifecycle(state=self.state, project_memory=self.project_memory)
         self.deployment_authorization_gate = DeploymentAuthorizationGate(state=self.state)
-        self.deployment_executor = DeploymentExecutor(
+        # Keep dry-run as the default; production requires an explicitly
+        # configured executor with a provider adapter and client approval.
+        self.deployment_executor = deployment_executor or DeploymentExecutor(
             state=self.state,
             dry_run=True,
         )
@@ -274,6 +279,8 @@ class Orchestrator:
         existing_project: Optional[Project] = None,
         workflow_approvals: Optional[Dict[str, Any]] = None,
         execute_workflows: bool = False,
+        deployment_target: Optional[DeploymentTarget] = None,
+        deployment_execution_approval: Optional[DeploymentExecutionApproval] = None,
     ) -> PipelineResult:
         """Run the current planning and engineering pipeline.
 
@@ -921,6 +928,8 @@ class Orchestrator:
                 deployment_result = self.deployment_executor.execute(
                     project=project,
                     authorization=deployment_authorization,
+                    target=deployment_target,
+                    execution_approval=deployment_execution_approval,
                 )
 
                 if (
