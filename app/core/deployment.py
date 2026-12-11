@@ -5,7 +5,7 @@ It performs no real production deployment actions.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from app.core.deployment_authorization import DeploymentAuthorizationResult
@@ -146,28 +146,29 @@ class DeploymentExecutor:
                     details="The declared destination passed client ownership and control checks.",
                 )
             )
+        offset = 1 if target is not None else 0
         steps.extend(
             [
                 DeploymentStep(
-                    step_id="DEP-003",
+                    step_id=f"DEP-{2 + offset:03d}",
                     name="Validate deployment configuration",
                     status="simulated",
                     details="Deployment configuration would be validated.",
                 ),
                 DeploymentStep(
-                    step_id="DEP-004",
+                    step_id=f"DEP-{3 + offset:03d}",
                     name="Prepare deployment artifacts",
                     status="simulated",
                     details="Required deployment artifacts would be prepared.",
                 ),
                 DeploymentStep(
-                    step_id="DEP-005",
+                    step_id=f"DEP-{4 + offset:03d}",
                     name="Deploy application",
                     status="simulated",
                     details="No provider connection or production change was made.",
                 ),
                 DeploymentStep(
-                    step_id="DEP-006",
+                    step_id=f"DEP-{5 + offset:03d}",
                     name="Verify deployment",
                     status="simulated",
                     details="Post-deployment health checks were not executed.",
