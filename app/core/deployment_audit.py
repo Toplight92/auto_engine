@@ -35,12 +35,6 @@ class DeploymentAuditRecord:
     deployment_id: Optional[str] = None
     rollback_deployment_id: Optional[str] = None
     triggered_at: Optional[str] = None
-    provider: Optional[str] = None
-    provider_project_id: Optional[str] = None
-    environment_id: Optional[str] = None
-    deployment_id: Optional[str] = None
-    rollback_deployment_id: Optional[str] = None
-    triggered_at: Optional[str] = None
 
 
 class DeploymentAudit:
