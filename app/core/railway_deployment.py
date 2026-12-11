@@ -87,6 +87,23 @@ class DeploymentExecutionApproval:
     first_deployment_without_rollback_approved: bool = False
 
 
+@dataclass(frozen=True)
+class RailwayDeploymentStatus:
+    """Read-only provider status for one deployment."""
+
+    deployment_id: str
+    status: str
+    created_at: Optional[str] = None
+
+    @property
+    def healthy(self) -> bool:
+        return self.status.upper() == "SUCCESS"
+
+    @property
+    def failed(self) -> bool:
+        return self.status.upper() in {"FAILED", "CRASHED"}
+
+
 @dataclass
 class RailwayDeploymentResult:
     """Outcome of a Railway preflight or deployment trigger."""
@@ -131,6 +148,11 @@ class RailwayDeploymentAdapter:
       deployments(input: $input, first: 20) {
         edges { node { id status } }
       }
+    }
+    """
+    _DEPLOYMENT_STATUS_QUERY = """
+    query DeploymentStatus($deploymentId: String!) {
+      deployment(id: $deploymentId) { id status createdAt }
     }
     """
     _DEPLOY_MUTATION = """
@@ -366,6 +388,34 @@ class RailwayDeploymentAdapter:
             rollback_deployment_id=approval.rollback_deployment_id or latest_deployment_id,
             checks=checks,
             triggered_at=datetime.now(timezone.utc).isoformat(),
+        )
+
+    def get_deployment_status(
+        self,
+        deployment_id: str,
+    ) -> RailwayDeploymentStatus:
+        """Read the current provider status for a previously triggered deployment."""
+
+        if not isinstance(deployment_id, str) or not deployment_id.strip():
+            raise ValueError("A deployment ID is required for status verification.")
+        try:
+            data = self.transport.execute(
+                self._DEPLOYMENT_STATUS_QUERY,
+                {"deploymentId": deployment_id},
+            )
+        except RailwayApiError:
+            raise
+        deployment = data.get("deployment")
+        if not isinstance(deployment, dict) or deployment.get("id") != deployment_id:
+            raise RailwayApiError("Railway did not return the requested deployment.")
+        status = deployment.get("status")
+        if not isinstance(status, str) or not status.strip():
+            raise RailwayApiError("Railway deployment status was missing.")
+        created_at = deployment.get("createdAt")
+        return RailwayDeploymentStatus(
+            deployment_id=deployment_id,
+            status=status,
+            created_at=created_at if isinstance(created_at, str) else None,
         )
 
     def _list_deployment_ids(self, project_id: str, service_id: str) -> list[str]:
