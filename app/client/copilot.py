@@ -119,6 +119,7 @@ class CopilotReport:
     work_details: List[str] = field(default_factory=list)
     business_value_explanation: str = ""
     capability_upgrade_status: List[str] = field(default_factory=list)
+    qa_findings: List[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -201,6 +202,7 @@ class ClientCopilot:
             work_details=self._work_details(project),
             business_value_explanation=self._business_value_explanation(project, stage),
             capability_upgrade_status=self._capability_upgrade_status(project),
+            qa_findings=self._qa_findings(project),
         )
 
     def record_stage_update(self, project: Project) -> CopilotReport:
@@ -403,6 +405,50 @@ class ClientCopilot:
             "The current project record does not yet contain enough workflow detail to explain "
             "a specific operational benefit without making assumptions."
         )
+
+    def _qa_findings(self, project: Project) -> List[str]:
+        """Translate recorded QA failures into consequences and corrective actions."""
+        outputs = project.agent_outputs if isinstance(project.agent_outputs, dict) else {}
+        findings: List[str] = []
+        validation = outputs.get("execution_validation")
+        qa_result = outputs.get("qa_result")
+
+        for label, result in (("Workflow execution validation", validation), ("QA execution", qa_result)):
+            if result is None:
+                continue
+            passed = self._read_value(result, "passed")
+            status = self._read_value(result, "status")
+            failures = self._read_value(result, "failures") or []
+            if passed is True:
+                findings.append(f"{label}: recorded as passed. Review the test evidence and tested version.")
+                continue
+            if passed is False or str(status or "").upper() in {"FAILED", "FAIL", "ERROR"}:
+                if failures:
+                    for failure in failures:
+                        findings.append(
+                            f"{label} failed: {failure}. This can prevent the affected workflow or requirement from being relied on. "
+                            "Correct the cause, rerun the relevant test, and record passing evidence before handover."
+                        )
+                else:
+                    findings.append(
+                        f"{label} is recorded as failed, but no failure details are stored. "
+                        "Inspect the test output, identify the failing requirement, correct it, and rerun the test before handover."
+                    )
+            elif status:
+                findings.append(f"{label} status is '{status}'; it is not evidence of a passing test.")
+
+        if not findings:
+            qa_plan = outputs.get("qa_plan")
+            if qa_plan is not None:
+                findings.append(
+                    "A QA test plan is recorded, but no QA execution result is recorded. "
+                    "The existence of planned tests does not mean they passed; execute them and save the results."
+                )
+            else:
+                findings.append(
+                    "No QA execution result is recorded yet. Do not describe the product as tested or approved for handover."
+                )
+        return findings
 
     def _capability_upgrade_status(self, project: Project) -> List[str]:
         """Explain upgrade progress without confusing registration with activation."""
