@@ -8,6 +8,9 @@ the core orchestration layer.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import os
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 from app.core.models import ClientRequest, Project
@@ -27,6 +30,10 @@ from app.core.llm_reasoning import LLMReasoning
 from app.core.deployment_audit import DeploymentAudit
 from app.core.client_runtime import build_client_runtime_manifest
 from app.core.client_runtime_package import build_client_runtime_package
+from app.core.client_artifact_export import (
+    build_client_artifact_package,
+    write_client_artifact_package,
+)
 from app.client.copilot import ClientCopilot
 from app.upgrade.capability_audit import CapabilityAuditor
 from app.upgrade.coordinator import UpgradeCoordinator
@@ -927,6 +934,45 @@ class Orchestrator:
                     workflow_trigger=getattr(workflow, "trigger", ""),
                 )
                 client_runtime_package = build_client_runtime_package(client_runtime_manifest)
+
+                # Export only real specialist outputs. The runtime package above
+                # remains a scaffold and is deliberately not counted as a deliverable.
+                artifact_package = build_client_artifact_package(
+                    project_id=project.project_id,
+                    client_name=project.client_name,
+                    outputs={
+                        "requirements": assessment,
+                        "classification": classification,
+                        "architecture": architecture,
+                        "workflow": workflow,
+                        "integration_plan": integration_plan,
+                        "implementation": implementation,
+                        "execution_validation": execution_validation,
+                        "data_analysis_report": data_analysis_report,
+                        "design_specification": design_specification,
+                        "design_artifacts": design_artifacts,
+                        "marketing_specification": marketing_specification,
+                        "interior_specification": interior_specification,
+                        "qa_plan": qa_plan,
+                        "documentation": documentation,
+                    },
+                )
+                artifact_root = Path(
+                    os.environ.get(
+                        "AUTO_ENGINE_ARTIFACT_ROOT",
+                        "artifacts/client-deliverables",
+                    )
+                )
+                delivery_version = datetime.now(timezone.utc).strftime(
+                    "%Y%m%dT%H%M%S%fZ"
+                )
+                client_artifact_export = write_client_artifact_package(
+                    artifact_package,
+                    artifact_root
+                    / artifact_package["project_directory"]
+                    / f"delivery-{delivery_version}",
+                )
+
                 project.agent_outputs.update({
                     "classification": classification,
                     "capability_audit": capability_audit,
@@ -943,6 +989,7 @@ class Orchestrator:
                     "delivery": delivery_package,
                     "client_runtime_manifest": client_runtime_manifest,
                     "client_runtime_package": client_runtime_package,
+                    "client_artifact_export": client_artifact_export,
                     "production_readiness": production_readiness,
                     "production_execution_ready": (
                         production_readiness.ready
