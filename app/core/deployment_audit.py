@@ -35,6 +35,8 @@ class DeploymentAuditRecord:
     deployment_id: Optional[str] = None
     rollback_deployment_id: Optional[str] = None
     triggered_at: Optional[str] = None
+    provider_status: Optional[str] = None
+    health_verified: Optional[bool] = None
 
 
 class DeploymentAudit:
@@ -95,6 +97,8 @@ class DeploymentAudit:
             deployment_id=deployment_result.deployment_id,
             rollback_deployment_id=deployment_result.rollback_deployment_id,
             triggered_at=deployment_result.triggered_at,
+            provider_status=deployment_result.provider_status,
+            health_verified=deployment_result.health_verified,
         )
 
         self.project_memory.record_event(
