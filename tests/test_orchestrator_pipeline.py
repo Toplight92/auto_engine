@@ -1146,7 +1146,7 @@ class OrchestratorPipelineTests(unittest.TestCase):
             )
             result = orchestrator.run_engineering_pipeline(
                 ClientRequest(
-                    raw_request="Perform data analysis and show the sales trend.",
+                    raw_request="Clean duplicate rows from the dataset and show the sales trend.",
                     client_name="Analytics Client",
                     data_content=csv_content,
                     data_format="csv",
@@ -1168,6 +1168,11 @@ class OrchestratorPipelineTests(unittest.TestCase):
             self.assertEqual(report["source_row_count"], 3)
             self.assertNotIn("data", report["steps"][0]["result"])
             self.assertTrue(result.data["data_analysis_report_json"].startswith("{"))
+            exported_names = {
+                item["filename"]
+                for item in result.data["client_artifact_export"]["files"]
+            }
+            self.assertIn("cleaned-data.csv", exported_names)
 
 if __name__ == "__main__":
     unittest.main()
