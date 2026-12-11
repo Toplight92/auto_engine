@@ -127,6 +127,47 @@ class ClientCopilotTests(unittest.TestCase):
         self.assertIn("2 workflow step(s)", report.business_value_explanation)
         self.assertIn("actual automation must", report.business_value_explanation)
 
+    def test_qa_findings_explain_failures_and_required_correction(self):
+        project = Project(
+            project_id="CUSTODIAN-QA-1",
+            current_stage="qa",
+            agent_outputs={
+                "execution_validation": {
+                    "passed": False,
+                    "status": "FAILED",
+                    "failures": [
+                        "Workflow contains pending steps.",
+                        "Workflow execution was a dry run, not an actual execution.",
+                    ],
+                }
+            },
+        )
+        findings = " ".join(self.copilot.generate_report(project).qa_findings)
+        self.assertIn("Workflow contains pending steps", findings)
+        self.assertIn("dry run", findings)
+        self.assertIn("prevent the affected workflow", findings)
+        self.assertIn("rerun the relevant test", findings)
+
+    def test_qa_plan_is_not_misrepresented_as_a_passed_test(self):
+        project = Project(
+            project_id="CUSTODIAN-QA-2",
+            current_stage="qa",
+            agent_outputs={"qa_plan": {"test_cases": [{"name": "Valid trigger"}]}},
+        )
+        findings = " ".join(self.copilot.generate_report(project).qa_findings)
+        self.assertIn("no QA execution result is recorded", findings)
+        self.assertIn("does not mean they passed", findings)
+
+    def test_qa_report_handles_failure_without_failure_details(self):
+        project = Project(
+            project_id="CUSTODIAN-QA-3",
+            current_stage="qa",
+            agent_outputs={"qa_result": {"passed": False, "status": "FAILED"}},
+        )
+        findings = " ".join(self.copilot.generate_report(project).qa_findings)
+        self.assertIn("no failure details are stored", findings)
+        self.assertIn("before handover", findings)
+
     def test_upgrade_report_distinguishes_security_registration_from_activation(self):
         project = Project(
             project_id="CUSTODIAN-UPGRADE-1",
