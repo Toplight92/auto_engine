@@ -947,6 +947,9 @@ class Orchestrator:
                 })
 
                 project.current_stage = "delivery"
+                # Refresh the Custodian report after delivery artifacts exist so
+                # the final milestone reflects the actual package and readiness evidence.
+                copilot_report = self.client_copilot.record_stage_update(project)
 
                 self.project_memory.save_project(project)
 
