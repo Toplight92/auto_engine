@@ -108,6 +108,12 @@ class CopilotReport:
     custodian_action: str = ""
     suggested_client_question: str = ""
     evidence_to_check: List[str] = field(default_factory=list)
+    why_this_work_matters: str = ""
+    expected_client_outcome: str = ""
+    delivery_method: str = ""
+    handover_explanation: str = ""
+    independence_status: str = ""
+    maintenance_boundary: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -175,6 +181,16 @@ class ClientCopilot:
             custodian_action=action,
             suggested_client_question=client_question if pending_information or pending_decisions or stage in {"intake", "requirements", "capability_upgrade", "architecture"} else "",
             evidence_to_check=evidence,
+            why_this_work_matters=self._why_this_work_matters(stage),
+            expected_client_outcome=self._expected_client_outcome(project),
+            delivery_method=self._delivery_method(project),
+            handover_explanation=self._handover_explanation(project),
+            independence_status=self._independence_status(project),
+            maintenance_boundary=(
+                "Any work requested after handover is a separate, authorized maintenance engagement. "
+                "It needs its own scope, approval, access review, regression testing, and updated handover. "
+                "Auto Engine does not remain a required background service after delivery."
+            ),
         )
 
     def record_stage_update(self, project: Project) -> CopilotReport:
@@ -185,10 +201,8 @@ class ClientCopilot:
             timeline = []
             project.agent_outputs["custodian_timeline"] = timeline
         snapshot = report.to_dict()
-        if not timeline or timeline[-1].get("stage") != project.current_stage:
+        if not timeline or timeline[-1] != snapshot:
             timeline.append(snapshot)
-        else:
-            timeline[-1] = snapshot
         project.agent_outputs["client_copilot"] = snapshot
         return report
 
@@ -204,9 +218,89 @@ class ClientCopilot:
             evidence.append(f"Recorded integrations: {len(project.integrations)}")
         if stage == "qa":
             evidence.append("Check the QA plan and execution-validation results.")
+        outputs = project.agent_outputs if isinstance(project.agent_outputs, dict) else {}
+        for key, label in (
+            ("qa_plan", "QA plan"),
+            ("execution_validation", "execution validation result"),
+            ("documentation", "operating documentation"),
+            ("delivery", "delivery package"),
+            ("client_runtime_manifest", "client runtime contract"),
+            ("client_runtime_package", "generated client runtime package"),
+            ("deployment_result", "deployment result"),
+            ("handover", "handover record"),
+            ("independence_verification", "independence verification"),
+        ):
+            if outputs.get(key) is not None:
+                evidence.append(f"{label} is recorded in the project outputs.")
+        validation = outputs.get("execution_validation")
+        validation_passed = self._read_value(validation, "passed")
+        if validation_passed is True:
+            evidence.append("Recorded workflow execution validation passed.")
+        elif validation_passed is False:
+            evidence.append("Recorded workflow execution validation failed; review its failures.")
         if stage == "delivery":
-            evidence.append("Check the delivery package, deployment result, acceptance, and independence evidence.")
+            evidence.append("Check the actual deliverables, deployment result, client acceptance, handover record, and independence evidence.")
         return evidence
+
+    @staticmethod
+    def _read_value(source: Any, key: str) -> Any:
+        if isinstance(source, dict):
+            return source.get(key)
+        return getattr(source, key, None)
+
+    def _why_this_work_matters(self, stage: str) -> str:
+        explanations = {
+            "intake": "A clear brief prevents Auto Engine from solving the wrong problem or making assumptions about the client's needs.",
+            "requirements": "Confirmed, testable requirements give the build and final QA a shared definition of success.",
+            "classification": "Correctly identifying the work and required capabilities helps select suitable specialists, tools, and integrations.",
+            "capability_upgrade": "The project must not depend on a capability that has only been proposed; it needs implementation, verification, and any required approval.",
+            "architecture": "A reviewed blueprint reduces integration mistakes and explains how the client's information and processes will flow.",
+            "implementation": "Building the agreed components turns the approved design into the client's actual product or usable deliverables.",
+            "qa": "Testing catches defects and unsafe behavior before the client relies on the result.",
+            "documentation": "Clear instructions let the client and their team understand, operate, troubleshoot, and maintain what is delivered.",
+            "client_update": "A verified progress update keeps the client informed without overstating unfinished work.",
+            "delivery": "Packaging and handover make the result usable and transferable instead of leaving it dependent on the engineering workspace.",
+            "handover": "A documented handover transfers the agreed files, access, ownership responsibilities, operating instructions, and limitations.",
+            "independence_verification": "The shutdown test checks that the client's product keeps working without Auto Engine running or connected.",
+            "maintenance": "Treating later changes as a separate engagement protects scope, access, accountability, and the client's ownership of the live product.",
+        }
+        return explanations.get(stage, "This checkpoint helps ensure the work is understandable, verifiable, and aligned with the client's agreed outcome.")
+
+    def _expected_client_outcome(self, project: Project) -> str:
+        description = (project.description or project.title or "").strip()
+        if description:
+            return f"The intended result is the client solution described in the project brief: {description}"
+        return "The client should receive the specific product or deliverables agreed in the confirmed requirements. The exact outcome must be taken from the project brief, not assumed."
+
+    def _delivery_method(self, project: Project) -> str:
+        outputs = project.agent_outputs if isinstance(project.agent_outputs, dict) else {}
+        explicit = outputs.get("delivery_method") or outputs.get("selected_delivery_method")
+        if isinstance(explicit, str) and explicit.strip():
+            return explicit.strip()
+        delivery = outputs.get("delivery")
+        recorded = self._read_value(delivery, "delivery_method")
+        if isinstance(recorded, str) and recorded.strip():
+            return recorded.strip()
+        return "Not yet selected or recorded. The method must follow the approved project requirements: downloadable artifacts, a hosted application, an independently running automation, or a combination."
+
+    def _handover_explanation(self, project: Project) -> str:
+        outputs = project.agent_outputs if isinstance(project.agent_outputs, dict) else {}
+        handover = outputs.get("handover")
+        if handover:
+            return "A handover record exists in the project outputs. Review its actual contents to confirm which artifacts, access, ownership steps, operating instructions, and limitations were transferred."
+        return "Handover is not yet evidenced. Before calling it complete, record exactly what the client receives, how they access and use it, who owns the hosting and credentials, the operating and recovery instructions, known limitations, and the client's acceptance."
+
+    def _independence_status(self, project: Project) -> str:
+        outputs = project.agent_outputs if isinstance(project.agent_outputs, dict) else {}
+        result = outputs.get("independence_verification") or outputs.get("independence_test")
+        if not result:
+            return "NOT VERIFIED. A runtime manifest or generated scaffold is not proof of deployment or independent operation. The product must be tested while Auto Engine is stopped or disconnected."
+        passed = self._read_value(result, "passed")
+        stopped = self._read_value(result, "auto_engine_stopped") is True
+        disconnected = self._read_value(result, "engine_disconnected") is True
+        if passed is True and (stopped or disconnected):
+            return "VERIFIED by a recorded passing test performed while Auto Engine was stopped or disconnected. Review the test evidence and tested product version."
+        return "A test record exists, but independence is NOT VERIFIED: it must pass and explicitly prove Auto Engine was stopped or disconnected during the test."
 
     def _completed_stages(self, current_stage: str) -> List[str]:
         stages = (
