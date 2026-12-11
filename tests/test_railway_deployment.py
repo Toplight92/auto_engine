@@ -172,5 +172,25 @@ class RailwayDeploymentAdapterTests(unittest.TestCase):
         self.assertEqual(result.status, "DEPLOYMENT_TRIGGERED")
 
 
+    def test_existing_deployment_cannot_use_first_deployment_waiver(self):
+        approval = DeploymentExecutionApproval(
+            **{
+                **self.approval.__dict__,
+                "rollback_deployment_id": None,
+                "first_deployment_without_rollback_approved": True,
+            }
+        )
+        result = self.adapter.deploy(
+            project_id="project-1",
+            service_id="service-1",
+            environment_id="env-1",
+            client_control_verified=True,
+            approval=approval,
+        )
+        self.assertEqual(result.status, "BLOCKED")
+        self.assertIn("existing deployment", result.errors[0])
+        self.assertFalse(any("DeployClientService" in query for query, _ in self.transport.calls))
+
+
 if __name__ == "__main__":
     unittest.main()
