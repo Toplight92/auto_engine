@@ -972,6 +972,16 @@ class Orchestrator:
                     / artifact_package["project_directory"]
                     / f"delivery-{delivery_version}",
                 )
+                if hasattr(delivery_package, "exported_files"):
+                    delivery_package.exported_files = [
+                        item["filename"]
+                        for item in client_artifact_export["files"]
+                    ]
+                    delivery_package.export_manifest = client_artifact_export["manifest"]
+                    delivery_package.outstanding_items = [
+                        item for item in delivery_package.outstanding_items
+                        if "Export the actual client deliverables" not in item
+                    ]
 
                 project.agent_outputs.update({
                     "classification": classification,
