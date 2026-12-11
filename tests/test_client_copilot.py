@@ -45,10 +45,69 @@ class ClientCopilotTests(unittest.TestCase):
         project = Project(
             project_id="CUSTODIAN-3",
             current_stage="architecture",
+            agent_outputs={"capability_upgrade_result": {"status": "verified"}},
         )
         report = self.copilot.generate_report(project)
         self.assertIn("capability_upgrade", report.completed)
         self.assertEqual(report.completed[-1], "capability_upgrade")
+
+    def test_delivery_guidance_does_not_claim_independence_without_shutdown_evidence(self):
+        project = Project(
+            project_id="CUSTODIAN-4",
+            current_stage="delivery",
+            agent_outputs={
+                "client_runtime_manifest": {"deployment": {"status": "not_deployed"}},
+                "client_runtime_package": {"package_status": "generated_scaffold"},
+            },
+        )
+        report = self.copilot.generate_report(project)
+        self.assertIn("NOT VERIFIED", report.independence_status)
+        self.assertIn("Not yet selected or recorded", report.delivery_method)
+        self.assertIn("separate, authorized maintenance engagement", report.maintenance_boundary)
+        self.assertIn("handover", report.handover_explanation.lower())
+
+    def test_independence_requires_pass_and_auto_engine_shutdown_or_disconnect(self):
+        project = Project(
+            project_id="CUSTODIAN-5",
+            current_stage="delivery",
+            agent_outputs={
+                "independence_verification": {
+                    "passed": True,
+                    "auto_engine_stopped": False,
+                    "engine_disconnected": False,
+                }
+            },
+        )
+        report = self.copilot.generate_report(project)
+        self.assertIn("NOT VERIFIED", report.independence_status)
+
+        project.agent_outputs["independence_verification"]["auto_engine_stopped"] = True
+        report = self.copilot.generate_report(project)
+        self.assertIn("VERIFIED", report.independence_status)
+
+    def test_same_stage_timeline_keeps_changed_milestones(self):
+        project = Project(
+            project_id="CUSTODIAN-6",
+            current_stage="implementation",
+            description="Initial implementation milestone",
+        )
+        self.copilot.record_stage_update(project)
+        project.description = "Implementation milestone with integration completed"
+        self.copilot.record_stage_update(project)
+        timeline = project.agent_outputs["custodian_timeline"]
+        self.assertEqual(len(timeline), 2)
+        self.assertNotEqual(
+            timeline[0]["expected_client_outcome"],
+            timeline[1]["expected_client_outcome"],
+        )
+
+    def test_prior_stages_are_not_reported_complete_without_recorded_evidence(self):
+        project = Project(
+            project_id="CUSTODIAN-7",
+            current_stage="architecture",
+        )
+        report = self.copilot.generate_report(project)
+        self.assertEqual(report.completed, [])
 
 
 if __name__ == "__main__":
