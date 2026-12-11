@@ -127,6 +127,58 @@ class ClientCopilotTests(unittest.TestCase):
         self.assertIn("2 workflow step(s)", report.business_value_explanation)
         self.assertIn("actual automation must", report.business_value_explanation)
 
+    def test_upgrade_report_distinguishes_security_registration_from_activation(self):
+        project = Project(
+            project_id="CUSTODIAN-UPGRADE-1",
+            current_stage="capability_upgrade",
+            agent_outputs={
+                "upgrade_plans": [{
+                    "capability": "crm_integration",
+                    "status": "implementation_pending",
+                    "decision": "registered_implementation_pending",
+                    "selected_solution": "Example CRM",
+                    "automated_tests_passed": False,
+                    "approval_request": None,
+                    "reasons": ["Executable implementation is not registered."],
+                }]
+            },
+        )
+        report = self.copilot.generate_report(project)
+        summary = " ".join(report.capability_upgrade_status)
+        self.assertIn("security checks passed", summary)
+        self.assertIn("implementation is still pending", summary)
+        self.assertIn("remains disabled", summary)
+        self.assertIn("not recorded as passed", summary)
+        self.assertIn("Example CRM", summary)
+
+    def test_upgrade_report_marks_quarantined_capability_as_blocked(self):
+        project = Project(
+            project_id="CUSTODIAN-UPGRADE-2",
+            current_stage="capability_upgrade",
+            agent_outputs={
+                "upgrade_plans": [{
+                    "capability": "external_data_source",
+                    "status": "quarantined",
+                    "decision": "quarantine",
+                    "quarantined": True,
+                    "reasons": ["Sandbox validation failed."],
+                }]
+            },
+        )
+        summary = " ".join(self.copilot.generate_report(project).capability_upgrade_status)
+        self.assertIn("Quarantined", summary)
+        self.assertIn("must not be used", summary)
+        self.assertIn("Sandbox validation failed", summary)
+
+    def test_upgrade_report_does_not_assume_activation_when_no_plan_exists(self):
+        project = Project(
+            project_id="CUSTODIAN-UPGRADE-3",
+            current_stage="capability_upgrade",
+        )
+        summary = " ".join(self.copilot.generate_report(project).capability_upgrade_status)
+        self.assertIn("No capability-upgrade plan is recorded", summary)
+        self.assertIn("Do not assume", summary)
+
     def test_prior_stages_are_not_reported_complete_without_recorded_evidence(self):
         project = Project(
             project_id="CUSTODIAN-7",
