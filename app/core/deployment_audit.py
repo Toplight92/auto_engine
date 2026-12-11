@@ -101,12 +101,6 @@ class DeploymentAudit:
             deployment_id=deployment_result.deployment_id,
             rollback_deployment_id=deployment_result.rollback_deployment_id,
             triggered_at=deployment_result.triggered_at,
-            provider=deployment_result.provider,
-            provider_project_id=deployment_result.provider_project_id,
-            environment_id=deployment_result.environment_id,
-            deployment_id=deployment_result.deployment_id,
-            rollback_deployment_id=deployment_result.rollback_deployment_id,
-            triggered_at=deployment_result.triggered_at,
         )
 
         self.project_memory.record_event(
