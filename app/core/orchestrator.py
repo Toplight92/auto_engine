@@ -968,6 +968,7 @@ class Orchestrator:
                         "implementation": implementation,
                         "execution_validation": execution_validation,
                         "data_analysis_report": data_analysis_report,
+                        "analysis_records": analysis_records,
                         "design_specification": design_specification,
                         "design_artifacts": design_artifacts,
                         "marketing_specification": marketing_specification,
