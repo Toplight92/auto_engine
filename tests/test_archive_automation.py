@@ -89,6 +89,16 @@ class BackupAutomationTests(unittest.TestCase):
         self.assertEqual(len(reports), 1)
         self.assertEqual(json.loads(reports[0].read_text())["status"], "RECOVERY_DRILL_PASSED")
 
+    def test_writer_resume_failure_is_reported_as_critical(self):
+        service = BackupAutomationService(
+            self.service.config,
+            pause_writers=lambda: True,
+            resume_writers=lambda: (_ for _ in ()).throw(RuntimeError("resume failed")),
+        )
+        with self.assertRaisesRegex(RuntimeError, "could not resume"):
+            service.run_once()
+        self.assertIn("CRITICAL", service.status()["last_error"])
+
     def test_failed_pause_is_recorded_and_never_resumes_unpaused_runtime(self):
         service = BackupAutomationService(
             self.service.config,
