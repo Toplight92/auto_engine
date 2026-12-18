@@ -123,3 +123,25 @@ credentials, before independence can be claimed.
 The verifier records probe names, pass/fail outcomes, and sanitized error
 types, not credentials or secret values. A failed attempt remains handed over
 but does not advance the project to `independence_verified`.
+
+
+### External verification attestation boundary
+
+A further trust boundary is now represented by
+`app/core/external_independence_report.py`. It imports a report produced by
+an independent verification runner after Auto Engine has been stopped. The
+report must be signed by a key whose private half is held outside Auto Engine;
+Auto Engine receives only the report and a public-key signature-verification
+callback. The importer binds the report to the project and recorded ownership
+handover, requires an explicit stopped-engine claim, a client runtime ID,
+a fresh timezone-aware timestamp, a nonce, and all delivery-mode-specific
+checks. Repeated nonces are rejected for the same project's latest imported
+report. A failed product probe is recorded as not verified rather than
+promoted to independence.
+
+Tests for this importer use a fake signature verifier. They validate the
+report contract and rejection paths only; they do not provide cryptographic
+assurance, operate a real external supervisor, stop Auto Engine, or probe a
+live client runtime. The independent runner, asymmetric signature/key
+provisioning, cross-project replay protection, and real provider/runtime probes
+remain to be implemented and exercised before this stage is production-ready.
