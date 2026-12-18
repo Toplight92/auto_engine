@@ -112,7 +112,7 @@ class IndependenceSignatureTests(unittest.TestCase):
             }
             ssh_calls = []
             def fake_ssh(_config, command):
-                ssh_calls.append(command)
+                ssh_calls.append((_config, command))
                 return None
             http_calls = []
             def fake_http(method, url, body=None, token=None, timeout=20):
