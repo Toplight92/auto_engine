@@ -150,7 +150,7 @@ remain to be implemented and exercised before this stage is production-ready.
 ### External independence runner (hosted applications and automations)
 
 The first external runner is available at
-`tools/client_independence_runner.py`. It is intended to run on a dedicated
+`app/core/client_independence_runner.py`. It is intended to run on a dedicated
 verification machine that is not the Auto Engine host. It supports
 `hosted_application` and `automation` delivery modes using SSH-controlled
 Linux systemd and Docker Compose targets.
@@ -262,7 +262,7 @@ Run from the checked-out repository on the verifier machine:
 
 ```bash
 python -m pip install -r requirements.txt
-python -m tools.client_independence_runner --config /secure/config/client-verification.json --output /secure/reports/client-independence.json
+python -m app.core.client_independence_runner --config /secure/config/client-verification.json --output /secure/reports/client-independence.json
 ```
 
 The report is signed with Ed25519. After the verifier has completed and the
