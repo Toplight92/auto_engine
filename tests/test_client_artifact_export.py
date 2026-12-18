@@ -5,6 +5,8 @@ import unittest
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.core.storage_write_coordination import StorageWriteCoordinator
+
 from app.core.client_artifact_export import (
     build_client_artifact_package,
     write_client_artifact_package,
@@ -56,7 +58,10 @@ class ClientArtifactExportTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as temp:
             destination = Path(temp) / "client-package"
-            result = write_client_artifact_package(package, destination)
+            coordinator = StorageWriteCoordinator(Path(temp) / "storage.lock")
+            result = write_client_artifact_package(
+                package, destination, write_coordinator=coordinator
+            )
             self.assertEqual(result["status"], "exported")
             self.assertEqual(result["artifact_count"], 1)
             manifest = json.loads((destination / "manifest.json").read_text())
@@ -81,8 +86,11 @@ class ClientArtifactExportTests(unittest.TestCase):
             destination.mkdir()
             marker = destination / "keep.txt"
             marker.write_text("keep")
+            coordinator = StorageWriteCoordinator(Path(temp) / "storage.lock")
             with self.assertRaises(FileExistsError):
-                write_client_artifact_package(package, destination)
+                write_client_artifact_package(
+                    package, destination, write_coordinator=coordinator
+                )
             self.assertEqual(marker.read_text(), "keep")
 
     def test_unsafe_project_id_is_rejected(self):
