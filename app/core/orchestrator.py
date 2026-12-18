@@ -267,7 +267,6 @@ class Orchestrator:
             message="Project record and history retrieved. No maintenance access was opened.",
             project_id=project.project_id,
             project_code=project.project_code,
-            project_code=project.project_code,
             data={
                 "project_code": project.project_code,
                 "project_name": project.title,
