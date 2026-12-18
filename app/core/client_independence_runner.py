@@ -231,7 +231,10 @@ def run_independence_verification(config: dict[str, Any]) -> dict[str, Any]:
     if not private_key_path:
         raise RunnerError("Signing private key file is not configured.")
     try:
-        key_file = Path(private_key_path)
+        key_file = Path(private_key_path).resolve()
+        repository_root = Path(__file__).resolve().parents[2]
+        if key_file.is_relative_to(repository_root):
+            raise RunnerError("Signing private key must be stored outside the repository.")
         if key_file.stat().st_mode & 0o077:
             raise RunnerError("Signing private key permissions must be restricted to its owner.")
         private_key_pem = key_file.read_bytes()
