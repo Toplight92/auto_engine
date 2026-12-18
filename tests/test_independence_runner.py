@@ -37,6 +37,7 @@ class IndependenceSignatureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             key_path = Path(directory) / "signing.pem"
             key_path.write_bytes(self.private_pem)
+            key_path.chmod(0o600)
             config = {
                 "project_id": "P-1",
                 "handover_reference": "handover-1",
