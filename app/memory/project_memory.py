@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -391,6 +392,145 @@ class ProjectMemory:
         return sorted(project_ids)
 
 
+
+
+    def migrate_legacy_projects(
+        self,
+        *,
+        batch_size: int = 250,
+        dry_run: bool = True,
+    ) -> Dict[str, Any]:
+        """Backfill stored projects into the registry using bounded memory.
+
+        Dry-run is the default. Applying the migration is idempotent: existing
+        codes are preserved, missing codes are written atomically, and original
+        history and artifact files are never moved or deleted.
+        """
+        if not 1 <= batch_size <= 1000:
+            raise ValueError("Migration batch size must be between 1 and 1000.")
+
+        result: Dict[str, Any] = {
+            "dry_run": dry_run,
+            "scanned": 0,
+            "already_indexed": 0,
+            "registered": 0,
+            "codes_backfilled": 0,
+            "failed": 0,
+            "error_samples": [],
+            "complete": False,
+        }
+        batch: List[Dict[str, Any]] = []
+
+        # Reserve every pre-existing code before allocating codes for legacy
+        # records that have none. Filesystem iteration order is not guaranteed.
+        if not dry_run:
+            imported_codes: List[str] = []
+
+            def reserve_imported_batch() -> None:
+                if imported_codes:
+                    self.registry.advance_sequences_for_codes(imported_codes)
+                    imported_codes.clear()
+
+            with os.scandir(self.base_dir) as code_entries:
+                for entry in code_entries:
+                    if not entry.is_dir(follow_symlinks=False):
+                        continue
+                    candidate = Path(entry.path) / "project.json"
+                    if os.path.islink(candidate) or not candidate.is_file():
+                        continue
+                    try:
+                        snapshot = json.loads(candidate.read_text(encoding="utf-8"))
+                        if (
+                            isinstance(snapshot, dict)
+                            and str(snapshot.get("project_id") or "").strip() == entry.name
+                            and snapshot.get("project_code")
+                        ):
+                            imported_codes.append(str(snapshot["project_code"]))
+                            if len(imported_codes) >= batch_size:
+                                reserve_imported_batch()
+                    except (OSError, UnicodeError, json.JSONDecodeError):
+                        # The main pass records malformed/unreadable snapshots.
+                        continue
+            reserve_imported_batch()
+
+        def note_error(project_dir: str, exc: Exception) -> None:
+            result["failed"] += 1
+            if len(result["error_samples"]) < 50:
+                result["error_samples"].append({
+                    "project_directory": project_dir,
+                    "error_type": type(exc).__name__,
+                })
+
+        def flush_batch() -> None:
+            if not batch:
+                return
+            try:
+                codes = self.registry.register_projects(batch)
+                registered = list(zip(batch, codes))
+            except Exception:
+                # Isolate a bad legacy row rather than losing a whole batch.
+                registered = []
+                for item in batch:
+                    try:
+                        code = self.registry.register_project(item)
+                        registered.append((item, code))
+                    except Exception as exc:
+                        note_error(str(item.get("project_id") or "unknown"), exc)
+
+            for item, code in registered:
+                project_id = str(item["project_id"])
+                project_file = self._project_file(project_id)
+                if not item.get("project_code"):
+                    item["project_code"] = code
+                    temporary_file = project_file.with_name("project.json.registry.tmp")
+                    try:
+                        temporary_file.write_text(
+                            json.dumps(item, indent=2, ensure_ascii=False),
+                            encoding="utf-8",
+                        )
+                        temporary_file.replace(project_file)
+                        result["codes_backfilled"] += 1
+                    except Exception as exc:
+                        try:
+                            temporary_file.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        note_error(project_id, exc)
+                result["registered"] += 1
+            batch.clear()
+
+        with os.scandir(self.base_dir) as entries:
+            for entry in entries:
+                if not entry.is_dir(follow_symlinks=False):
+                    continue
+                project_file = Path(entry.path) / "project.json"
+                if os.path.islink(project_file) or not project_file.is_file():
+                    continue
+
+                result["scanned"] += 1
+                try:
+                    data = json.loads(project_file.read_text(encoding="utf-8"))
+                    if not isinstance(data, dict):
+                        raise ValueError("Project snapshot must be a JSON object.")
+                    project_id = str(data.get("project_id") or "").strip()
+                    if not project_id or project_id != entry.name:
+                        raise ValueError("Project ID does not match its storage directory.")
+
+                    if self.registry.get_by_project_id(project_id):
+                        result["already_indexed"] += 1
+                    if dry_run:
+                        continue
+                    batch.append(data)
+                    if len(batch) >= batch_size:
+                        flush_batch()
+                except Exception as exc:
+                    note_error(entry.name, exc)
+
+        if not dry_run:
+            flush_batch()
+        result["complete"] = True
+        result["eligible"] = result["scanned"] - result["failed"]
+        return result
 
     def search_projects(self, query: str = "", **filters: Any) -> List[Dict[str, Any]]:
         """Search indexed project identity and archive metadata."""
