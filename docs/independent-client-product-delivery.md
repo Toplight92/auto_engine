@@ -101,3 +101,25 @@ A provider adapter contract and first Railway-specific planning adapter are now 
 A guarded Railway GraphQL execution adapter has now been added in `app/core/railway_deployment.py`. It uses Railway's project-scoped token header, verifies that the token is scoped to the requested project and environment, verifies that the service belongs to that project, confirms that the environment belongs to the project, and checks the service's recent deployment history. The token is injected into the transport at runtime and is not written to project records or deployment results.
 
 The adapter remains disabled by default. Even when explicitly enabled by configuration, it requires client-control verification and an approval tied to the exact project, service, and environment. Approval must identify the approver, a traceable approval reference, and a timezone-aware timestamp. Existing services require a rollback deployment belonging to that service; a first deployment requires explicit acknowledgement that no rollback target exists. The adapter reports `DEPLOYMENT_TRIGGERED` only when Railway returns a deployment identifier. The main `DeploymentExecutor` can now dispatch to an injected Railway adapter when explicitly constructed with `dry_run=False`, supplied a validated Railway target (including provider project and environment IDs), and given the exact `DeploymentExecutionApproval`. The default executor and orchestrator remain dry-run. The orchestrator now accepts an explicitly constructed deployment executor and passes a per-project target and execution approval from `run_engineering_pipeline` into it. This is the only route for a caller that deliberately configures a Railway adapter and client-scoped credential transport; ordinary pipeline runs remain simulated. The executor records provider deployment, rollback, environment, and trigger metadata in its result, which the existing deployment audit persists; it does not store provider tokens. After a trigger, the orchestrator performs a read-only Railway deployment-status lookup. A `SUCCESS` status is recorded as `DEPLOYMENT_HEALTHY`; in-progress states remain `DEPLOYMENT_PENDING`; `FAILED` or `CRASHED` become `DEPLOYMENT_FAILED`; and a failed status lookup becomes `VERIFICATION_UNAVAILABLE`. The status and health-verification flag are persisted in the audit record. A healthy provider deployment is still not client acceptance, handover, or independence proof, and does not by itself promote the project to `deployed`.
+
+## Independent operation verification implementation
+
+The repository now includes `app/core/client_independence.py`. It provides an
+injected runtime-probe contract and an evidence-gated verifier. The verifier
+requires a recorded handover, checks that Auto Engine is disconnected, probes
+runtime health and a client operation, and checks persistence after restart.
+Hosted applications and automations additionally require scheduled-work and
+essential-integration probes. Any failed or unavailable probe blocks the
+`independence_verified` state.
+
+The orchestrator exposes `verify_client_independence(project_id)`. It refuses
+to run when no runtime probe adapter has been configured. The current tests use
+a fake adapter to validate orchestration, failure handling, and persistence;
+they do not connect to a live client runtime or prove that a real Auto Engine
+process has been stopped. A production adapter must perform those checks
+against the client's actual runtime, outside Auto Engine's own process and
+credentials, before independence can be claimed.
+
+The verifier records probe names, pass/fail outcomes, and sanitized error
+types, not credentials or secret values. A failed attempt remains handed over
+but does not advance the project to `independence_verified`.
