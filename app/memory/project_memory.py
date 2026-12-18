@@ -407,6 +407,19 @@ class ProjectMemory:
             return None
         return self.registry.get_by_project_id(project_id)
 
+
+    def rename_project(self, project_reference: str, project_name: str) -> Optional[Dict[str, Any]]:
+        """Change a project's display name without changing its permanent code."""
+        name = (project_name or "").strip()
+        if not name:
+            raise ValueError("Project name cannot be empty.")
+        if len(name) > 160:
+            raise ValueError("Project name cannot exceed 160 characters.")
+        project_id = self.resolve_project_id(project_reference)
+        if project_id is None:
+            return None
+        return self.update_project(project_id, {"title": name})
+
     def archive_project(self, project_reference: str) -> Optional[Dict[str, Any]]:
         """Mark a project archived without moving or deleting its records."""
         project_id = self.resolve_project_id(project_reference)
