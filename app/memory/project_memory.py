@@ -40,7 +40,6 @@ class ProjectMemory:
         if root == projects_root or projects_root not in root.parents:
             raise ValueError("Invalid project path.")
 
-        root.mkdir(parents=True, exist_ok=True)
         return root
 
     def _project_file(self, project_id: str) -> Path:
