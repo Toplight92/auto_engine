@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import uuid
@@ -49,6 +50,7 @@ class ProjectArchiveBackup:
         backup_root: Path,
         *,
         quiescence_confirmed: bool = False,
+        additional_sources: Dict[str, Path] | None = None,
     ) -> Dict[str, Any]:
         """Create a consistent backup after the caller has stopped project writes."""
         if quiescence_confirmed is not True:
@@ -94,6 +96,40 @@ class ProjectArchiveBackup:
                 })
                 self._copy_project_tree(project_dir, temporary / entry.name, temporary, files)
 
+            external_sources: List[Dict[str, Any]] = []
+            for source_name, source_value in sorted((additional_sources or {}).items()):
+                if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", source_name):
+                    raise ValueError(f"Invalid external archive source name: {source_name}")
+                source_input = Path(source_value).expanduser()
+                if source_input.is_symlink():
+                    raise ValueError(f"External archive source cannot be a symlink: {source_input}")
+                source = source_input.resolve()
+                if source == self.projects_dir or self.projects_dir in source.parents or source in self.projects_dir.parents:
+                    raise ValueError("External archive sources must not overlap the live project archive.")
+                if source == backup_root or backup_root in source.parents or source in backup_root.parents:
+                    raise ValueError("External archive sources and backup destination must not overlap.")
+                archive_prefix = f"external/{source_name}"
+                if not source.exists():
+                    external_sources.append({
+                        "name": source_name,
+                        "source_directory_name": source.name,
+                        "archive_prefix": archive_prefix,
+                        "available": False,
+                        "file_count": 0,
+                    })
+                    continue
+                if not source.is_dir():
+                    raise ValueError(f"External archive source is not a directory: {source}")
+                before_count = len(files)
+                self._copy_project_tree(source, temporary / archive_prefix, temporary, files)
+                external_sources.append({
+                    "name": source_name,
+                    "source_directory_name": source.name,
+                    "archive_prefix": archive_prefix,
+                    "available": True,
+                    "file_count": len(files) - before_count,
+                })
+
             metadata = {
                 "format": _FORMAT,
                 "format_version": _FORMAT_VERSION,
@@ -101,6 +137,7 @@ class ProjectArchiveBackup:
                 "source_directory_name": self.projects_dir.name,
                 "project_count": len(project_records),
                 "projects": project_records,
+                "external_sources": external_sources,
                 "files": files,
             }
             metadata_file = temporary / "manifest.json"
@@ -123,6 +160,7 @@ class ProjectArchiveBackup:
             "backup_path": str(destination),
             "project_count": len(project_records),
             "file_count": len(files),
+            "external_sources": external_sources,
             "manifest_sha256": _sha256(destination / "manifest.json"),
             "quiescence_confirmed": True,
         }
