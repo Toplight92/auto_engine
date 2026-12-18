@@ -360,14 +360,13 @@ class ProjectMemory:
 
         project["updated_at"] = datetime.now(timezone.utc).isoformat()
 
+        project["project_code"] = self.registry.register_project(project)
         project_file = self._project_file(project_id)
 
         project_file.write_text(
             json.dumps(project, indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
-
-        self.registry.register_project(project)
 
         self.record_event(
             project_id,
