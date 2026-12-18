@@ -267,6 +267,7 @@ class Orchestrator:
             message="Project record and history retrieved. No maintenance access was opened.",
             project_id=project.project_id,
             project_code=project.project_code,
+            project_code=project.project_code,
             data={
                 "project_code": project.project_code,
                 "project_name": project.title,
@@ -320,6 +321,7 @@ class Orchestrator:
             stage=stage,
             message=f"Project moved to stage: {stage}.",
             project_id=project.project_id,
+            project_code=project.project_code,
         )
 
     def resume_engineering_pipeline(
@@ -447,6 +449,7 @@ class Orchestrator:
                         stage="intake",
                         message=f"Dataset could not be imported: {exc}",
                         project_id=project.project_id,
+            project_code=project.project_code,
                         data={"invalid_dataset": True},
                     )
 
@@ -561,6 +564,7 @@ class Orchestrator:
                         f"implementations: {missing}"
                     ),
                     project_id=project.project_id,
+            project_code=project.project_code,
                     data={
                         "request": request,
                         "classification": classification,
@@ -593,6 +597,7 @@ class Orchestrator:
                         "data source through a configured integration."
                     ),
                     project_id=project.project_id,
+            project_code=project.project_code,
                     data={
                         "classification": classification,
                         "capability_audit": capability_audit,
@@ -646,6 +651,7 @@ class Orchestrator:
                             f"{data_analysis_result.error or 'unknown analysis error'}"
                         ),
                         project_id=project.project_id,
+            project_code=project.project_code,
                         data={
                             "data_analysis_plan": data_analysis_plan,
                             "data_analysis_result": data_analysis_result,
@@ -1058,6 +1064,7 @@ class Orchestrator:
                 )
                 client_runtime_manifest = build_client_runtime_manifest(
                     project_id=project.project_id,
+            project_code=project.project_code,
                     client_name=project.client_name,
                     required_capabilities=classification.required_capabilities,
                     integrations=project.integrations,
@@ -1069,6 +1076,7 @@ class Orchestrator:
                 # remains a scaffold and is deliberately not counted as a deliverable.
                 artifact_package = build_client_artifact_package(
                     project_id=project.project_id,
+            project_code=project.project_code,
                     client_name=project.client_name,
                     outputs={
                         "requirements": assessment,
