@@ -32,6 +32,7 @@ from app.core.llm_reasoning import LLMReasoning
 from app.core.deployment_audit import DeploymentAudit
 from app.core.client_runtime import build_client_runtime_manifest
 from app.core.client_handover import ClientHandoverEvidence, ClientHandoverManager
+from app.core.client_independence import ClientIndependenceVerifier
 from app.core.client_runtime_package import build_client_runtime_package
 from app.core.client_artifact_export import (
     build_client_artifact_package,
@@ -100,6 +101,7 @@ class Orchestrator:
         project_memory: Optional[ProjectMemory] = None,
         llm_reasoning: Optional[LLMReasoning] = None,
         deployment_executor: Optional[DeploymentExecutor] = None,
+        independence_probe_adapter: Optional[Any] = None,
     ) -> None:
         self.state = state or engine_state
         self.project_memory = project_memory or ProjectMemory()
@@ -157,6 +159,14 @@ class Orchestrator:
         )
         self.client_handover_manager = ClientHandoverManager(
             project_memory=self.project_memory,
+        )
+        self.client_independence_verifier = (
+            ClientIndependenceVerifier(
+                adapter=independence_probe_adapter,
+                project_memory=self.project_memory,
+            )
+            if independence_probe_adapter is not None
+            else None
         )
         self.delivery_agent = DeliveryAgent(state=self.state)
         self.design_specification_agent = UIDesignSpecificationAgent()
@@ -1161,6 +1171,17 @@ class Orchestrator:
         if project is None:
             raise ValueError(f"Project not found: {project_id}")
         return self.client_handover_manager.hand_over(project, evidence)
+
+    def verify_client_independence(self, project_id: str):
+        """Run independence probes against a handed-over client runtime."""
+        if self.client_independence_verifier is None:
+            raise RuntimeError(
+                "No client runtime probe adapter is configured; independence cannot be claimed."
+            )
+        project = self.recover_project(project_id)
+        if project is None:
+            raise ValueError(f"Project not found: {project_id}")
+        return self.client_independence_verifier.verify(project)
 
     def get_status(self) -> Dict[str, Any]:
         """Return the current engine state."""
