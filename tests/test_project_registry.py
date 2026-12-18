@@ -195,7 +195,7 @@ class ProjectRegistryTests(unittest.TestCase):
         )
         self.write_legacy_project("legacy-next", "Next Project")
 
-        self.memory.migrate_legacy_projects(dry_run=False)
+        self.memory.migrate_legacy_projects(batch_size=1, dry_run=False)
 
         imported = self.memory.registry.get_by_project_id("legacy-numbered")
         generated = self.memory.registry.get_by_project_id("legacy-next")
