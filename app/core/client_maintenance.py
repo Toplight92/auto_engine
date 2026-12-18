@@ -116,7 +116,10 @@ class ClientMaintenanceManager:
             raise MaintenanceEngagementError("Maintenance scope items must be unique.")
         if not isinstance(authorization.allowed_actions, list) or not authorization.allowed_actions:
             raise MaintenanceEngagementError("At least one maintenance action must be authorized.")
-        if any(action not in ALLOWED_MAINTENANCE_ACTIONS for action in authorization.allowed_actions):
+        if any(
+            not isinstance(action, str) or action not in ALLOWED_MAINTENANCE_ACTIONS
+            for action in authorization.allowed_actions
+        ):
             raise MaintenanceEngagementError("Authorization contains an unsupported maintenance action.")
         if len(set(authorization.allowed_actions)) != len(authorization.allowed_actions):
             raise MaintenanceEngagementError("Authorized actions must be unique.")
@@ -184,16 +187,20 @@ class ClientMaintenanceManager:
         now = datetime.now(timezone.utc)
         if now >= _parse_timestamp(authorization["expires_at"], "authorization expiry"):
             raise MaintenanceEngagementError("Maintenance authorization has expired.")
-        if evidence.scope_item not in authorization["scope"]:
+        if not isinstance(evidence.scope_item, str) or evidence.scope_item not in authorization["scope"]:
             raise MaintenanceEngagementError("Change is outside the client-authorized scope.")
-        if evidence.action not in authorization["allowed_actions"]:
+        if not isinstance(evidence.action, str) or evidence.action not in authorization["allowed_actions"]:
             raise MaintenanceEngagementError("Change action was not authorized by the client.")
-        if not evidence.summary.strip() or not evidence.test_evidence_reference.strip():
+        if (
+            not isinstance(evidence.summary, str) or not evidence.summary.strip()
+            or not isinstance(evidence.test_evidence_reference, str)
+            or not evidence.test_evidence_reference.strip()
+        ):
             raise MaintenanceEngagementError("Change summary and test evidence reference are required.")
         if evidence.action in MUTATING_ACTIONS:
-            if not evidence.delivery_reference.strip():
+            if not isinstance(evidence.delivery_reference, str) or not evidence.delivery_reference.strip():
                 raise MaintenanceEngagementError("A delivery or deployment reference is required.")
-            if not evidence.rollback_reference or not evidence.rollback_reference.strip():
+            if not isinstance(evidence.rollback_reference, str) or not evidence.rollback_reference.strip():
                 raise MaintenanceEngagementError("Mutating changes require a rollback reference.")
         if not isinstance(evidence.tests_passed, bool):
             raise MaintenanceEngagementError("Test outcome must be explicitly true or false.")
@@ -240,10 +247,20 @@ class ClientMaintenanceManager:
             raise MaintenanceEngagementError(
                 "Every recorded maintenance change must pass its tests before closure."
             )
-        if not evidence.client_return_reference.strip():
+        if (
+            not isinstance(evidence.client_return_reference, str)
+            or not evidence.client_return_reference.strip()
+        ):
             raise MaintenanceEngagementError("Client return/handover evidence is required.")
-        if not evidence.access_revocation_reference.strip():
+        if (
+            not isinstance(evidence.access_revocation_reference, str)
+            or not evidence.access_revocation_reference.strip()
+        ):
             raise MaintenanceEngagementError("Client maintenance access revocation evidence is required.")
+        if any(
+            change.get("action") in MUTATING_ACTIONS for change in record.get("changes", [])
+        ) and (not evidence.final_version or not evidence.final_version.strip()):
+            raise MaintenanceEngagementError("Final product version is required after a mutating change.")
         now = datetime.now(timezone.utc)
         record["status"] = "completed"
         record["closure"] = {
