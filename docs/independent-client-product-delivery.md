@@ -376,3 +376,29 @@ multi-host deployment will need a managed database, durable object storage for
 large artifacts, backup/restore procedures, retention controls, and migration
 testing at representative data volumes. The current implementation does not
 claim those operational scale guarantees.
+
+
+### Bulk migration of historical project records
+
+The registry now has a bounded-memory migration path for existing project folders.
+Run \`python -m scripts.migrate_project_registry\` first to produce a dry-run
+report. The command does not write project codes or registry rows unless
+\`--apply\` is supplied. Apply mode scans project directories incrementally,
+registers records in configurable SQLite batches, and writes a missing project
+code back to its original \`project.json\` through an atomic replacement.
+
+Migration is designed to be rerun safely. Existing project codes are retained,
+code collisions or malformed snapshots are reported as failures, and a bad
+record does not prevent later records from being processed. Symlinked project
+directories and symlinked snapshot files are skipped. The migration does not
+move or delete project directories, event histories, or deliverable artifacts.
+Imported codes in the \`AE-YYYY-NNNNNN\` format also advance the relevant yearly
+sequence so a subsequent new project does not reuse an imported number.
+
+The report includes scanned records, records already indexed, successful
+registrations, codes backfilled, failures, and a bounded sample of error types.
+The operation is a full directory scan; a million-record production migration
+must still be rehearsed against a backup and measured on the actual storage
+system before running against live records. This migration does not by itself
+convert file-backed project snapshots or histories to a managed database or
+object store.
