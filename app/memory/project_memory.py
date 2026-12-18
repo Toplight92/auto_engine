@@ -413,7 +413,7 @@ class ProjectMemory:
             "dry_run": dry_run,
             "scanned": 0,
             "already_indexed": 0,
-            "newly_indexed": 0,
+            "registered": 0,
             "codes_backfilled": 0,
             "failed": 0,
             "error_samples": [],
@@ -464,7 +464,7 @@ class ProjectMemory:
                         except OSError:
                             pass
                         note_error(project_id, exc)
-                result["newly_indexed"] += 1
+                result["registered"] += 1
             batch.clear()
 
         with os.scandir(self.base_dir) as entries:
