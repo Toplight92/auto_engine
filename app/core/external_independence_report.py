@@ -113,8 +113,10 @@ class ExternalIndependenceReportImporter:
             raise ExternalIndependenceReportError(
                 "A unique verification nonce is required."
             )
-        prior = project.agent_outputs.get("independence_verification", {})
-        if isinstance(prior, dict) and prior.get("nonce") == nonce:
+        prior_nonces = project.agent_outputs.get("independence_report_nonces", [])
+        if not isinstance(prior_nonces, list):
+            prior_nonces = []
+        if nonce in prior_nonces:
             raise ExternalIndependenceReportError("This report has already been imported.")
 
         raw_checks = report.get("checks")
@@ -150,6 +152,10 @@ class ExternalIndependenceReportImporter:
             )
 
         failed = [check.name for check in checks if not check.passed]
+        # A newly imported failed report must never leave an older verified
+        # status visible as if the latest verification still passed.
+        project.status = "handed_over"
+        project.current_stage = "handed_over"
         if failed:
             result = IndependenceVerificationResult(
                 project_id=project.project_id,
@@ -175,6 +181,7 @@ class ExternalIndependenceReportImporter:
         stored["runtime_id"] = runtime_id
         stored["external_report_imported"] = True
         project.agent_outputs["independence_verification"] = stored
+        project.agent_outputs["independence_report_nonces"] = (prior_nonces + [nonce])[-1000:]
         project.updated_at = now.isoformat()
         self.project_memory.save_project(project)
         self.project_memory.record_event(
