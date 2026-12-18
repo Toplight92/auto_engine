@@ -1290,11 +1290,13 @@ class Orchestrator:
         backup_root,
         *,
         quiescence_confirmed: bool = False,
+        additional_sources=None,
     ):
-        """Create a verified backup of the complete project archive."""
+        """Create a verified backup of project records and selected deliverables."""
         return self.project_memory.create_project_archive_backup(
             backup_root,
             quiescence_confirmed=quiescence_confirmed,
+            additional_sources=additional_sources,
         )
 
     def verify_project_archive_backup(self, backup_path):

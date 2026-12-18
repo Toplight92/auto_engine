@@ -512,3 +512,62 @@ digitally signed and is not a defense against a malicious actor who can alter
 both files and manifest. Store backups in a separately access-controlled,
 encrypted, off-host location and retain independent copies. No live production
 archive has been backed up or restored by this repository change.
+
+
+### Client deliverables included in archive backup
+
+The archive backup can now include the separately exported client deliverables
+directory. The Custodian CLI uses
+`AUTO_ENGINE_ARTIFACT_ROOT` (default
+`artifacts/client-deliverables`) and stores its contents under
+`external/client_deliverables/` inside the verified backup. Each exported
+delivery version, including its artifact files and package manifest, is copied
+as regular files and covered by the same size and SHA-256 checks as project
+records. The source directory is optional: when it does not exist yet, the
+backup records that it was unavailable rather than failing a project-only
+backup. A present source containing symlinks or unsupported filesystem entries
+fails closed.
+
+The archive restore places those files under
+`<restore-destination>/external/client_deliverables/`. It does not silently
+write them back over the configured live artifact root. The operator must
+inspect and verify the isolated restored tree before any separately approved
+cutover. The restored archive therefore contains both project records/history
+and the exported client deliverables needed to reconstruct the internal
+delivery package, while preserving the no-overwrite recovery rule.
+
+#### Custodian command-line workflow
+
+Stop the Auto Engine process and any other project writers before creating a
+backup. From the repository root:
+
+```bash
+python -m scripts.manage_project_archive backup --confirm-writes-paused
+```
+
+The command creates a timestamped backup beneath
+`backups/project-archives` by default and includes
+`artifacts/client-deliverables`. Set `AUTO_ENGINE_BACKUP_ROOT` and
+`AUTO_ENGINE_ARTIFACT_ROOT` to use other storage locations. The CLI prints
+the exact backup path and file counts; retain that path with the operational
+backup log.
+
+Verify a backup before attempting recovery:
+
+```bash
+python -m scripts.manage_project_archive verify --backup-path /secure/backups/project-archive-...
+```
+
+Restore to a new, empty location for inspection and validation:
+
+```bash
+python -m scripts.manage_project_archive restore --backup-path /secure/backups/project-archive-... --destination /srv/auto-engine-recovery
+```
+
+The CLI never overwrites the live project archive, the source backup, or an
+existing non-empty restore destination. The `--confirm-writes-paused` flag is
+an operator attestation, not an automatic process shutdown or proof that all
+writers are stopped. Keep backups encrypted, access-controlled, and off-host;
+the checksum manifest detects accidental changes but is not digitally signed
+and cannot prevent a malicious party from replacing both data and manifest.
+No live production backup or restore has been executed by this change.

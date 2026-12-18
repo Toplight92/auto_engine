@@ -412,11 +412,13 @@ class ProjectMemory:
         backup_root: Path,
         *,
         quiescence_confirmed: bool = False,
+        additional_sources: Dict[str, Path] | None = None,
     ) -> Dict[str, Any]:
-        """Back up the registry and complete project record trees."""
+        """Back up project records and explicitly selected external deliverables."""
         return self.archive_backup.create_backup(
             backup_root,
             quiescence_confirmed=quiescence_confirmed,
+            additional_sources=additional_sources,
         )
 
     def verify_project_archive_backup(self, backup_path: Path) -> Dict[str, Any]:

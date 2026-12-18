@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import uuid
@@ -49,6 +50,7 @@ class ProjectArchiveBackup:
         backup_root: Path,
         *,
         quiescence_confirmed: bool = False,
+        additional_sources: Dict[str, Path] | None = None,
     ) -> Dict[str, Any]:
         """Create a consistent backup after the caller has stopped project writes."""
         if quiescence_confirmed is not True:
@@ -94,6 +96,40 @@ class ProjectArchiveBackup:
                 })
                 self._copy_project_tree(project_dir, temporary / entry.name, temporary, files)
 
+            external_sources: List[Dict[str, Any]] = []
+            for source_name, source_value in sorted((additional_sources or {}).items()):
+                if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", source_name):
+                    raise ValueError(f"Invalid external archive source name: {source_name}")
+                source_input = Path(source_value).expanduser()
+                if source_input.is_symlink():
+                    raise ValueError(f"External archive source cannot be a symlink: {source_input}")
+                source = source_input.resolve()
+                if source == self.projects_dir or self.projects_dir in source.parents or source in self.projects_dir.parents:
+                    raise ValueError("External archive sources must not overlap the live project archive.")
+                if source == backup_root or backup_root in source.parents or source in backup_root.parents:
+                    raise ValueError("External archive sources and backup destination must not overlap.")
+                archive_prefix = f"external/{source_name}"
+                if not source.exists():
+                    external_sources.append({
+                        "name": source_name,
+                        "source_directory_name": source.name,
+                        "archive_prefix": archive_prefix,
+                        "available": False,
+                        "file_count": 0,
+                    })
+                    continue
+                if not source.is_dir():
+                    raise ValueError(f"External archive source is not a directory: {source}")
+                before_count = len(files)
+                self._copy_project_tree(source, temporary / archive_prefix, temporary, files)
+                external_sources.append({
+                    "name": source_name,
+                    "source_directory_name": source.name,
+                    "archive_prefix": archive_prefix,
+                    "available": True,
+                    "file_count": len(files) - before_count,
+                })
+
             metadata = {
                 "format": _FORMAT,
                 "format_version": _FORMAT_VERSION,
@@ -101,6 +137,7 @@ class ProjectArchiveBackup:
                 "source_directory_name": self.projects_dir.name,
                 "project_count": len(project_records),
                 "projects": project_records,
+                "external_sources": external_sources,
                 "files": files,
             }
             metadata_file = temporary / "manifest.json"
@@ -123,6 +160,7 @@ class ProjectArchiveBackup:
             "backup_path": str(destination),
             "project_count": len(project_records),
             "file_count": len(files),
+            "external_sources": external_sources,
             "manifest_sha256": _sha256(destination / "manifest.json"),
             "quiescence_confirmed": True,
         }
@@ -196,8 +234,39 @@ class ProjectArchiveBackup:
 
         files = manifest.get("files")
         projects = manifest.get("projects")
-        if not isinstance(files, dict) or not isinstance(projects, list):
-            raise ValueError("Archive manifest file or project catalog is invalid.")
+        external_sources = manifest.get("external_sources", [])
+        if (
+            not isinstance(files, dict)
+            or not isinstance(projects, list)
+            or not isinstance(external_sources, list)
+        ):
+            raise ValueError("Archive manifest file, project, or external-source catalog is invalid.")
+
+        seen_external_names = set()
+        for source in external_sources:
+            if not isinstance(source, dict):
+                raise ValueError("Archive external-source metadata is invalid.")
+            name = source.get("name")
+            prefix = source.get("archive_prefix")
+            if (
+                not isinstance(name, str)
+                or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", name)
+                or name in seen_external_names
+                or prefix != f"external/{name}"
+                or not isinstance(source.get("available"), bool)
+                or not isinstance(source.get("file_count"), int)
+                or source["file_count"] < 0
+            ):
+                raise ValueError("Archive external-source metadata is invalid.")
+            seen_external_names.add(name)
+            actual_count = sum(
+                1 for file_name in files
+                if file_name.startswith(prefix + "/")
+            )
+            if actual_count != source["file_count"]:
+                raise ValueError(f"Archive external-source file count mismatch: {name}")
+            if not source["available"] and actual_count:
+                raise ValueError(f"Unavailable external source contains files: {name}")
 
         for relative_name, expected in files.items():
             relative = _safe_relative(relative_name)
@@ -262,6 +331,7 @@ class ProjectArchiveBackup:
             "valid": True,
             "project_count": len(catalog),
             "file_count": len(files),
+            "external_sources": external_sources,
             "manifest_sha256": _sha256(manifest_path),
         }
 
@@ -278,8 +348,18 @@ class ProjectArchiveBackup:
         """Restore to a new empty directory; never overwrite a live archive."""
         backup_path = Path(backup_path).resolve()
         destination = Path(destination).resolve()
-        if destination == self.projects_dir or self.projects_dir in destination.parents:
-            raise ValueError("Recovery destination cannot be inside the current live project archive.")
+        if (
+            destination == self.projects_dir
+            or self.projects_dir in destination.parents
+            or destination in self.projects_dir.parents
+        ):
+            raise ValueError("Recovery destination cannot overlap the current live project archive.")
+        if (
+            destination == backup_path
+            or backup_path in destination.parents
+            or destination in backup_path.parents
+        ):
+            raise ValueError("Recovery destination cannot overlap the source backup.")
         if destination.exists():
             if not destination.is_dir() or any(destination.iterdir()):
                 raise FileExistsError("Recovery destination must not exist or must be empty.")
