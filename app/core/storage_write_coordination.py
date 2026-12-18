@@ -36,6 +36,9 @@ class StorageWriteCoordinator:
         self.timeout_seconds = float(timeout_seconds)
         self.lock_path.parent.mkdir(parents=True, exist_ok=True)
         self.lock_path.touch(mode=0o600, exist_ok=True)
+        if self.lock_path.stat().st_size == 0:
+            with self.lock_path.open("r+b") as seed:
+                seed.write(b"\\0")
         try:
             os.chmod(self.lock_path, 0o600)
         except OSError:
@@ -73,7 +76,7 @@ class StorageWriteCoordinator:
         """Hold a shared lock while a project or deliverable mutation is active."""
         handle = self.lock_path.open("a+b")
         try:
-            if not self._acquire(handle, fcntl.LOCK_SH):
+            if not self._acquire(handle, fcntl.LOCK_SH if fcntl is not None else None):
                 raise TimeoutError("Timed out waiting for the storage writer gate.")
             yield
         finally:
@@ -88,7 +91,7 @@ class StorageWriteCoordinator:
             if self._pause_handle is not None:
                 return True
             handle = self.lock_path.open("a+b")
-            if not self._acquire(handle, fcntl.LOCK_EX):
+            if not self._acquire(handle, fcntl.LOCK_EX if fcntl is not None else None):
                 handle.close()
                 return False
             self._pause_handle = handle
@@ -102,7 +105,7 @@ class StorageWriteCoordinator:
                 raise RuntimeError("Storage writers were not paused by this coordinator.")
             self._pause_handle = None
             try:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                self._release(handle)
             finally:
                 handle.close()
 
