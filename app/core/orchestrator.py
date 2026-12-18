@@ -1285,6 +1285,29 @@ class Orchestrator:
                 project_id=project.project_id if project else None,
             )
 
+    def create_project_archive_backup(
+        self,
+        backup_root,
+        *,
+        quiescence_confirmed: bool = False,
+    ):
+        """Create a verified backup of the complete project archive."""
+        return self.project_memory.create_project_archive_backup(
+            backup_root,
+            quiescence_confirmed=quiescence_confirmed,
+        )
+
+    def verify_project_archive_backup(self, backup_path):
+        """Verify a project archive backup before any recovery attempt."""
+        return self.project_memory.verify_project_archive_backup(backup_path)
+
+    def restore_project_archive_backup(self, backup_path, destination):
+        """Restore an archive into a separate directory without replacing live data."""
+        return self.project_memory.restore_project_archive_backup(
+            backup_path,
+            destination,
+        )
+
     def preview_project_version_restore(
         self,
         project_reference: str,
