@@ -57,6 +57,9 @@ class Project:
     updated_at: str = field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
+    # Custodian-facing immutable registry identifier; appended to preserve
+    # positional compatibility for existing Project constructors.
+    project_code: Optional[str] = None
 
 
 @dataclass

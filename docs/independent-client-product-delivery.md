@@ -334,3 +334,45 @@ actions must be performed by a separately authorized provider adapter and
 verified workflow. The original delivered product remains independent when
 no maintenance engagement is active, and the project is not moved back into
 the Auto Engine build pipeline merely because a maintenance record exists.
+
+
+## Permanent project registry and archive
+
+Every project receives a permanent, human-readable project code when its first
+snapshot is saved. Codes use the format `AE-YYYY-NNNNNN` and are immutable for
+the lifetime of the project. The existing internal `project_id` remains the
+stable storage key; the project code is the Custodian-facing lookup key.
+The project title is stored as the project name, initially derived from the
+client's first request line when no separate title has been supplied.
+
+The registry is an indexed SQLite catalog stored beside the existing project
+records. It maintains unique project codes, project names, client names,
+lifecycle status, archive status, and timestamps. Indexed lookups and bounded
+searches do not need to load every project directory. Project snapshots and
+event histories remain in their existing per-project storage; the registry is
+an index, not a replacement for the source records or deliverable artifacts.
+SQLite uses transactional sequence allocation and a unique project-code
+constraint so concurrent project creation cannot intentionally allocate the
+same code.
+
+The orchestrator exposes project renaming, archive search, and read-only retrieval by project
+code. The project name can be corrected later without changing the permanent code. Retrieval returns the original project snapshot, registry metadata, and
+event history without opening a maintenance engagement or granting access to
+the client runtime. Code-based recovery is also supported by the existing
+project recovery path, so the maintenance workflow can resolve the original
+project without asking the Custodian to remember an internal storage ID.
+
+A handed-over or independence-verified project is marked archived in the
+registry. Archiving is a logical catalog status: it does not move, delete, or
+disconnect the project's records and does not alter the client's delivered
+product. Previous project history remains available. A separate maintenance
+engagement still requires a new client authorization, explicit scope, allowed
+actions, and time-limited access evidence.
+
+This is the first registry/archive foundation, not yet a complete million-
+project storage deployment. The current project snapshots and event histories
+are file-backed, while the registry is SQLite-backed. A production-scale
+multi-host deployment will need a managed database, durable object storage for
+large artifacts, backup/restore procedures, retention controls, and migration
+testing at representative data volumes. The current implementation does not
+claim those operational scale guarantees.

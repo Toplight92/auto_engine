@@ -84,6 +84,7 @@ class PipelineResult:
     message: str
     project_id: Optional[str] = None
     data: Dict[str, Any] = field(default_factory=dict)
+    project_code: Optional[str] = None
 
 
 class Orchestrator:
@@ -202,6 +203,8 @@ class Orchestrator:
             stage="intake",
             message="Project initialized successfully.",
             project_id=project.project_id,
+            project_code=project.project_code,
+            data={"project_name": project.title},
         )
 
     def recover_project(
@@ -223,6 +226,78 @@ class Orchestrator:
         self.state.set_action("project_recovered")
 
         return project
+
+
+    def search_project_archive(
+        self,
+        query: str = "",
+        *,
+        client_name: Optional[str] = None,
+        lifecycle_status: Optional[str] = None,
+        archive_status: Optional[str] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[Dict[str, Any]]:
+        """Search project codes, names, clients, and archive status."""
+        return self.project_memory.search_projects(
+            query,
+            client_name=client_name,
+            lifecycle_status=lifecycle_status,
+            archive_status=archive_status,
+            limit=limit,
+            offset=offset,
+        )
+
+    def retrieve_archived_project(self, project_reference: str) -> PipelineResult:
+        """Read a project by permanent code without starting maintenance."""
+        project = self.project_memory.load_project_object(project_reference)
+        if project is None:
+            return PipelineResult(
+                success=False,
+                stage="archive_lookup",
+                message=f"No archived project was found for: {project_reference}",
+            )
+        history = self.project_memory.get_history(project.project_id)
+        registry_record = self.project_memory.get_project_registry_record(
+            project.project_id
+        )
+        return PipelineResult(
+            success=True,
+            stage="archive_lookup",
+            message="Project record and history retrieved. No maintenance access was opened.",
+            project_id=project.project_id,
+            project_code=project.project_code,
+            data={
+                "project_code": project.project_code,
+                "project_name": project.title,
+                "project": project,
+                "registry": registry_record,
+                "history": history,
+                "maintenance_authorization_required": True,
+            },
+        )
+
+
+    def rename_project(self, project_reference: str, project_name: str) -> Dict[str, Any]:
+        """Update the searchable project name while preserving its project code."""
+        record = self.project_memory.rename_project(project_reference, project_name)
+        if record is None:
+            raise ValueError(f"Project not found: {project_reference}")
+        return record
+
+    def archive_completed_project(self, project_reference: str) -> Dict[str, Any]:
+        """Archive only a project that has completed client handover."""
+        project = self.project_memory.load_project_object(project_reference)
+        if project is None:
+            raise ValueError(f"Project not found: {project_reference}")
+        if project.status not in {"handed_over", "independence_verified"}:
+            raise ValueError(
+                "Only projects that have completed client handover can be archived."
+            )
+        record = self.project_memory.archive_project(project.project_id)
+        if record is None:
+            raise ValueError("Project registry record is unavailable.")
+        return record
 
     def set_stage(self, stage: str) -> PipelineResult:
         """Move the active project to a valid pipeline stage."""
@@ -253,6 +328,7 @@ class Orchestrator:
             stage=stage,
             message=f"Project moved to stage: {stage}.",
             project_id=project.project_id,
+            project_code=project.project_code,
         )
 
     def resume_engineering_pipeline(
@@ -330,6 +406,7 @@ class Orchestrator:
             )
             project = Project(
                 project_id=project_id,
+                title=(request.raw_request.strip().splitlines()[0][:120] if request.raw_request.strip() else "Untitled project"),
                 client_name=request.client_name or "Unknown Client",
                 description=request.raw_request,
                 current_stage="intake",
@@ -379,6 +456,7 @@ class Orchestrator:
                         stage="intake",
                         message=f"Dataset could not be imported: {exc}",
                         project_id=project.project_id,
+                        project_code=project.project_code,
                         data={"invalid_dataset": True},
                     )
 
@@ -493,6 +571,7 @@ class Orchestrator:
                         f"implementations: {missing}"
                     ),
                     project_id=project.project_id,
+                    project_code=project.project_code,
                     data={
                         "request": request,
                         "classification": classification,
@@ -525,6 +604,7 @@ class Orchestrator:
                         "data source through a configured integration."
                     ),
                     project_id=project.project_id,
+                    project_code=project.project_code,
                     data={
                         "classification": classification,
                         "capability_audit": capability_audit,
@@ -578,6 +658,7 @@ class Orchestrator:
                             f"{data_analysis_result.error or 'unknown analysis error'}"
                         ),
                         project_id=project.project_id,
+                        project_code=project.project_code,
                         data={
                             "data_analysis_plan": data_analysis_plan,
                             "data_analysis_result": data_analysis_result,
