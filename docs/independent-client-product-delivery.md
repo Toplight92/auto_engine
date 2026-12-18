@@ -145,3 +145,137 @@ assurance, operate a real external supervisor, stop Auto Engine, or probe a
 live client runtime. The independent runner, asymmetric signature/key
 provisioning, cross-project replay protection, and real provider/runtime probes
 remain to be implemented and exercised before this stage is production-ready.
+
+
+### External independence runner (hosted applications and automations)
+
+The first external runner is available at
+`tools/client_independence_runner.py`. It is intended to run on a dedicated
+verification machine that is not the Auto Engine host. It supports
+`hosted_application` and `automation` delivery modes using SSH-controlled
+Linux systemd and Docker Compose targets.
+
+The runner requires separate SSH access definitions for the Auto Engine host
+and the client runtime host. It stops the configured Auto Engine systemd
+service, confirms that systemd reports it inactive, and only then begins
+client probes. It checks the client health endpoint, executes a client
+canary operation, writes a unique persistence marker, restarts the client API
+container, and reads the marker back. Hosted applications and automations
+also require a scheduled-work endpoint and one or more essential-integration
+health endpoints. Configure the scheduled-work endpoint so it returns the
+expected status only after a real scheduled canary has completed; a generic
+HTTP 200 is not sufficient evidence of scheduled execution.
+
+The runner intentionally leaves Auto Engine stopped. It does not restart the
+engineering service. A human operator or separate infrastructure supervisor
+must decide when it is safe to start Auto Engine again. If stopping or
+confirming the stopped state fails, the runner aborts and issues no report.
+If product probes fail after shutdown, it signs a failure report so the
+importer can record `INDEPENDENCE_NOT_VERIFIED`.
+
+#### Key generation
+
+Generate an Ed25519 key pair on the independent verification machine:
+
+```bash
+openssl genpkey -algorithm ED25519 -out independence-private.pem
+openssl pkey -in independence-private.pem -pubout -out independence-public.pem
+chmod 600 independence-private.pem
+```
+
+The private key must remain on the independent verifier and must never be
+copied to the Auto Engine host, repository, client product, or report. Copy
+only the public key to the trusted Auto Engine import environment through the
+organization's approved secret/configuration process.
+
+Install the project dependencies on the verifier host, then create a
+configuration file outside the repository. The following is the required
+shape; replace every placeholder with the actual client-specific endpoint,
+service, host, SSH identity, and generated handover reference:
+
+```json
+{
+  "project_id": "CLIENT-PROJECT-ID",
+  "handover_reference": "GENERATED-HANDOVER-REFERENCE",
+  "runtime_id": "CLIENT-RUNTIME-ID",
+  "delivery_mode": "hosted_application",
+  "signing_private_key_file": "/secure/keys/independence-private.pem",
+  "ssh": {
+    "auto_engine": {
+      "host": "engine-operator@ENGINE-HOST",
+      "identity_file": "/secure/ssh/engine",
+      "known_hosts_file": "/secure/ssh/known_hosts",
+      "service": "auto-engine.service"
+    },
+    "client_runtime": {
+      "host": "client-operator@CLIENT-HOST",
+      "identity_file": "/secure/ssh/client",
+      "known_hosts_file": "/secure/ssh/known_hosts",
+      "compose_file": "/srv/client-product/docker-compose.yml",
+      "service": "api"
+    }
+  },
+  "runtime": {
+    "health_url": "https://client.example/health",
+    "health_expected_status": 200,
+    "token_env": "CLIENT_RUNTIME_TEST_TOKEN",
+    "operation": {
+      "method": "POST",
+      "url": "https://client.example/api/independence-canary",
+      "json_body": {"operation": "verify-client-operation"},
+      "expected_status": 200
+    },
+    "persistence": {
+      "write_url": "https://client.example/api/test-records",
+      "write_method": "POST",
+      "write_json_body": {"purpose": "independence-verification"},
+      "write_expected_status": 201,
+      "record_id_field": "id",
+      "nonce_field": "verification_nonce",
+      "read_url_template": "https://client.example/api/test-records/{record_id}",
+      "read_method": "GET",
+      "read_expected_status": 200
+    },
+    "scheduled_work": {
+      "method": "GET",
+      "url": "https://client.example/api/verification/scheduled-canary",
+      "expected_status": 200
+    },
+    "essential_integrations": [
+      {
+        "method": "GET",
+        "url": "https://client.example/api/integrations/health",
+        "expected_status": 200
+      }
+    ]
+  }
+}
+```
+
+The client application must implement the canary and test-record endpoints
+safely. Use a dedicated test record namespace and ensure the canary cannot
+trigger a real payment, message blast, destructive write, or other production
+side effect. The runtime API token is read from the verifier host environment
+and is never written to the report.
+
+Run from the checked-out repository on the verifier machine:
+
+```bash
+python -m pip install -r requirements.txt
+python -m tools.client_independence_runner --config /secure/config/client-verification.json --output /secure/reports/client-independence.json
+```
+
+The report is signed with Ed25519. After the verifier has completed and the
+operator has deliberately restarted Auto Engine, import the report using
+`verify_report_signature(report, public_key_pem)` as the trusted signature
+callback to `Orchestrator.verify_client_independence(project_id, report,
+signature_verifier)`. The importer binds the report to the generated
+handover reference, checks its freshness and unique nonce, and validates
+the required checks.
+
+This runner is an initial Linux/systemd/Docker Compose implementation. It
+does not yet support Railway-native stop/start control, Windows hosts,
+Kubernetes, file-only deliveries, or source-repository acceptance. Those
+delivery types need their own external adapters and acceptance tests. The
+runner's SSH control and product endpoints must be configured and security
+reviewed per client; no live client deployment has been tested by CI.
