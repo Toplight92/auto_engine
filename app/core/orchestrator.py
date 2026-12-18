@@ -1262,7 +1262,7 @@ class Orchestrator:
         revoked_by: str,
         revocation_reference: str,
     ):
-        """Revoke a maintenance engagement and its scoped access."""
+        """Record externally completed access revocation for a maintenance engagement."""
         project = self.recover_project(project_id)
         if project is None:
             raise ValueError(f"Project not found: {project_id}")
