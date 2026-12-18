@@ -708,8 +708,7 @@ class ProjectMemory:
         # value at the same path, or remove the field so it can be re-entered.
         import re
         for path in historical["version"].get("redacted_fields", []):
-            parts = re.findall(r"[^.\\[\\]]+|\\[(\\d+)\\]", path)
-            parts = [int(part) if part.isdigit() else part for part in parts]
+            parts = [int(match.group(2)) if match.group(2) else match.group(1) for match in re.finditer(r"([^.\\[\\]]+)|\\[(\\d+)\\]", path)]
             source = current
             target = restored
             for part in parts[:-1]:
@@ -797,10 +796,9 @@ class ProjectMemory:
     @staticmethod
     def _path_exists(value: Any, path: str) -> bool:
         import re
-        parts = re.findall(r"[^.\\[\\]]+|\\[(\\d+)\\]", path)
+        parts = [int(match.group(2)) if match.group(2) else match.group(1) for match in re.finditer(r"([^.\\[\\]]+)|\\[(\\d+)\\]", path)]
         current = value
-        for raw in parts:
-            part = int(raw) if raw.isdigit() else raw
+        for part in parts:
             if isinstance(current, dict) and isinstance(part, str) and part in current:
                 current = current[part]
             elif isinstance(current, list) and isinstance(part, int) and part < len(current):
