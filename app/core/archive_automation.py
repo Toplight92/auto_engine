@@ -276,6 +276,7 @@ class BackupAutomationService:
                 "live_archive_modified": False,
                 "live_deliverables_modified": False,
             }
+            self._persist_drill_report(report)
             with self._status_lock:
                 self._status["drills_completed"] += 1
                 self._status["last_drill"] = report
@@ -290,12 +291,30 @@ class BackupAutomationService:
                 "live_archive_modified": False,
                 "live_deliverables_modified": False,
             }
+            self._persist_drill_report(report)
             with self._status_lock:
                 self._status["last_drill"] = report
             raise
         finally:
             if destination.exists():
                 shutil.rmtree(destination, ignore_errors=True)
+
+    def _persist_drill_report(self, report: Dict[str, Any]) -> None:
+        """Persist a recovery drill audit report outside its temporary restore."""
+        report_dir = Path(self.config.drill_root) / "reports"
+        report_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        report_path = report_dir / f"recovery-drill-{stamp}-{uuid.uuid4().hex[:8]}.json"
+        temporary = report_path.with_name(report_path.name + ".tmp")
+        temporary.write_text(
+            json.dumps(report, indent=2, ensure_ascii=False, sort_keys=True),
+            encoding="utf-8",
+        )
+        try:
+            os.chmod(temporary, 0o600)
+        except OSError:
+            pass
+        temporary.replace(report_path)
 
     def _record_error(self, message: str) -> None:
         with self._status_lock:
