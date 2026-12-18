@@ -11,7 +11,7 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator, Optional
+from typing import Iterator
 
 try:
     import fcntl
@@ -45,6 +45,9 @@ class StorageWriteCoordinator:
             pass
         self._pause_guard = threading.Lock()
         self._pause_handle = None
+        # flock locks are tied to open file descriptions; nested opens in the
+        # same thread would otherwise contend with the thread's own outer lock.
+        self._writer_local = threading.local()
 
     @classmethod
     def for_project_store(cls, projects_dir: str | Path) -> "StorageWriteCoordinator":
@@ -56,7 +59,7 @@ class StorageWriteCoordinator:
         timeout = float(os.getenv("AUTO_ENGINE_STORAGE_LOCK_TIMEOUT_SECONDS", "30"))
         return cls(path, timeout_seconds=timeout)
 
-    def _acquire(self, handle, operation: int) -> bool:
+    def _acquire(self, handle, operation: int | None) -> bool:
         deadline = time.monotonic() + self.timeout_seconds
         while True:
             try:
@@ -73,15 +76,35 @@ class StorageWriteCoordinator:
 
     @contextmanager
     def writer(self) -> Iterator[None]:
-        """Hold a shared lock while a project or deliverable mutation is active."""
+        """Hold a shared lock while a project or deliverable mutation is active.
+
+        Re-entering through another guarded ProjectMemory method on the same
+        thread reuses the outer lock instead of opening a competing file lock.
+        """
+        depth = getattr(self._writer_local, "depth", 0)
+        if depth:
+            self._writer_local.depth = depth + 1
+            try:
+                yield
+            finally:
+                self._writer_local.depth -= 1
+            return
+
         handle = self.lock_path.open("a+b")
+        acquired = False
         try:
-            if not self._acquire(handle, fcntl.LOCK_SH if fcntl is not None else None):
+            acquired = self._acquire(
+                handle, fcntl.LOCK_SH if fcntl is not None else None
+            )
+            if not acquired:
                 raise TimeoutError("Timed out waiting for the storage writer gate.")
+            self._writer_local.depth = 1
             yield
         finally:
+            self._writer_local.depth = 0
             try:
-                self._release(handle)
+                if acquired:
+                    self._release(handle)
             finally:
                 handle.close()
 
