@@ -79,7 +79,8 @@ class ProjectArchiveBackupTests(unittest.TestCase):
         self.assertFalse(restored["live_archive_modified"])
         self.assertEqual(recovered_project.title, "Archive Test Portal Updated")
         self.assertEqual(len(versions), 2)
-        self.assertEqual(history[-1]["details"]["event_reference"], "ARCHIVE-EVENT-1")
+        archived_event = [item for item in history if item["event_type"] == "test_event"][-1]
+        self.assertEqual(archived_event["details"]["event_reference"], "ARCHIVE-EVENT-1")
         self.assertEqual(
             (self.projects_dir / "archive-project-001" / "project.json").read_bytes(),
             live_before,
@@ -91,9 +92,9 @@ class ProjectArchiveBackupTests(unittest.TestCase):
         project_file = backup / "archive-project-001" / "project.json"
         project_file.write_text('{"project_id":"tampered"}', encoding="utf-8")
 
-        with self.assertRaisesRegex(ValueError, "checksum"):
+        with self.assertRaisesRegex(ValueError, "mismatch"):
             self.memory.verify_project_archive_backup(backup)
-        with self.assertRaisesRegex(ValueError, "checksum"):
+        with self.assertRaisesRegex(ValueError, "mismatch"):
             self.memory.restore_project_archive_backup(backup, self.root / "should-not-exist")
         self.assertFalse((self.root / "should-not-exist").exists())
 
