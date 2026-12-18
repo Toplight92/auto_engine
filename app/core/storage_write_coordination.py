@@ -15,24 +15,31 @@ from typing import Iterator, Optional
 
 try:
     import fcntl
-except ImportError:  # pragma: no cover - unsupported platforms fail closed
+except ImportError:  # pragma: no cover - Windows uses byte-range locking
     fcntl = None
+
+try:
+    import msvcrt
+except ImportError:  # pragma: no cover
+    msvcrt = None
 
 
 class StorageWriteCoordinator:
     """POSIX advisory shared/exclusive lock shared by all Auto Engine workers."""
 
     def __init__(self, lock_path: str | Path, *, timeout_seconds: float = 30.0) -> None:
-        if fcntl is None:
-            raise RuntimeError(
-                "Cross-process storage coordination requires POSIX flock support; "
-                "backup activation is disabled on this platform."
-            )
+        if fcntl is None and msvcrt is None:
+            raise RuntimeError("No supported cross-process file-locking backend is available.")
         if timeout_seconds <= 0:
             raise ValueError("Lock timeout must be positive.")
         self.lock_path = Path(lock_path).expanduser().resolve()
         self.timeout_seconds = float(timeout_seconds)
         self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+        self.lock_path.touch(mode=0o600, exist_ok=True)
+        try:
+            os.chmod(self.lock_path, 0o600)
+        except OSError:
+            pass
         self._pause_guard = threading.Lock()
         self._pause_handle = None
 
@@ -50,9 +57,13 @@ class StorageWriteCoordinator:
         deadline = time.monotonic() + self.timeout_seconds
         while True:
             try:
-                fcntl.flock(handle.fileno(), operation | fcntl.LOCK_NB)
+                if fcntl is not None:
+                    fcntl.flock(handle.fileno(), operation | fcntl.LOCK_NB)
+                else:  # Windows serializes readers as well as writers, but remains process-safe.
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
                 return True
-            except BlockingIOError:
+            except (BlockingIOError, OSError):
                 if time.monotonic() >= deadline:
                     return False
                 time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
@@ -67,7 +78,7 @@ class StorageWriteCoordinator:
             yield
         finally:
             try:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                self._release(handle)
             finally:
                 handle.close()
 
@@ -94,6 +105,14 @@ class StorageWriteCoordinator:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
             finally:
                 handle.close()
+
+    @staticmethod
+    def _release(handle) -> None:
+        if fcntl is not None:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        else:  # pragma: no cover - Windows
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
 
     @property
     def writers_paused(self) -> bool:
