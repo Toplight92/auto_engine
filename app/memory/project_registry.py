@@ -186,6 +186,26 @@ class ProjectRegistry:
             )
         return code
 
+
+    def advance_sequences_for_codes(self, project_codes: List[str]) -> None:
+        """Reserve imported code numbers before allocating any new project codes."""
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for project_code in project_codes:
+                match = re.fullmatch(r"AE-(\d{4})-(\d{6})", str(project_code).strip())
+                if not match:
+                    continue
+                year, number = int(match.group(1)), int(match.group(2))
+                db.execute(
+                    """
+                    INSERT INTO project_sequences(year, next_number)
+                    VALUES (?, ?)
+                    ON CONFLICT(year) DO UPDATE SET
+                        next_number = MAX(project_sequences.next_number, excluded.next_number)
+                    """,
+                    (year, number + 1),
+                )
+
     def register_project(self, project: Dict[str, Any]) -> str:
         """Register one project while preserving its permanent code."""
         with self._connection() as db:
