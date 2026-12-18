@@ -571,3 +571,38 @@ writers are stopped. Keep backups encrypted, access-controlled, and off-host;
 the checksum manifest detects accidental changes but is not digitally signed
 and cannot prevent a malicious party from replacing both data and manifest.
 No live production backup or restore has been executed by this change.
+
+
+## Automated Auto Engine archive protection
+
+The repository now contains an opt-in scheduler in `app/core/archive_automation.py` for project archive and client-deliverable backups.
+
+### Scheduled operation
+
+- The default policy is one backup every 24 hours.
+- Every scheduled backup includes the SQLite project registry, project records, event histories, immutable version snapshots, and the configured client-deliverables directory.
+- A backup is immediately verified after creation. A failed verification is treated as a failed cycle.
+- Default retention keeps at least the newest 14 verified backups and all verified backups younger than 90 days. Older verified backups outside those limits may be pruned.
+- Unknown directories and backups that fail verification are never automatically deleted.
+- A recovery drill runs after every seventh successful backup by default. It restores into an isolated temporary directory, reopens the recovered project memory, validates the project count and records, checks the restored deliverables count, then removes the temporary drill copy. The live archive and live deliverables are not modified by the drill.
+
+### Required runtime integration and safety boundary
+
+Scheduled backup is disabled by default. Set `AUTO_ENGINE_BACKUP_ENABLED=true` only after the actual runtime has supplied and tested two callbacks:
+
+1. `pause_writers()` must stop new writes to both the project archive and client-deliverables directory, then wait for all in-flight writes across every worker/process to finish. It returns true only after both stores are quiescent.
+2. `resume_writers()` must restore normal write operation for both stores, and must be called after every successful pause even when backup, verification, retention, or recovery testing fails.
+
+The scheduler refuses to create a backup if the runtime does not confirm quiescence. A Python thread lock is not treated as proof that other processes or workers have stopped writing. The service is deliberately not started as a side effect of importing the orchestrator or constructing a global singleton; the application lifecycle must explicitly configure and start it after the real writer-control adapter is ready.
+
+Environment settings:
+
+- `AUTO_ENGINE_BACKUP_ENABLED`: false by default.
+- `AUTO_ENGINE_BACKUP_ROOT`: defaults to `backups/project-archives`.
+- `AUTO_ENGINE_ARTIFACT_ROOT`: defaults to `artifacts/client-deliverables`.
+- `AUTO_ENGINE_BACKUP_INTERVAL_SECONDS`: defaults to 86400 (24 hours); minimum 60.
+- `AUTO_ENGINE_BACKUP_RETAIN_LAST`: defaults to 14; minimum 1.
+- `AUTO_ENGINE_BACKUP_RETAIN_DAYS`: defaults to 90; minimum 1.
+- `AUTO_ENGINE_BACKUP_DRILL_EVERY`: defaults to 7 successful backups; minimum 1.
+
+The scheduler exposes in-process status for its last backup, last recovery drill, counts, and last error. It does not upload backups off-host or encrypt them. Production rollout must configure separately access-controlled, encrypted, off-host backup storage and test the real pause/resume adapter. Until that runtime integration is present and exercised, the feature is an implemented, tested automation component—not an active production backup service.
