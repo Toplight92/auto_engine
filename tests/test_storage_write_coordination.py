@@ -119,3 +119,18 @@ def test_pause_waits_for_writer_in_another_process(tmp_path):
         if child.is_alive():
             child.terminate()
             child.join(timeout=1)
+
+def test_save_project_can_reenter_guarded_event_write(tmp_path, monkeypatch):
+    from app.core.models import Project
+
+    monkeypatch.setenv(
+        "AUTO_ENGINE_STORAGE_LOCK_FILE", str(tmp_path / "reentrant.lock")
+    )
+    memory = ProjectMemory(tmp_path / "projects")
+    project = Project(project_id="project-reentrant", title="Reentrant write")
+
+    saved_path = memory.save_project(project)
+
+    assert saved_path.exists()
+    assert memory.get_history("project-reentrant")[-1]["event_type"] == "project_saved"
+
