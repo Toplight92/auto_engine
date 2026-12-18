@@ -9,7 +9,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from app.core.independence_signatures import sign_report, verify_report_signature
-from tools.client_independence_runner import run_independence_verification
+from app.core.client_independence_runner import run_independence_verification
 
 
 class IndependenceSignatureTests(unittest.TestCase):
@@ -63,8 +63,8 @@ class IndependenceSignatureTests(unittest.TestCase):
                     },
                 },
             }
-            with patch("tools.client_independence_runner._ssh", side_effect=[None, RuntimeError("not stopped")]), \\
-                 patch("tools.client_independence_runner._http") as http:
+            with patch("app.core.client_independence_runner._ssh", side_effect=[None, RuntimeError("not stopped")]), \\
+                 patch("app.core.client_independence_runner._http") as http:
                 with self.assertRaises(RuntimeError):
                     run_independence_verification(config)
                 http.assert_not_called()
@@ -130,8 +130,8 @@ class IndependenceSignatureTests(unittest.TestCase):
                     body_nonce[0] = body["verification_nonce"]
                 return fake_http(method, url, body, token, timeout)
 
-            with patch("tools.client_independence_runner._ssh", side_effect=fake_ssh), \
-                 patch("tools.client_independence_runner._http", side_effect=capture_http):
+            with patch("app.core.client_independence_runner._ssh", side_effect=fake_ssh), \
+                 patch("app.core.client_independence_runner._http", side_effect=capture_http):
                 report = run_independence_verification(config)
 
             self.assertEqual(len(ssh_calls), 3)
