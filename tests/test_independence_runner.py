@@ -32,6 +32,43 @@ class IndependenceSignatureTests(unittest.TestCase):
         signed["project_id"] = "P-2"
         self.assertFalse(verify_report_signature(signed, self.public_pem))
 
+
+    def test_runner_aborts_without_probing_when_engine_stop_cannot_be_confirmed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            key_path = Path(directory) / "signing.pem"
+            key_path.write_bytes(self.private_pem)
+            config = {
+                "project_id": "P-1",
+                "handover_reference": "handover-1",
+                "runtime_id": "runtime-1",
+                "delivery_mode": "hosted_application",
+                "signing_private_key_file": str(key_path),
+                "ssh": {
+                    "auto_engine": {
+                        "host": "engine-host", "identity_file": "/id",
+                        "known_hosts_file": "/known", "service": "auto-engine.service",
+                    },
+                    "client_runtime": {
+                        "host": "client-host", "identity_file": "/client-id",
+                        "known_hosts_file": "/known", "compose_file": "/srv/compose.yml",
+                        "service": "api",
+                    },
+                },
+                "runtime": {
+                    "health_url": "https://client.example/health",
+                    "operation": {"url": "https://client.example/canary"},
+                    "persistence": {
+                        "write_url": "https://client.example/records",
+                        "read_url_template": "https://client.example/records/{record_id}",
+                    },
+                },
+            }
+            with patch("tools.client_independence_runner._ssh", side_effect=[None, RuntimeError("not stopped")]), \\
+                 patch("tools.client_independence_runner._http") as http:
+                with self.assertRaises(RuntimeError):
+                    run_independence_verification(config)
+                http.assert_not_called()
+
     def test_runner_stops_engine_before_probes_and_signs_report(self):
         with tempfile.TemporaryDirectory() as directory:
             key_path = Path(directory) / "signing.pem"
