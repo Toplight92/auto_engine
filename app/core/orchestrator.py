@@ -277,6 +277,14 @@ class Orchestrator:
             },
         )
 
+
+    def rename_project(self, project_reference: str, project_name: str) -> Dict[str, Any]:
+        """Update the searchable project name while preserving its project code."""
+        record = self.project_memory.rename_project(project_reference, project_name)
+        if record is None:
+            raise ValueError(f"Project not found: {project_reference}")
+        return record
+
     def archive_completed_project(self, project_reference: str) -> Dict[str, Any]:
         """Archive only a project that has completed client handover."""
         project = self.project_memory.load_project_object(project_reference)
