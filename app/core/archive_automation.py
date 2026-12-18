@@ -23,7 +23,7 @@ from app.memory.project_archive_backup import ProjectArchiveBackup
 from app.memory.project_memory import ProjectMemory
 
 
-_BACKUP_NAME = re.compile(r"^project-archive-\\d{8}T\\d{6}Z-[a-f0-9]{10}$")
+_BACKUP_NAME = re.compile(r"^project-archive-\d{8}T\d{6}Z-[a-f0-9]{10}$")
 
 
 @dataclass(frozen=True)
