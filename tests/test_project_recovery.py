@@ -84,7 +84,8 @@ class ProjectVersionRecoveryTests(unittest.TestCase):
         self.assertEqual(event["details"]["source_version_number"], 1)
         self.assertEqual(event["details"]["approval_reference"], "RECOVERY-APPROVAL-2026-01")
         snapshot_text = json.dumps(self.memory.get_project_version(self.code, 4)["snapshot"])
-        self.assertNotIn("__REDACTED__", snapshot_text)
+        self.assertIn("__REDACTED__", snapshot_text)
+        self.assertNotIn("current-key-v2", snapshot_text)
 
     def test_missing_historical_credential_is_not_restored_as_redaction_marker(self):
         current = self.memory.load_project(self.project.project_id)
