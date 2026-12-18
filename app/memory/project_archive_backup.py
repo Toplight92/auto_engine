@@ -316,8 +316,18 @@ class ProjectArchiveBackup:
         """Restore to a new empty directory; never overwrite a live archive."""
         backup_path = Path(backup_path).resolve()
         destination = Path(destination).resolve()
-        if destination == self.projects_dir or self.projects_dir in destination.parents:
-            raise ValueError("Recovery destination cannot be inside the current live project archive.")
+        if (
+            destination == self.projects_dir
+            or self.projects_dir in destination.parents
+            or destination in self.projects_dir.parents
+        ):
+            raise ValueError("Recovery destination cannot overlap the current live project archive.")
+        if (
+            destination == backup_path
+            or backup_path in destination.parents
+            or destination in backup_path.parents
+        ):
+            raise ValueError("Recovery destination cannot overlap the source backup.")
         if destination.exists():
             if not destination.is_dir() or any(destination.iterdir()):
                 raise FileExistsError("Recovery destination must not exist or must be empty.")
