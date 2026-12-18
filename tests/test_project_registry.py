@@ -1,6 +1,7 @@
 """Tests for permanent project identity and indexed archive lookup."""
 
 import json
+from datetime import datetime, timezone
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -120,6 +121,112 @@ class ProjectRegistryTests(unittest.TestCase):
             self.memory.search_projects("Operations Portal")[0]["project_code"],
             original_code,
         )
+
+
+    def write_legacy_project(self, project_id, title, project_code=None):
+        project_dir = Path(self.temp_dir.name) / project_id
+        project_dir.mkdir()
+        payload = {
+            "project_id": project_id,
+            "title": title,
+            "client_name": "Archive Client",
+            "description": "Legacy project snapshot",
+            "status": "handed_over",
+            "current_stage": "delivery",
+            "requirements": [],
+            "integrations": [],
+            "agent_outputs": {},
+            "client_updates": [],
+            "approvals": [],
+            "deployment_readiness": {},
+        }
+        if project_code:
+            payload["project_code"] = project_code
+        project_file = project_dir / "project.json"
+        project_file.write_text(json.dumps(payload), encoding="utf-8")
+        return project_file
+
+    def test_bulk_migration_dry_run_does_not_change_project_files(self):
+        project_file = self.write_legacy_project("legacy-dry", "Dry Run Project")
+        original = project_file.read_bytes()
+
+        result = self.memory.migrate_legacy_projects(dry_run=True)
+
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["scanned"], 1)
+        self.assertEqual(result["registered"], 0)
+        self.assertEqual(project_file.read_bytes(), original)
+        self.assertIsNone(self.memory.registry.get_by_project_id("legacy-dry"))
+
+    def test_bulk_migration_backfills_codes_and_preserves_history(self):
+        project_file = self.write_legacy_project("legacy-apply", "Legacy Portal")
+        history_file = Path(self.temp_dir.name) / "legacy-apply" / "history.json"
+        history = [{"event_type": "old_event", "details": {"kept": True}}]
+        history_file.write_text(json.dumps(history), encoding="utf-8")
+        original_history = history_file.read_bytes()
+
+        result = self.memory.migrate_legacy_projects(batch_size=1, dry_run=False)
+
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["registered"], 1)
+        self.assertEqual(result["codes_backfilled"], 1)
+        recovered = self.memory.load_project_object("legacy-apply")
+        self.assertRegex(recovered.project_code, r"^AE-\d{4}-\d{6}$")
+        self.assertEqual(history_file.read_bytes(), original_history)
+        self.assertEqual(json.loads(project_file.read_text())["project_code"], recovered.project_code)
+
+    def test_bulk_migration_is_idempotent(self):
+        self.write_legacy_project("legacy-repeat", "Repeat Project")
+        first = self.memory.migrate_legacy_projects(dry_run=False)
+        code = self.memory.registry.get_by_project_id("legacy-repeat")["project_code"]
+
+        second = self.memory.migrate_legacy_projects(dry_run=False)
+
+        self.assertEqual(first["codes_backfilled"], 1)
+        self.assertEqual(second["codes_backfilled"], 0)
+        self.assertEqual(self.memory.registry.get_by_project_id("legacy-repeat")["project_code"], code)
+
+    def test_imported_current_year_code_advances_next_generated_sequence(self):
+        year = datetime.now(timezone.utc).year
+        self.write_legacy_project(
+            "legacy-numbered",
+            "Previously Numbered Project",
+            project_code=f"AE-{year}-000009",
+        )
+        self.write_legacy_project("legacy-next", "Next Project")
+
+        self.memory.migrate_legacy_projects(dry_run=False)
+
+        imported = self.memory.registry.get_by_project_id("legacy-numbered")
+        generated = self.memory.registry.get_by_project_id("legacy-next")
+        self.assertEqual(imported["project_code"], f"AE-{year}-000009")
+        self.assertEqual(generated["project_code"], f"AE-{year}-000010")
+
+    def test_bulk_migration_skips_invalid_snapshot_and_continues(self):
+        self.write_legacy_project("legacy-valid", "Valid Project")
+        invalid_dir = Path(self.temp_dir.name) / "legacy-invalid"
+        invalid_dir.mkdir()
+        (invalid_dir / "project.json").write_text("{not-json", encoding="utf-8")
+
+        result = self.memory.migrate_legacy_projects(dry_run=False)
+
+        self.assertEqual(result["failed"], 1)
+        self.assertEqual(result["registered"], 1)
+        self.assertIsNotNone(self.memory.registry.get_by_project_id("legacy-valid"))
+        self.assertIsNone(self.memory.registry.get_by_project_id("legacy-invalid"))
+
+    def test_bulk_migration_skips_symlinked_project_directories(self):
+        self.write_legacy_project("legacy-real", "Real Project")
+        link = Path(self.temp_dir.name) / "legacy-link"
+        try:
+            link.symlink_to(Path(self.temp_dir.name) / "legacy-real", target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("Directory symlinks are unavailable on this platform.")
+
+        result = self.memory.migrate_legacy_projects(dry_run=False)
+
+        self.assertEqual(result["scanned"], 1)
+        self.assertIsNone(self.memory.registry.get_by_project_id("legacy-link"))
 
     def test_unknown_code_does_not_resolve(self):
         self.assertIsNone(self.memory.load_project_object("AE-2099-999999"))
