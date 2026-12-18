@@ -43,12 +43,19 @@ class IndependenceSignatureTests(unittest.TestCase):
                 "delivery_mode": "hosted_application",
                 "signing_private_key_file": str(key_path),
                 "ssh": {
-                    "host": "verifier-target",
-                    "identity_file": "/secure/ssh/id",
-                    "known_hosts_file": "/secure/ssh/known_hosts",
-                    "auto_engine_service": "auto-engine.service",
-                    "client_runtime_compose_file": "/srv/client/docker-compose.yml",
-                    "client_runtime_service": "api",
+                    "auto_engine": {
+                        "host": "auto-engine-host",
+                        "identity_file": "/secure/ssh/engine-id",
+                        "known_hosts_file": "/secure/ssh/known_hosts",
+                        "service": "auto-engine.service",
+                    },
+                    "client_runtime": {
+                        "host": "client-runtime-host",
+                        "identity_file": "/secure/ssh/client-id",
+                        "known_hosts_file": "/secure/ssh/known_hosts",
+                        "compose_file": "/srv/client/docker-compose.yml",
+                        "service": "api",
+                    },
                 },
                 "runtime": {
                     "health_url": "https://client.example/health",
@@ -91,9 +98,11 @@ class IndependenceSignatureTests(unittest.TestCase):
                 report = run_independence_verification(config)
 
             self.assertEqual(len(ssh_calls), 3)
-            self.assertIn("systemctl stop", ssh_calls[0])
-            self.assertIn("systemctl is-active", ssh_calls[1])
-            self.assertIn("docker compose", ssh_calls[2])
+            self.assertIn("systemctl stop", ssh_calls[0][1])
+            self.assertIn("systemctl is-active", ssh_calls[1][1])
+            self.assertIn("docker compose", ssh_calls[2][1])
+            self.assertEqual(ssh_calls[0][0]["host"], "auto-engine-host")
+            self.assertEqual(ssh_calls[2][0]["host"], "client-runtime-host")
             self.assertEqual(report["auto_engine_state"], "stopped")
             self.assertTrue(verify_report_signature(report, self.public_pem))
             self.assertEqual(
