@@ -9,6 +9,9 @@ from app.core.external_independence_report import (
     ExternalIndependenceReportImporter,
 )
 from app.core.models import Project
+from app.core.independence_signatures import sign_report, verify_report_signature
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from app.memory.project_memory import ProjectMemory
 
 
@@ -35,6 +38,16 @@ class ExternalIndependenceReportTests(unittest.TestCase):
         )
         ClientHandoverManager(self.memory).hand_over(self.project, evidence)
         self.importer = ExternalIndependenceReportImporter(self.memory)
+        self.signing_key = Ed25519PrivateKey.generate()
+        self.private_key_pem = self.signing_key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+        self.public_key_pem = self.signing_key.public_key().public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
 
     def tearDown(self):
         self.temp.cleanup()
@@ -58,8 +71,11 @@ class ExternalIndependenceReportTests(unittest.TestCase):
         }
 
     def test_valid_signed_report_marks_independence_verified(self):
+        signed_report = sign_report(self.report(), self.private_key_pem)
         result = self.importer.import_report(
-            self.project, self.report(), lambda report: report.get("signature") == "external-signature"
+            self.project,
+            signed_report,
+            lambda report: verify_report_signature(report, self.public_key_pem),
         )
         self.assertTrue(result.verified)
         self.assertEqual(self.project.status, "independence_verified")
