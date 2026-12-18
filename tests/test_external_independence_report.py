@@ -93,6 +93,17 @@ class ExternalIndependenceReportTests(unittest.TestCase):
         self.assertFalse(result.verified)
         self.assertEqual(self.project.status, "handed_over")
 
+
+    def test_failed_new_report_cannot_leave_old_verified_state(self):
+        first = self.report()
+        self.importer.import_report(self.project, first, lambda _: True)
+        second = self.report()
+        second["nonce"] = "another-unique-nonce-12345"
+        second["checks"][0]["passed"] = False
+        result = self.importer.import_report(self.project, second, lambda _: True)
+        self.assertFalse(result.verified)
+        self.assertEqual(self.project.status, "handed_over")
+
     def test_same_report_nonce_cannot_be_imported_twice(self):
         report = self.report()
         self.importer.import_report(self.project, report, lambda _: True)
