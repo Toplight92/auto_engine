@@ -6,6 +6,7 @@ import time
 import pytest
 
 from app.core.storage_write_coordination import StorageWriteCoordinator
+from app.memory.project_memory import ProjectMemory
 
 
 def test_exclusive_pause_blocks_new_writers_until_resume(tmp_path):
@@ -68,3 +69,19 @@ def test_all_coordinators_for_same_project_store_share_lock_path(tmp_path):
     first = StorageWriteCoordinator.for_project_store(projects)
     second = StorageWriteCoordinator.for_project_store(projects)
     assert first.lock_path == second.lock_path
+
+
+def test_project_memory_mutations_obey_shared_backup_pause(tmp_path, monkeypatch):
+    lock_path = tmp_path / "engine-storage.lock"
+    monkeypatch.setenv("AUTO_ENGINE_STORAGE_LOCK_FILE", str(lock_path))
+    monkeypatch.setenv("AUTO_ENGINE_STORAGE_LOCK_TIMEOUT_SECONDS", "0.1")
+    memory = ProjectMemory(tmp_path / "projects")
+    backup_coordinator = StorageWriteCoordinator(lock_path, timeout_seconds=0.1)
+
+    assert backup_coordinator.pause_writers() is True
+    with pytest.raises(TimeoutError):
+        memory.record_event("project-1", "must_wait")
+    backup_coordinator.resume_writers()
+
+    event = memory.record_event("project-1", "write_after_backup")
+    assert event["event_type"] == "write_after_backup"
