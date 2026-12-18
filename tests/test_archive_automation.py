@@ -85,6 +85,9 @@ class BackupAutomationTests(unittest.TestCase):
         )
         self.assertEqual(self.artifact.read_bytes(), live_artifact)
         self.assertFalse(any((self.backups / "recovery-drills").glob("drill-*")))
+        reports = list((self.backups / "recovery-drills" / "reports").glob("recovery-drill-*.json"))
+        self.assertEqual(len(reports), 1)
+        self.assertEqual(json.loads(reports[0].read_text())["status"], "RECOVERY_DRILL_PASSED")
 
     def test_failed_pause_is_recorded_and_never_resumes_unpaused_runtime(self):
         service = BackupAutomationService(
