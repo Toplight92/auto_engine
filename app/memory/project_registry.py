@@ -7,6 +7,7 @@ avoids loading or scanning every project for ordinary code-based retrieval.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -26,8 +27,22 @@ class ProjectRegistry:
         connection.execute("PRAGMA busy_timeout = 30000")
         return connection
 
+
+    @contextmanager
+    def _connection(self):
+        """Yield a short-lived connection and always commit/close it."""
+        db = self._connect()
+        try:
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
     def _initialize(self) -> None:
-        with self._connect() as db:
+        with self._connection() as db:
             db.execute("PRAGMA journal_mode = WAL")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS project_sequences (
@@ -79,7 +94,7 @@ class ProjectRegistry:
             "handed_over", "independence_verified"
         } else "active"
 
-        with self._connect() as db:
+        with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
                 "SELECT project_code FROM projects WHERE project_id = ?",
@@ -146,7 +161,7 @@ class ProjectRegistry:
         return code
 
     def get_by_code(self, project_code: str) -> Optional[Dict[str, Any]]:
-        with self._connect() as db:
+        with self._connection() as db:
             row = db.execute(
                 "SELECT * FROM projects WHERE project_code = ? COLLATE NOCASE",
                 (project_code.strip(),),
@@ -154,7 +169,7 @@ class ProjectRegistry:
         return dict(row) if row else None
 
     def get_by_project_id(self, project_id: str) -> Optional[Dict[str, Any]]:
-        with self._connect() as db:
+        with self._connection() as db:
             row = db.execute(
                 "SELECT * FROM projects WHERE project_id = ?", (project_id,)
             ).fetchone()
@@ -204,7 +219,7 @@ class ProjectRegistry:
             values.append(archive_status)
 
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        with self._connect() as db:
+        with self._connection() as db:
             rows = db.execute(
                 f"SELECT * FROM projects {where} ORDER BY updated_at DESC LIMIT ? OFFSET ?",
                 (*values, limit, offset),
@@ -213,7 +228,7 @@ class ProjectRegistry:
 
     def mark_archived(self, project_id: str) -> Optional[Dict[str, Any]]:
         now = self._now()
-        with self._connect() as db:
+        with self._connection() as db:
             cursor = db.execute("""
                 UPDATE projects
                 SET archive_status = 'archived',
