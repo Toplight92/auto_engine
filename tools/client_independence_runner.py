@@ -113,6 +113,11 @@ def run_independence_verification(config: dict[str, Any]) -> dict[str, Any]:
     required = ("project_id", "handover_reference", "runtime_id", "ssh", "runtime")
     if any(not config.get(key) for key in required):
         raise RunnerError("Verifier configuration is missing required fields.")
+    delivery_mode = config.get("delivery_mode", "hosted_application")
+    if delivery_mode not in {"hosted_application", "automation"}:
+        raise RunnerError(
+            "This runner currently supports hosted applications and automations only."
+        )
     ssh = config["ssh"]
     runtime = config["runtime"]
     for key in ("host", "identity_file", "known_hosts_file", "auto_engine_service",
