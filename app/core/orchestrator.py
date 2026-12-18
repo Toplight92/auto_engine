@@ -113,6 +113,9 @@ class Orchestrator:
     ) -> None:
         self.state = state or engine_state
         self.project_memory = project_memory or ProjectMemory()
+        # Backup automation is opt-in and must be wired to the host runtime's
+        # real writer pause/resume controls before it can be started.
+        self.backup_automation = None
 
         self.intake_agent = IntakeAgent(state=self.state)
         self.requirements_agent = RequirementsAgent(state=self.state)
@@ -1284,6 +1287,63 @@ class Orchestrator:
                 message=f"Engineering pipeline failed: {exc}",
                 project_id=project.project_id if project else None,
             )
+
+    def configure_backup_automation(
+        self,
+        *,
+        pause_writers,
+        resume_writers,
+        config=None,
+    ):
+        """Configure scheduled backups with the host runtime's writer controls.
+
+        The application lifecycle must supply callbacks that pause every
+        project writer and wait for in-flight writes to finish. No scheduler
+        is started during import or Orchestrator construction.
+        """
+        from app.core.archive_automation import (
+            BackupAutomationConfig,
+            BackupAutomationService,
+            backup_automation_from_environment,
+        )
+
+        if config is None:
+            self.backup_automation = backup_automation_from_environment(
+                projects_dir=self.project_memory.base_dir,
+                pause_writers=pause_writers,
+                resume_writers=resume_writers,
+            )
+        else:
+            if not isinstance(config, BackupAutomationConfig):
+                raise TypeError("config must be a BackupAutomationConfig instance.")
+            self.backup_automation = BackupAutomationService(
+                config,
+                pause_writers=pause_writers,
+                resume_writers=resume_writers,
+            )
+        return self.backup_automation.status()
+
+    def start_backup_automation(self, *, run_immediately: bool = True):
+        """Start configured scheduled backups from the application lifecycle."""
+        if self.backup_automation is None:
+            raise RuntimeError(
+                "Backup automation is not configured with runtime writer controls."
+            )
+        self.backup_automation.start(run_immediately=run_immediately)
+        return self.backup_automation.status()
+
+    def stop_backup_automation(self, timeout: float = 30.0):
+        """Gracefully stop the backup scheduler during application shutdown."""
+        if self.backup_automation is None:
+            return {"state": "NOT_CONFIGURED", "stopped": True}
+        stopped = self.backup_automation.stop(timeout=timeout)
+        return {"state": self.backup_automation.status()["state"], "stopped": stopped}
+
+    def get_backup_automation_status(self):
+        """Return the last backup, recovery drill, and scheduler error status."""
+        if self.backup_automation is None:
+            return {"state": "NOT_CONFIGURED"}
+        return self.backup_automation.status()
 
     def create_project_archive_backup(
         self,
