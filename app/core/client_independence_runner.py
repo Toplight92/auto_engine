@@ -12,6 +12,7 @@ import secrets
 import shlex
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -181,17 +182,24 @@ def run_independence_verification(config: dict[str, Any]) -> dict[str, Any]:
             record_id=quote(str(record_id), safe=""),
             nonce=quote(nonce, safe=""),
         )
-        read_status, read_result = _http(
-            persistence.get("read_method", "GET"),
-            read_url,
-            token=token,
-        )
         expected_read_status = persistence.get("read_expected_status", 200)
-        persistence_passed = (
-            read_status == expected_read_status
-            and isinstance(read_result, dict)
-            and read_result.get(persistence.get("nonce_field", "verification_nonce")) == nonce
-        )
+        attempts = max(1, min(int(persistence.get("restart_read_attempts", 15)), 60))
+        interval = max(0.1, min(float(persistence.get("restart_read_interval_seconds", 2)), 10))
+        for attempt in range(attempts):
+            read_status, read_result = _http(
+                persistence.get("read_method", "GET"),
+                read_url,
+                token=token,
+            )
+            persistence_passed = (
+                read_status == expected_read_status
+                and isinstance(read_result, dict)
+                and read_result.get(persistence.get("nonce_field", "verification_nonce")) == nonce
+            )
+            if persistence_passed:
+                break
+            if attempt + 1 < attempts:
+                time.sleep(interval)
     _record(checks, "persistence_after_restart", persistence_passed)
 
     delivery_mode = config.get("delivery_mode", "hosted_application")
