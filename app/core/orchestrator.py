@@ -1298,7 +1298,7 @@ class Orchestrator:
         """Configure scheduled backups with the host runtime's writer controls.
 
         The application lifecycle must supply callbacks that pause every
-        project writer and wait for in-flight writes to finish. No scheduler
+        project/archive and client-deliverables writers and wait for all in-flight writes to finish. No scheduler
         is started during import or Orchestrator construction.
         """
         from app.core.archive_automation import (
