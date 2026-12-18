@@ -1144,6 +1144,7 @@ class Orchestrator:
                     artifact_root
                     / artifact_package["project_directory"]
                     / f"delivery-{delivery_version}",
+                    write_coordinator=self.project_memory.write_coordinator,
                 )
                 if hasattr(delivery_package, "exported_files"):
                     delivery_package.exported_files = [
