@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Auto Engine project archive backup schedule
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=20m
+Unit=auto-engine-backup.service
+
+[Install]
+WantedBy=timers.target
