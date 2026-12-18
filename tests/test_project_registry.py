@@ -106,6 +106,21 @@ class ProjectRegistryTests(unittest.TestCase):
         persisted = json.loads((legacy_dir / "project.json").read_text(encoding="utf-8"))
         self.assertEqual(persisted["project_code"], recovered.project_code)
 
+
+    def test_project_can_be_renamed_without_changing_its_code(self):
+        project = self.make_project("internal-rename", "Initial title")
+        self.memory.save_project(project)
+        original_code = project.project_code
+
+        renamed = self.memory.rename_project(original_code, "Operations Portal")
+
+        self.assertEqual(renamed["title"], "Operations Portal")
+        self.assertEqual(renamed["project_code"], original_code)
+        self.assertEqual(
+            self.memory.search_projects("Operations Portal")[0]["project_code"],
+            original_code,
+        )
+
     def test_unknown_code_does_not_resolve(self):
         self.assertIsNone(self.memory.load_project_object("AE-2099-999999"))
 
