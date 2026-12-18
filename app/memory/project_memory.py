@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional
 
 from app.core.config import PROJECTS_DIR
 from app.core.models import Project, Requirement
+from app.memory.project_registry import ProjectRegistry
 
 
 class ProjectMemory:
@@ -26,6 +27,7 @@ class ProjectMemory:
     def __init__(self, base_dir: Optional[Path] = None) -> None:
         self.base_dir = Path(base_dir or PROJECTS_DIR)
         self.base_dir.mkdir(parents=True, exist_ok=True)
+        self.registry = ProjectRegistry(self.base_dir / "project_registry.sqlite3")
 
     def _project_dir(self, project_id: str) -> Path:
         """Return the project directory without allowing path escape."""
@@ -102,6 +104,7 @@ class ProjectMemory:
                 f"{project.status!r}"
             )
 
+        project.project_code = self.registry.register_project(self._serialize(project))
         project_file = self._project_file(project.project_id)
 
         data = self._serialize(project)
@@ -138,7 +141,8 @@ class ProjectMemory:
     ) -> Optional[Project]:
         """Load a persisted project and reconstruct it as a Project object."""
 
-        data = self.load_project(project_id)
+        resolved_id = self.registry.resolve_project_id(project_id) or project_id
+        data = self.load_project(resolved_id)
 
         if data is None:
             return None
@@ -149,7 +153,7 @@ class ProjectMemory:
             )
 
         persisted_project_id = data.get("project_id")
-        if persisted_project_id != project_id:
+        if persisted_project_id != resolved_id:
             raise ValueError(
                 "Persisted project ID does not match the requested project ID."
             )
@@ -220,8 +224,8 @@ class ProjectMemory:
 
         return Project(
             project_id=data["project_id"],
-            client_name=data.get("client_name"),
-            title=data.get("title"),
+            project_code=data.get("project_code"),
+            client_name=data.get("client_name"),            title=data.get("title"),
             description=data.get("description", ""),
             project_type=data.get("project_type"),
             requirements=requirements,
@@ -351,6 +355,8 @@ class ProjectMemory:
             encoding="utf-8",
         )
 
+        self.registry.register_project(project)
+
         self.record_event(
             project_id,
             event_type="project_updated",
@@ -373,5 +379,35 @@ class ProjectMemory:
 
         return sorted(project_ids)
 
+
+
+    def search_projects(self, query: str = "", **filters: Any) -> List[Dict[str, Any]]:
+        """Search indexed project identity and archive metadata."""
+        return self.registry.search(query, **filters)
+
+    def resolve_project_id(self, project_reference: str) -> Optional[str]:
+        """Resolve either a permanent project code or internal project ID."""
+        return self.registry.resolve_project_id(project_reference)
+
+    def get_project_registry_record(self, project_reference: str) -> Optional[Dict[str, Any]]:
+        """Return indexed metadata for a project code or internal ID."""
+        project_id = self.resolve_project_id(project_reference)
+        if project_id is None:
+            return None
+        return self.registry.get_by_project_id(project_id)
+
+    def archive_project(self, project_reference: str) -> Optional[Dict[str, Any]]:
+        """Mark a project archived without moving or deleting its records."""
+        project_id = self.resolve_project_id(project_reference)
+        if project_id is None:
+            return None
+        record = self.registry.mark_archived(project_id)
+        if record:
+            self.record_event(
+                project_id,
+                event_type="project_archived",
+                details={"project_code": record["project_code"]},
+            )
+        return record
 
 project_memory = ProjectMemory()
