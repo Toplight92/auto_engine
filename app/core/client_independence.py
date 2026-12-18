@@ -77,7 +77,7 @@ class ClientIndependenceVerifier:
 
         checks: list[IndependenceProbe] = []
         blockers: list[str] = []
-        for name, probe_method in methods:
+        for index, (name, probe_method) in enumerate(methods):
             try:
                 probe = probe_method(project)
                 if not isinstance(probe, IndependenceProbe):
@@ -94,6 +94,14 @@ class ClientIndependenceVerifier:
                     details=f"Probe unavailable: {type(exc).__name__}",
                 ))
                 blockers.append(f"Independence check unavailable: {name}.")
+
+            # Do not exercise the product while Auto Engine may still be
+            # connected. The disconnect check is a hard prerequisite.
+            if index == 0 and (not checks[-1].passed):
+                blockers.append(
+                    "Runtime probes were skipped because Auto Engine disconnection was not confirmed."
+                )
+                break
 
         verified = not blockers and len(checks) == len(methods)
         timestamp = datetime.now(timezone.utc).isoformat()
