@@ -86,7 +86,7 @@ class ProjectRegistry:
         now = self._now()
         created_at = str(project.get("created_at") or now)
         updated_at = str(project.get("updated_at") or now)
-        project_name = str(project.get("title") or project.get("name") or "Untitled project").strip()
+        project_name = (str(project.get("title") or project.get("name") or "").strip() or "Untitled project")
         client_name = str(project.get("client_name") or "").strip()
         project_type = str(project.get("project_type") or "").strip()
         lifecycle_status = str(project.get("status") or "active")
