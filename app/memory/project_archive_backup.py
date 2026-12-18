@@ -283,7 +283,8 @@ class ProjectArchiveBackup:
         staging = destination.parent / f".{destination.name}.restore-{uuid.uuid4().hex}"
         staging.mkdir(mode=0o700)
         try:
-            for relative_name in verification and json.loads((backup_path / "manifest.json").read_text(encoding="utf-8"))["files"]:
+            manifest = json.loads((backup_path / "manifest.json").read_text(encoding="utf-8"))
+            for relative_name in manifest["files"]:
                 relative = _safe_relative(relative_name)
                 source = backup_path / relative
                 target = staging / relative
