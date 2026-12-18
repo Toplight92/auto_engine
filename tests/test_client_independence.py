@@ -83,6 +83,7 @@ class ClientIndependenceTests(unittest.TestCase):
         self.assertEqual(result.status, "INDEPENDENCE_NOT_VERIFIED")
         self.assertEqual(self.project.status, "handed_over")
         self.assertTrue(result.blockers)
+        self.assertEqual(adapter.calls, ["auto_engine_disconnected"])
 
     def test_probe_exception_is_recorded_as_unavailable(self):
         class BrokenAdapter(FakeRuntimeAdapter):
