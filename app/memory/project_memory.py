@@ -92,6 +92,7 @@ class ProjectMemory:
             "marketing_handoff_completed",
             "design_handoff_completed",
             "interior_handoff_completed",
+            "handed_over",
         }
 
         if project.status not in allowed_statuses:
@@ -178,6 +179,7 @@ class ProjectMemory:
             "deployed",
             "marketing_handoff_completed",
             "interior_handoff_completed",
+            "handed_over",
         }
 
         if persisted_status not in allowed_statuses:
