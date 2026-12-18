@@ -42,7 +42,7 @@ class ExternalIndependenceReportTests(unittest.TestCase):
     def report(self):
         return {
             "project_id": "EXT-42",
-            "handover_reference": "handover-42",
+            "handover_reference": self.project.agent_outputs["client_handover"]["handover_reference"],
             "runtime_id": "client-runtime-abc",
             "auto_engine_state": "stopped",
             "issued_at": datetime.now(timezone.utc).isoformat(),
