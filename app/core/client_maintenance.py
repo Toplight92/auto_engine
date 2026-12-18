@@ -295,6 +295,7 @@ class ClientMaintenanceManager:
         revoked_by: str,
         revocation_reference: str,
     ) -> MaintenanceEngagementResult:
+        """Record externally completed access revocation and close the engagement."""
         record = self._find_active(project, engagement_id)
         if not revoked_by.strip() or not revocation_reference.strip():
             raise MaintenanceEngagementError("Revoker identity and access-revocation reference are required.")
