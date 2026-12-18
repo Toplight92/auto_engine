@@ -6,6 +6,7 @@ avoids loading or scanning every project for ordinary code-based retrieval.
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -137,7 +138,7 @@ class ProjectRegistry:
             )
 
         # Preserve sequence continuity when importing a previously assigned code.
-        match = __import__("re").fullmatch(r"AE-(\\d{4})-(\\d{6})", code)
+        match = re.fullmatch(r"AE-(\d{4})-(\d{6})", code)
         if match:
             code_year, code_number = int(match.group(1)), int(match.group(2))
             db.execute(
