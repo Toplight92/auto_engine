@@ -796,7 +796,7 @@ class ProjectMemory:
     @staticmethod
     def _path_exists(value: Any, path: str) -> bool:
         import re
-        parts = [int(match.group(2)) if match.group(2) else match.group(1) for match in re.finditer(r"([^.\\[\\]]+)|\\[(\\d+)\\]", path)]
+        parts = [int(part) if part.isdigit() else part for part in path.replace("[", ".").replace("]", "").split(".") if part]
         current = value
         for part in parts:
             if isinstance(current, dict) and isinstance(part, str) and part in current:
