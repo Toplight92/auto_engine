@@ -134,11 +134,15 @@ class ExternalIndependenceReportImporter:
                     "Report check names must be unique and results must be boolean."
                 )
             seen.add(name)
+            if name not in REQUIRED_BASE_CHECKS | REQUIRED_HOSTED_CHECKS:
+                raise ExternalIndependenceReportError("Report contains an unsupported check.")
             details = item.get("details", "")
+            if not isinstance(details, str) or len(details) > 300:
+                raise ExternalIndependenceReportError("Report check details are invalid or too long.")
             checks.append(IndependenceProbe(
                 name=name,
                 passed=passed,
-                details=details if isinstance(details, str) else "",
+                details=details,
             ))
 
         delivery_mode = evidence.get("delivery_mode")
@@ -181,7 +185,7 @@ class ExternalIndependenceReportImporter:
         stored["runtime_id"] = runtime_id
         stored["external_report_imported"] = True
         project.agent_outputs["independence_verification"] = stored
-        project.agent_outputs["independence_report_nonces"] = (prior_nonces + [nonce])[-1000:]
+        project.agent_outputs["independence_report_nonces"] = prior_nonces + [nonce]
         project.updated_at = now.isoformat()
         self.project_memory.save_project(project)
         self.project_memory.record_event(
