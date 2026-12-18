@@ -228,6 +228,32 @@ class Orchestrator:
         return project
 
 
+
+    def list_project_versions(
+        self,
+        project_reference: str,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[Dict[str, Any]]:
+        """List the saved, immutable versions of a project."""
+        return self.project_memory.list_project_versions(
+            project_reference,
+            limit=limit,
+            offset=offset,
+        )
+
+    def retrieve_project_version(
+        self,
+        project_reference: str,
+        version_number: int,
+    ) -> Optional[Dict[str, Any]]:
+        """Retrieve a historical snapshot after checksum and identity validation."""
+        return self.project_memory.get_project_version(
+            project_reference,
+            version_number,
+        )
+
     def search_project_archive(
         self,
         query: str = "",
