@@ -84,6 +84,7 @@ class PipelineResult:
     message: str
     project_id: Optional[str] = None
     data: Dict[str, Any] = field(default_factory=dict)
+    project_code: Optional[str] = None
 
 
 class Orchestrator:
@@ -202,6 +203,8 @@ class Orchestrator:
             stage="intake",
             message="Project initialized successfully.",
             project_id=project.project_id,
+            project_code=project.project_code,
+            data={"project_name": project.title},
         )
 
     def recover_project(
@@ -263,6 +266,7 @@ class Orchestrator:
             stage="archive_lookup",
             message="Project record and history retrieved. No maintenance access was opened.",
             project_id=project.project_id,
+            project_code=project.project_code,
             data={
                 "project_code": project.project_code,
                 "project_name": project.title,
