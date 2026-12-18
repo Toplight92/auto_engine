@@ -16,6 +16,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 from typing import Any
 from urllib.parse import quote
 
@@ -66,6 +67,9 @@ def _http(
     token: str | None = None,
     timeout: int = 20,
 ) -> tuple[int, Any]:
+    parsed_url = urlparse(url)
+    if parsed_url.scheme != "https" or not parsed_url.hostname or parsed_url.username or parsed_url.password:
+        raise RunnerError("Client probe endpoints must use HTTPS without embedded credentials.")
     headers = {"Accept": "application/json"}
     data = None
     if body is not None:
@@ -219,7 +223,12 @@ def run_independence_verification(config: dict[str, Any]) -> dict[str, Any]:
     if not private_key_path:
         raise RunnerError("Signing private key file is not configured.")
     try:
-        private_key_pem = Path(private_key_path).read_bytes()
+        key_file = Path(private_key_path)
+        if key_file.stat().st_mode & 0o077:
+            raise RunnerError("Signing private key permissions must be restricted to its owner.")
+        private_key_pem = key_file.read_bytes()
+    except RunnerError:
+        raise
     except OSError:
         raise RunnerError("Unable to read external report signing key.") from None
     return sign_report(report, private_key_pem)
