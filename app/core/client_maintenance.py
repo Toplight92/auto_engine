@@ -6,7 +6,7 @@ credentials, opens provider sessions, or reconnects Auto Engine to a product.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Any, Optional
 from uuid import uuid4
 
@@ -124,7 +124,7 @@ class ClientMaintenanceManager:
         authorized_at = _parse_timestamp(authorization.authorized_at, "authorized_at")
         expires_at = _parse_timestamp(authorization.expires_at, "expires_at")
         now = datetime.now(timezone.utc)
-        if authorized_at > now + __import__("datetime").timedelta(minutes=2):
+        if authorized_at > now + timedelta(minutes=2):
             raise MaintenanceEngagementError("Authorization timestamp cannot be in the future.")
         if expires_at <= now or expires_at <= authorized_at:
             raise MaintenanceEngagementError("Maintenance authorization has expired or has an invalid expiry.")
@@ -198,9 +198,18 @@ class ClientMaintenanceManager:
         if not isinstance(evidence.tests_passed, bool):
             raise MaintenanceEngagementError("Test outcome must be explicitly true or false.")
 
+        change_id = f"CHANGE-{uuid4().hex[:12].upper()}"
+        for previous in record["changes"]:
+            if (
+                previous.get("scope_item") == evidence.scope_item
+                and previous.get("action") == evidence.action
+                and previous.get("status") == "blocked"
+            ):
+                previous["status"] = "superseded"
+                previous["superseded_by"] = change_id
         change = {
             **asdict(evidence),
-            "change_id": f"CHANGE-{uuid4().hex[:12].upper()}",
+            "change_id": change_id,
             "status": "verified" if evidence.tests_passed else "blocked",
             "recorded_at": now.isoformat(),
         }
@@ -227,7 +236,7 @@ class ClientMaintenanceManager:
         evidence: MaintenanceClosureEvidence,
     ) -> MaintenanceEngagementResult:
         record = self._find_active(project, engagement_id)
-        if any(change.get("status") != "verified" for change in record.get("changes", [])):
+        if any(change.get("status") not in {"verified", "superseded"} for change in record.get("changes", [])):
             raise MaintenanceEngagementError(
                 "Every recorded maintenance change must pass its tests before closure."
             )
