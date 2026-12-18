@@ -355,8 +355,8 @@ SQLite uses transactional sequence allocation and a unique project-code
 constraint so concurrent project creation cannot intentionally allocate the
 same code.
 
-The orchestrator exposes archive search and read-only retrieval by project
-code. Retrieval returns the original project snapshot, registry metadata, and
+The orchestrator exposes project renaming, archive search, and read-only retrieval by project
+code. The project name can be corrected later without changing the permanent code. Retrieval returns the original project snapshot, registry metadata, and
 event history without opening a maintenance engagement or granting access to
 the client runtime. Code-based recovery is also supported by the existing
 project recovery path, so the maintenance workflow can resolve the original
