@@ -590,8 +590,8 @@ The repository now contains an opt-in scheduler in `app/core/archive_automation.
 
 Scheduled backup is disabled by default. Set `AUTO_ENGINE_BACKUP_ENABLED=true` only after the actual runtime has supplied and tested two callbacks:
 
-1. `pause_writers()` must stop new project writes and wait for all in-flight writes across workers/processes to finish. It returns true only after the complete project store is quiescent.
-2. `resume_writers()` must restore normal write operation, and must be called after every successful pause even when backup, verification, retention, or recovery testing fails.
+1. `pause_writers()` must stop new writes to both the project archive and client-deliverables directory, then wait for all in-flight writes across every worker/process to finish. It returns true only after both stores are quiescent.
+2. `resume_writers()` must restore normal write operation for both stores, and must be called after every successful pause even when backup, verification, retention, or recovery testing fails.
 
 The scheduler refuses to create a backup if the runtime does not confirm quiescence. A Python thread lock is not treated as proof that other processes or workers have stopped writing. The service is deliberately not started as a side effect of importing the orchestrator or constructing a global singleton; the application lifecycle must explicitly configure and start it after the real writer-control adapter is ready.
 
