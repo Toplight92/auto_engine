@@ -1285,6 +1285,35 @@ class Orchestrator:
                 project_id=project.project_id if project else None,
             )
 
+    def preview_project_version_restore(
+        self,
+        project_reference: str,
+        version_number: int,
+    ):
+        """Show the impact of recovering an archived engineering record."""
+        return self.project_memory.preview_project_version_restore(
+            project_reference,
+            version_number,
+        )
+
+    def restore_project_version(
+        self,
+        project_reference: str,
+        version_number: int,
+        *,
+        confirmed_project_code: str,
+        approved_by: str,
+        approval_reference: str,
+    ):
+        """Restore a project record only after explicit Custodian approval."""
+        return self.project_memory.restore_project_version(
+            project_reference,
+            version_number,
+            confirmed_project_code=confirmed_project_code,
+            approved_by=approved_by,
+            approval_reference=approval_reference,
+        )
+
     def hand_over_client_project(
         self,
         project_id: str,

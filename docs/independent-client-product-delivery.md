@@ -439,3 +439,37 @@ rollback/restoration of a historical snapshot. A future restore workflow must
 be separately authorized, preserve/re-enter credentials safely, record the
 restore as a new version rather than deleting later history, and run the
 appropriate project regression and client acceptance checks.
+
+
+### Approval-gated project-record recovery
+
+Historical project versions can now be previewed and restored through
+`ProjectMemory.preview_project_version_restore` and
+`ProjectMemory.restore_project_version`, with matching orchestrator methods.
+The Custodian identifies the project by its permanent project code, selects a
+version, reviews the changed field names and redaction notes, then supplies
+the exact confirmed project code, a named approver, and a traceable approval
+reference before restoration is accepted.
+
+Recovery writes the selected engineering record into the active project file
+and captures that restored state as a new immutable version. It does not
+overwrite or delete the selected version or any newer version. The restore
+event records the source version, resulting version, approver, and approval
+reference. A failed write/capture attempts to put the original project file
+back through an atomic replacement.
+
+Current project identity, lifecycle status, stage, approvals, and deployment
+readiness controls are retained rather than rolled back from the historical
+snapshot. Credential fields redacted in the selected snapshot are never
+reintroduced as the literal redaction marker: a current value at that field
+is retained, otherwise the field is omitted for safe re-entry. The project
+code remains unchanged.
+
+This is engineering-record recovery only. It does not roll back a client's
+hosted application, automation, database, deployment, provider service, or
+source repository; live-product rollback remains a separate deployment action
+requiring its own client authorization and provider-specific evidence. The
+current approval arguments are an application-level evidence gate, not a
+cryptographically verified client signature or provider-side authorization.
+Operational recovery should still be followed by project regression checks
+and any required client acceptance review.
