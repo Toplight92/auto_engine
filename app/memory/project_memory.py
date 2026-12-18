@@ -221,15 +221,16 @@ class ProjectMemory:
         if isinstance(integrations, dict):
             integrations = [integrations]
 
-        return Project(
+        project = Project(
             project_id=data["project_id"],
             project_code=data.get("project_code"),
-            client_name=data.get("client_name"),            title=data.get("title"),
+            client_name=data.get("client_name"),
+            title=data.get("title"),
             description=data.get("description", ""),
             project_type=data.get("project_type"),
             requirements=requirements,
             current_stage=data.get("current_stage", "intake"),
-              status=persisted_status,
+            status=persisted_status,
             architecture=data.get("architecture", {}),
             workflow=data.get("workflow", {}),
             integrations=integrations,
@@ -240,6 +241,18 @@ class ProjectMemory:
             created_at=data.get("created_at"),
             updated_at=data.get("updated_at"),
         )
+        # Register legacy projects on first recovery and repair a missing index
+        # entry without changing their internal storage identity.
+        registered_code = self.registry.register_project(self._serialize(project))
+        if project.project_code != registered_code:
+            project.project_code = registered_code
+            project_file = self._project_file(project.project_id)
+            project_file.write_text(
+                json.dumps(self._serialize(project), indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+        return project
+
 
     def record_event(
         self,
