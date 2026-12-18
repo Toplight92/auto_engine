@@ -314,8 +314,11 @@ attempt is not erased.
 Closure requires every latest recorded change to be verified, a client-return
 reference, and evidence that maintenance access was revoked. A client may
 also revoke an active engagement early, with a revocation identity and
-reference. An expired engagement cannot accept new changes and must still be
-closed or explicitly revoked before a new engagement can be opened.
+reference. The caller must revoke provider access first; this manager records
+the evidence and closes the engagement but does not perform the provider-side
+revocation. An expired engagement cannot accept new changes and must still be
+closed or explicitly revoked before a new engagement can be opened. A final
+product version is required at closure after any mutating change.
 
 The orchestrator exposes:
 - `open_client_maintenance_engagement(project_id, authorization)`
