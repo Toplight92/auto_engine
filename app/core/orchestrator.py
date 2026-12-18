@@ -34,6 +34,12 @@ from app.core.client_runtime import build_client_runtime_manifest
 from app.core.client_handover import ClientHandoverEvidence, ClientHandoverManager
 from app.core.client_independence import ClientIndependenceVerifier
 from app.core.external_independence_report import ExternalIndependenceReportImporter
+from app.core.client_maintenance import (
+    ClientMaintenanceManager,
+    MaintenanceAuthorization,
+    MaintenanceChangeEvidence,
+    MaintenanceClosureEvidence,
+)
 from app.core.client_runtime_package import build_client_runtime_package
 from app.core.client_artifact_export import (
     build_client_artifact_package,
@@ -174,6 +180,9 @@ class Orchestrator:
             else None
         )
         self.external_independence_report_importer = ExternalIndependenceReportImporter(
+            project_memory=self.project_memory,
+        )
+        self.client_maintenance_manager = ClientMaintenanceManager(
             project_memory=self.project_memory,
         )
         self.delivery_agent = DeliveryAgent(state=self.state)
@@ -1204,6 +1213,64 @@ class Orchestrator:
             project,
             report,
             signature_verifier,
+        )
+
+    def open_client_maintenance_engagement(
+        self,
+        project_id: str,
+        authorization: MaintenanceAuthorization,
+    ):
+        """Open a new engagement only after fresh client authorization."""
+        project = self.recover_project(project_id)
+        if project is None:
+            raise ValueError(f"Project not found: {project_id}")
+        return self.client_maintenance_manager.open_engagement(project, authorization)
+
+    def record_client_maintenance_change(
+        self,
+        project_id: str,
+        engagement_id: str,
+        evidence: MaintenanceChangeEvidence,
+    ):
+        """Record a scoped maintenance change and its test/rollback evidence."""
+        project = self.recover_project(project_id)
+        if project is None:
+            raise ValueError(f"Project not found: {project_id}")
+        return self.client_maintenance_manager.record_change(
+            project, engagement_id, evidence
+        )
+
+    def close_client_maintenance_engagement(
+        self,
+        project_id: str,
+        engagement_id: str,
+        evidence: MaintenanceClosureEvidence,
+    ):
+        """Close maintenance after client return and access revocation are evidenced."""
+        project = self.recover_project(project_id)
+        if project is None:
+            raise ValueError(f"Project not found: {project_id}")
+        return self.client_maintenance_manager.close_engagement(
+            project, engagement_id, evidence
+        )
+
+    def revoke_client_maintenance_engagement(
+        self,
+        project_id: str,
+        engagement_id: str,
+        *,
+        revoked_by: str,
+        revocation_reference: str,
+    ):
+        """Revoke a maintenance engagement and its scoped access."""
+        project = self.recover_project(project_id)
+        if project is None:
+            raise ValueError(f"Project not found: {project_id}")
+        return self.client_maintenance_manager.revoke_engagement(
+            project,
+            engagement_id,
+            revoked_by=revoked_by,
+            revocation_reference=revocation_reference,
         )
 
     def get_status(self) -> Dict[str, Any]:
