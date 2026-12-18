@@ -622,4 +622,191 @@ class ProjectMemory:
             )
         return record
 
+
+    def preview_project_version_restore(
+        self,
+        project_reference: str,
+        version_number: int,
+    ) -> Optional[Dict[str, Any]]:
+        """Preview a historical project-record recovery without changing state."""
+        project_id = self.resolve_project_id(project_reference)
+        if project_id is None:
+            return None
+        current = self.load_project(project_id)
+        historical = self.get_project_version(project_id, version_number)
+        if current is None or historical is None:
+            return None
+        target = historical["snapshot"]
+        if target.get("project_id") != project_id:
+            raise ValueError("Historical project identity does not match the selected project.")
+        fields = sorted(
+            key for key in set(current) | set(target)
+            if current.get(key) != target.get(key)
+        )
+        return {
+            "project_id": project_id,
+            "project_code": current.get("project_code"),
+            "current_version": (
+                self.list_project_versions(project_id, limit=1)[0]["version_number"]
+                if self.list_project_versions(project_id, limit=1) else None
+            ),
+            "selected_version": version_number,
+            "selected_version_id": historical["version"]["version_id"],
+            "selected_created_at": historical["version"]["created_at"],
+            "selected_stage": historical["version"]["stage"],
+            "selected_lifecycle_status": historical["version"]["lifecycle_status"],
+            "changed_fields": fields,
+            "redacted_fields": list(historical["version"].get("redacted_fields", [])),
+            "requires_explicit_approval": True,
+            "production_rollback_included": False,
+        }
+
+    def restore_project_version(
+        self,
+        project_reference: str,
+        version_number: int,
+        *,
+        confirmed_project_code: str,
+        approved_by: str,
+        approval_reference: str,
+    ) -> Dict[str, Any]:
+        """Restore an engineering record as a new version after explicit approval.
+
+        This never rolls back a client's deployed product or deletes history.
+        Credential values redacted in the historical snapshot are retained from
+        the current record when available and otherwise omitted for re-entry.
+        """
+        from copy import deepcopy
+
+        project_id = self.resolve_project_id(project_reference)
+        if project_id is None:
+            raise FileNotFoundError("Project was not found.")
+        current = self.load_project(project_id)
+        if current is None:
+            raise FileNotFoundError("Project record is unavailable.")
+        permanent_code = str(current.get("project_code") or "")
+        if not permanent_code or confirmed_project_code.strip().upper() != permanent_code.upper():
+            raise ValueError("Confirmed project code does not match the selected project.")
+        if not approved_by.strip() or not approval_reference.strip():
+            raise ValueError("Named approval and an approval reference are required.")
+
+        historical = self.get_project_version(project_id, version_number)
+        if historical is None:
+            raise FileNotFoundError(f"Project version {version_number} was not found.")
+        restored = deepcopy(historical["snapshot"])
+        if restored.get("project_id") != project_id:
+            raise ValueError("Historical project identity does not match the selected project.")
+
+        # Never roll back current lifecycle controls or project ownership identity.
+        for field in ("project_code", "status", "current_stage", "approvals", "deployment_readiness"):
+            if field in current:
+                restored[field] = deepcopy(current[field])
+            else:
+                restored.pop(field, None)
+
+        # A historical redaction marker is not a credential. Preserve a current
+        # value at the same path, or remove the field so it can be re-entered.
+        import re
+        for path in historical["version"].get("redacted_fields", []):
+            parts = re.findall(r"[^.\\[\\]]+|\\[(\\d+)\\]", path)
+            parts = [int(part) if part.isdigit() else part for part in parts]
+            source = current
+            target = restored
+            for part in parts[:-1]:
+                if isinstance(source, dict) and isinstance(part, str):
+                    source = source.get(part)
+                elif isinstance(source, list) and isinstance(part, int) and part < len(source):
+                    source = source[part]
+                else:
+                    source = None
+                if isinstance(target, dict) and isinstance(part, str):
+                    target = target.get(part)
+                elif isinstance(target, list) and isinstance(part, int) and part < len(target):
+                    target = target[part]
+                else:
+                    target = None
+            if not parts:
+                continue
+            last = parts[-1]
+            if isinstance(target, dict) and isinstance(last, str):
+                if isinstance(source, dict) and last in source:
+                    target[last] = deepcopy(source[last])
+                else:
+                    target.pop(last, None)
+            elif isinstance(target, list) and isinstance(last, int) and last < len(target):
+                if isinstance(source, list) and last < len(source):
+                    target[last] = deepcopy(source[last])
+                else:
+                    target[last] = None
+
+        restored["updated_at"] = datetime.now(timezone.utc).isoformat()
+        project_file = self._project_file(project_id)
+        original_bytes = project_file.read_bytes()
+        temporary_file = project_file.with_name(f".{project_file.name}.recovery.tmp")
+        try:
+            temporary_file.write_text(
+                json.dumps(restored, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            try:
+                os.chmod(temporary_file, 0o600)
+            except OSError:
+                pass
+            temporary_file.replace(project_file)
+            version_record = self.version_store.capture(
+                restored,
+                change_note=(
+                    f"Approved recovery from version {version_number} "
+                    f"({historical['version']['version_id']})"
+                ),
+            )
+        except Exception:
+            temporary_file.unlink(missing_ok=True)
+            rollback_file = project_file.with_name(f".{project_file.name}.recovery-rollback.tmp")
+            rollback_file.write_bytes(original_bytes)
+            rollback_file.replace(project_file)
+            raise
+
+        self.record_event(
+            project_id,
+            event_type="project_version_restored",
+            details={
+                "project_code": permanent_code,
+                "source_version_number": version_number,
+                "source_version_id": historical["version"]["version_id"],
+                "recovery_version_number": version_record["version_number"],
+                "recovery_version_id": version_record["version_id"],
+                "approved_by": approved_by.strip(),
+                "approval_reference": approval_reference.strip(),
+                "redacted_credentials_requiring_reentry": [
+                    path for path in historical["version"].get("redacted_fields", [])
+                    if not self._path_exists(restored, path)
+                ],
+                "production_rollback_performed": False,
+            },
+        )
+        return {
+            "project_id": project_id,
+            "project_code": permanent_code,
+            "source_version_number": version_number,
+            "recovery_version": version_record,
+            "status": "PROJECT_RECORD_RESTORED",
+            "production_rollback_performed": False,
+        }
+
+    @staticmethod
+    def _path_exists(value: Any, path: str) -> bool:
+        import re
+        parts = re.findall(r"[^.\\[\\]]+|\\[(\\d+)\\]", path)
+        current = value
+        for raw in parts:
+            part = int(raw) if raw.isdigit() else raw
+            if isinstance(current, dict) and isinstance(part, str) and part in current:
+                current = current[part]
+            elif isinstance(current, list) and isinstance(part, int) and part < len(current):
+                current = current[part]
+            else:
+                return False
+        return True
+
 project_memory = ProjectMemory()
