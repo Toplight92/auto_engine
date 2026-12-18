@@ -78,15 +78,22 @@ class ProjectRegistry:
     def _now() -> str:
         return datetime.now(timezone.utc).isoformat()
 
-    def register_project(self, project: Dict[str, Any]) -> str:
+    def _register_project_in_transaction(
+        self,
+        db: sqlite3.Connection,
+        project: Dict[str, Any],
+        now: str,
+    ) -> str:
         project_id = str(project.get("project_id") or "").strip()
         if not project_id:
             raise ValueError("Project ID is required for registry registration.")
 
-        now = self._now()
         created_at = str(project.get("created_at") or now)
         updated_at = str(project.get("updated_at") or now)
-        project_name = (str(project.get("title") or project.get("name") or "").strip() or "Untitled project")
+        project_name = (
+            str(project.get("title") or project.get("name") or "").strip()
+            or "Untitled project"
+        )
         client_name = str(project.get("client_name") or "").strip()
         project_type = str(project.get("project_type") or "").strip()
         lifecycle_status = str(project.get("status") or "active")
@@ -94,71 +101,107 @@ class ProjectRegistry:
             "handed_over", "independence_verified"
         } else "active"
 
-        with self._connection() as db:
-            db.execute("BEGIN IMMEDIATE")
-            existing = db.execute(
-                "SELECT project_code FROM projects WHERE project_id = ?",
-                (project_id,),
+        existing = db.execute(
+            "SELECT project_code FROM projects WHERE project_id = ?",
+            (project_id,),
+        ).fetchone()
+        supplied_code = str(project.get("project_code") or "").strip()
+
+        if existing:
+            code = existing["project_code"]
+            if supplied_code and supplied_code != code:
+                raise ValueError("Project code is immutable once assigned.")
+        elif supplied_code:
+            collision = db.execute(
+                "SELECT project_id FROM projects WHERE project_code = ?",
+                (supplied_code,),
             ).fetchone()
-            supplied_code = str(project.get("project_code") or "").strip()
+            if collision and collision["project_id"] != project_id:
+                raise ValueError("Project code is already assigned to another project.")
+            code = supplied_code
+        else:
+            year = datetime.now(timezone.utc).year
+            sequence = db.execute(
+                "SELECT next_number FROM project_sequences WHERE year = ?",
+                (year,),
+            ).fetchone()
+            number = int(sequence["next_number"]) if sequence else 1
+            code = f"AE-{year}-{number:06d}"
+            db.execute(
+                """
+                INSERT INTO project_sequences(year, next_number)
+                VALUES (?, ?)
+                ON CONFLICT(year) DO UPDATE SET next_number = excluded.next_number
+                """,
+                (year, number + 1),
+            )
 
-            if existing:
-                code = existing["project_code"]
-                if supplied_code and supplied_code != code:
-                    raise ValueError("Project code is immutable once assigned.")
-            elif supplied_code:
-                collision = db.execute(
-                    "SELECT project_id FROM projects WHERE project_code = ?",
-                    (supplied_code,),
-                ).fetchone()
-                if collision and collision["project_id"] != project_id:
-                    raise ValueError("Project code is already assigned to another project.")
-                code = supplied_code
-            else:
-                year = datetime.now(timezone.utc).year
-                sequence = db.execute(
-                    "SELECT next_number FROM project_sequences WHERE year = ?",
-                    (year,),
-                ).fetchone()
-                number = int(sequence["next_number"]) if sequence else 1
-                code = f"AE-{year}-{number:06d}"
-                db.execute(
-                    """
-                    INSERT INTO project_sequences(year, next_number)
-                    VALUES (?, ?)
-                    ON CONFLICT(year) DO UPDATE SET next_number = excluded.next_number
-                    """,
-                    (year, number + 1),
-                )
+        # Preserve sequence continuity when importing a previously assigned code.
+        match = __import__("re").fullmatch(r"AE-(\\d{4})-(\\d{6})", code)
+        if match:
+            code_year, code_number = int(match.group(1)), int(match.group(2))
+            db.execute(
+                """
+                INSERT INTO project_sequences(year, next_number)
+                VALUES (?, ?)
+                ON CONFLICT(year) DO UPDATE SET
+                    next_number = MAX(project_sequences.next_number, excluded.next_number)
+                """,
+                (code_year, code_number + 1),
+            )
 
-            if existing:
-                db.execute("""
-                    UPDATE projects SET
-                        project_name = ?, client_name = ?, project_type = ?,
-                        lifecycle_status = ?, archive_status = ?,
-                        updated_at = ?,
-                        archived_at = CASE
-                            WHEN ? = 'archived' THEN COALESCE(archived_at, ?)
-                            ELSE archived_at
-                        END
-                    WHERE project_id = ?
-                """, (
+        if existing:
+            db.execute(
+                """
+                UPDATE projects SET
+                    project_name = ?, client_name = ?, project_type = ?,
+                    lifecycle_status = ?, archive_status = ?,
+                    updated_at = ?,
+                    archived_at = CASE
+                        WHEN ? = 'archived' THEN COALESCE(archived_at, ?)
+                        ELSE archived_at
+                    END
+                WHERE project_id = ?
+                """,
+                (
                     project_name, client_name, project_type, lifecycle_status,
                     archive_status, updated_at, archive_status, now, project_id,
-                ))
-            else:
-                db.execute("""
-                    INSERT INTO projects (
-                        project_id, project_code, project_name, client_name,
-                        project_type, lifecycle_status, archive_status,
-                        created_at, updated_at, archived_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, (
+                ),
+            )
+        else:
+            db.execute(
+                """
+                INSERT INTO projects (
+                    project_id, project_code, project_name, client_name,
+                    project_type, lifecycle_status, archive_status,
+                    created_at, updated_at, archived_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
                     project_id, code, project_name, client_name, project_type,
                     lifecycle_status, archive_status, created_at, updated_at,
                     now if archive_status == "archived" else None,
-                ))
+                ),
+            )
         return code
+
+    def register_project(self, project: Dict[str, Any]) -> str:
+        """Register one project while preserving its permanent code."""
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return self._register_project_in_transaction(db, project, self._now())
+
+    def register_projects(self, projects: List[Dict[str, Any]]) -> List[str]:
+        """Register a bounded batch atomically to make archive migration efficient."""
+        if not projects:
+            return []
+        now = self._now()
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return [
+                self._register_project_in_transaction(db, project, now)
+                for project in projects
+            ]
 
     def get_by_code(self, project_code: str) -> Optional[Dict[str, Any]]:
         with self._connection() as db:
