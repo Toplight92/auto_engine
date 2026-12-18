@@ -75,6 +75,26 @@ class ProjectRegistry:
                 "CREATE INDEX IF NOT EXISTS idx_projects_archive ON projects(archive_status, updated_at)"
             )
 
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS project_versions (
+                    project_id TEXT NOT NULL,
+                    version_number INTEGER NOT NULL,
+                    version_id TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL,
+                    snapshot_path TEXT NOT NULL,
+                    sha256 TEXT NOT NULL,
+                    stage TEXT NOT NULL DEFAULT '',
+                    lifecycle_status TEXT NOT NULL DEFAULT 'active',
+                    redacted_fields_json TEXT NOT NULL DEFAULT '[]',
+                    change_note TEXT NOT NULL DEFAULT '',
+                    PRIMARY KEY (project_id, version_number),
+                    FOREIGN KEY (project_id) REFERENCES projects(project_id)
+                )
+            """)
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_project_versions_created ON project_versions(project_id, created_at DESC)"
+            )
+
     @staticmethod
     def _now() -> str:
         return datetime.now(timezone.utc).isoformat()
@@ -306,3 +326,110 @@ class ProjectRegistry:
                 "SELECT * FROM projects WHERE project_id = ?", (project_id,)
             ).fetchone()
         return dict(row)
+
+
+    def record_project_version(
+        self,
+        *,
+        project_id: str,
+        snapshot_path: str,
+        sha256: str,
+        stage: str,
+        lifecycle_status: str,
+        redacted_fields: List[str],
+        change_note: str,
+    ) -> Dict[str, Any]:
+        """Append a version record; an identical latest snapshot is deduplicated."""
+        import json
+        import uuid
+
+        now = self._now()
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            latest = db.execute(
+                """
+                SELECT * FROM project_versions
+                WHERE project_id = ?
+                ORDER BY version_number DESC LIMIT 1
+                """,
+                (project_id,),
+            ).fetchone()
+            if latest and latest["sha256"] == sha256:
+                record = dict(latest)
+                record["created"] = False
+                return record
+
+            next_number = int(latest["version_number"]) + 1 if latest else 1
+            version_id = uuid.uuid4().hex
+            db.execute(
+                """
+                INSERT INTO project_versions (
+                    project_id, version_number, version_id, created_at,
+                    snapshot_path, sha256, stage, lifecycle_status,
+                    redacted_fields_json, change_note
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    project_id, next_number, version_id, now, snapshot_path,
+                    sha256, stage, lifecycle_status,
+                    json.dumps(redacted_fields, ensure_ascii=False), change_note,
+                ),
+            )
+            row = db.execute(
+                """
+                SELECT * FROM project_versions
+                WHERE project_id = ? AND version_number = ?
+                """,
+                (project_id, next_number),
+            ).fetchone()
+        record = dict(row)
+        record["created"] = True
+        return record
+
+    @staticmethod
+    def _decode_version_record(row: sqlite3.Row) -> Dict[str, Any]:
+        import json
+
+        record = dict(row)
+        record["redacted_fields"] = json.loads(record.pop("redacted_fields_json"))
+        return record
+
+    def list_project_versions(
+        self,
+        project_id: str,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> List[Dict[str, Any]]:
+        if not 1 <= limit <= 500:
+            raise ValueError("Version list limit must be between 1 and 500.")
+        if offset < 0:
+            raise ValueError("Version list offset cannot be negative.")
+        with self._connection() as db:
+            rows = db.execute(
+                """
+                SELECT * FROM project_versions
+                WHERE project_id = ?
+                ORDER BY version_number DESC
+                LIMIT ? OFFSET ?
+                """,
+                (project_id, limit, offset),
+            ).fetchall()
+        return [self._decode_version_record(row) for row in rows]
+
+    def get_project_version(
+        self,
+        project_id: str,
+        version_number: int,
+    ) -> Optional[Dict[str, Any]]:
+        if version_number < 1:
+            raise ValueError("Version number must be positive.")
+        with self._connection() as db:
+            row = db.execute(
+                """
+                SELECT * FROM project_versions
+                WHERE project_id = ? AND version_number = ?
+                """,
+                (project_id, version_number),
+            ).fetchone()
+        return self._decode_version_record(row) if row else None

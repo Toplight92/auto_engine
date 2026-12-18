@@ -402,3 +402,40 @@ must still be rehearsed against a backup and measured on the actual storage
 system before running against live records. This migration does not by itself
 convert file-backed project snapshots or histories to a managed database or
 object store.
+
+
+### Immutable project version history
+
+Every successful project save now captures a content-addressed snapshot and
+registers a monotonically increasing version number for that project. The
+SQLite registry stores version identity, timestamp, stage, lifecycle status,
+SHA-256 checksum, snapshot location, change note, and the list of fields that
+were redacted. The snapshot itself is stored under the project's private
+\`versions/\` directory; it is not overwritten when later versions are saved.
+Identical consecutive snapshots are deduplicated.
+
+Version files are written with restrictive directory/file permissions where
+the operating system supports them. Before a version is returned, the store
+checks the project identity and SHA-256 checksum and rejects missing, tampered,
+or path-escaping files. The registry supports paginated version listings and
+the orchestrator can retrieve a specific historical snapshot by project code.
+
+Likely credential fields (passwords, API keys, access/refresh tokens, secrets,
+authorization values, and private keys) are replaced with a redaction marker
+inside historical snapshots. Their paths are recorded in version metadata.
+This prevents version history from creating additional plaintext credential
+copies. A historical snapshot is therefore a record of project state with
+credential values intentionally omitted, not a complete credential backup.
+
+New saves and controlled project metadata updates create versions. The legacy
+project migration also captures a baseline version for each successfully
+indexed historical project. Existing event histories are preserved; old
+versions that were never captured cannot be reconstructed from event entries
+alone. Rerunning the migration is safe and deduplicates an unchanged baseline.
+
+The current version-history implementation provides immutable capture,
+listing, retrieval, and integrity verification. It does not yet perform
+rollback/restoration of a historical snapshot. A future restore workflow must
+be separately authorized, preserve/re-enter credentials safely, record the
+restore as a new version rather than deleting later history, and run the
+appropriate project regression and client acceptance checks.

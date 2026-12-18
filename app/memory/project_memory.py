@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 from app.core.config import PROJECTS_DIR
 from app.core.models import Project, Requirement
 from app.memory.project_registry import ProjectRegistry
+from app.memory.project_versioning import ProjectVersionStore
 
 
 class ProjectMemory:
@@ -29,6 +30,7 @@ class ProjectMemory:
         self.base_dir = Path(base_dir or PROJECTS_DIR)
         self.base_dir.mkdir(parents=True, exist_ok=True)
         self.registry = ProjectRegistry(self.base_dir / "project_registry.sqlite3")
+        self.version_store = ProjectVersionStore(self.base_dir, self.registry)
 
     def _project_dir(self, project_id: str) -> Path:
         """Return the project directory without allowing path escape."""
@@ -113,6 +115,7 @@ class ProjectMemory:
             json.dumps(data, indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
+        version_record = self.version_store.capture(data)
 
         self.record_event(
             project.project_id,
@@ -120,6 +123,9 @@ class ProjectMemory:
             details={
                 "stage": project.current_stage,
                 "status": project.status,
+                "version_number": version_record["version_number"],
+                "version_id": version_record["version_id"],
+                "snapshot_sha256": version_record["sha256"],
             },
         )
 
@@ -369,10 +375,16 @@ class ProjectMemory:
             encoding="utf-8",
         )
 
+        version_record = self.version_store.capture(project)
         self.record_event(
             project_id,
             event_type="project_updated",
-            details={"fields": list(updates.keys())},
+            details={
+                "fields": list(updates.keys()),
+                "version_number": version_record["version_number"],
+                "version_id": version_record["version_id"],
+                "snapshot_sha256": version_record["sha256"],
+            },
         )
 
         return project
@@ -496,6 +508,10 @@ class ProjectMemory:
                         except OSError:
                             pass
                         note_error(project_id, exc)
+                try:
+                    self.version_store.capture(item, change_note="Historical project baseline")
+                except Exception as exc:
+                    note_error(project_id, exc)
                 result["registered"] += 1
             batch.clear()
 
@@ -531,6 +547,38 @@ class ProjectMemory:
         result["complete"] = True
         result["eligible"] = result["scanned"] - result["failed"]
         return result
+
+
+    def list_project_versions(
+        self,
+        project_reference: str,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> List[Dict[str, Any]]:
+        """List immutable version metadata by project code or internal ID."""
+        project_id = self.resolve_project_id(project_reference)
+        if project_id is None:
+            return []
+        return self.version_store.list_versions(
+            project_id,
+            limit=limit,
+            offset=offset,
+        )
+
+    def get_project_version(
+        self,
+        project_reference: str,
+        version_number: int,
+    ) -> Optional[Dict[str, Any]]:
+        """Read and checksum-verify a stored project version."""
+        project_id = self.resolve_project_id(project_reference)
+        if project_id is None:
+            return None
+        try:
+            return self.version_store.read_version(project_id, version_number)
+        except FileNotFoundError:
+            return None
 
     def search_projects(self, query: str = "", **filters: Any) -> List[Dict[str, Any]]:
         """Search indexed project identity and archive metadata."""
