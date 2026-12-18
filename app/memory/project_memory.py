@@ -181,6 +181,7 @@ class ProjectMemory:
             "marketing_handoff_completed",
             "interior_handoff_completed",
             "handed_over",
+            "independence_verified",
         }
 
         if persisted_status not in allowed_statuses:
