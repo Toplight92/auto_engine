@@ -1,7 +1,7 @@
 """Opt-in scheduled project archive backups, retention, and isolated recovery drills.
 
 This service never assumes that a running process is quiescent. The runtime must
-inject callbacks that pause and resume *all* project writers. Without a
+inject callbacks that pause and resume *all* project/archive and client-deliverables writers. Without a
 successful pause acknowledgement, a backup is skipped. The service is opt-in:
 the application lifecycle must explicitly start it after configuring those
 callbacks.
@@ -72,7 +72,7 @@ class BackupAutomationService:
     """Background scheduler with explicit writer-quiescence and recovery checks.
 
     pause_writers must stop new writes and wait for in-flight writes to finish,
-    returning True only when the whole project store is quiescent. resume_writers
+    returning True only when both the project archive and client deliverables are quiescent. resume_writers
     must always restore normal operation. These callbacks are deployment/runtime
     responsibilities; this class does not pretend a thread lock can stop other
     processes or workers.
@@ -146,7 +146,7 @@ class BackupAutomationService:
             if self.pause_writers() is not True:
                 result = {
                     "status": "SKIPPED",
-                    "reason": "Runtime did not confirm that all project writers were paused.",
+                    "reason": "Runtime did not confirm that all project/archive and client-deliverables writers were paused.",
                 }
                 self._record_error(result["reason"])
                 return result
