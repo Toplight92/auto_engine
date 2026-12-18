@@ -153,10 +153,23 @@ class ProjectVersionStore:
             )
 
         relative = Path(record["snapshot_path"])
-        snapshot_file = (self.base_dir / relative).resolve()
+        if (
+            relative.is_absolute()
+            or len(relative.parts) != 3
+            or relative.parts[0] != project_id
+            or relative.parts[1] != "versions"
+            or relative.suffix != ".json"
+        ):
+            raise ValueError("Invalid project version storage reference.")
+        project_dir = self.base_dir / project_id
+        versions_dir = project_dir / "versions"
+        raw_snapshot_file = self.base_dir / relative
+        if project_dir.is_symlink() or versions_dir.is_symlink() or raw_snapshot_file.is_symlink():
+            raise ValueError("Project version storage cannot contain symlinks.")
+        snapshot_file = raw_snapshot_file.resolve()
         if self.base_dir not in snapshot_file.parents:
             raise ValueError("Project version path escapes the project store.")
-        if snapshot_file.is_symlink() or not snapshot_file.is_file():
+        if not snapshot_file.is_file():
             raise FileNotFoundError("Project version snapshot is unavailable.")
 
         encoded = snapshot_file.read_bytes()
