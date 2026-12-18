@@ -64,16 +64,17 @@ class IndependenceSignatureTests(unittest.TestCase):
                     },
                 },
             }
-            with patch("app.core.client_independence_runner._ssh", side_effect=[None, RuntimeError("not stopped")]), \\
-                 patch("app.core.client_independence_runner._http") as http:
-                with self.assertRaises(RuntimeError):
-                    run_independence_verification(config)
-                http.assert_not_called()
+            with patch("app.core.client_independence_runner._ssh", side_effect=[None, RuntimeError("not stopped")]):
+                with patch("app.core.client_independence_runner._http") as http:
+                    with self.assertRaises(RuntimeError):
+                        run_independence_verification(config)
+                    http.assert_not_called()
 
     def test_runner_stops_engine_before_probes_and_signs_report(self):
         with tempfile.TemporaryDirectory() as directory:
             key_path = Path(directory) / "signing.pem"
             key_path.write_bytes(self.private_pem)
+            key_path.chmod(0o600)
             config = {
                 "project_id": "P-1",
                 "handover_reference": "ownership-ref",
