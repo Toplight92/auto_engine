@@ -78,9 +78,9 @@ class ExternalIndependenceReportImporter:
 
         if report.get("project_id") != project.project_id:
             raise ExternalIndependenceReportError("Report project does not match.")
-        if report.get("handover_reference") != evidence.get("ownership_transfer_reference"):
+        if report.get("handover_reference") != handover.get("handover_reference"):
             raise ExternalIndependenceReportError(
-                "Report is not bound to this project's recorded handover."
+                "Report is not bound to this project's recorded handover reference."
             )
         runtime_id = report.get("runtime_id")
         if not isinstance(runtime_id, str) or not runtime_id.strip():
