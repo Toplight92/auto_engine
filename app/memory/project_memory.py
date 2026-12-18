@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 from app.core.config import PROJECTS_DIR
 from app.core.models import Project, Requirement
 from app.memory.project_registry import ProjectRegistry
+from app.memory.project_archive_backup import ProjectArchiveBackup
 from app.memory.project_versioning import ProjectVersionStore
 
 
@@ -31,6 +32,7 @@ class ProjectMemory:
         self.base_dir.mkdir(parents=True, exist_ok=True)
         self.registry = ProjectRegistry(self.base_dir / "project_registry.sqlite3")
         self.version_store = ProjectVersionStore(self.base_dir, self.registry)
+        self.archive_backup = ProjectArchiveBackup(self.base_dir)
 
     def _project_dir(self, project_id: str) -> Path:
         """Return the project directory without allowing path escape."""
@@ -403,6 +405,31 @@ class ProjectMemory:
 
         return sorted(project_ids)
 
+
+
+    def create_project_archive_backup(
+        self,
+        backup_root: Path,
+        *,
+        quiescence_confirmed: bool = False,
+    ) -> Dict[str, Any]:
+        """Back up the registry and complete project record trees."""
+        return self.archive_backup.create_backup(
+            backup_root,
+            quiescence_confirmed=quiescence_confirmed,
+        )
+
+    def verify_project_archive_backup(self, backup_path: Path) -> Dict[str, Any]:
+        """Verify a previously created project archive backup."""
+        return self.archive_backup.verify_backup(backup_path)
+
+    def restore_project_archive_backup(
+        self,
+        backup_path: Path,
+        destination: Path,
+    ) -> Dict[str, Any]:
+        """Restore an archive into a separate new directory, never over live data."""
+        return self.archive_backup.restore_to_new_directory(backup_path, destination)
 
 
 

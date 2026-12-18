@@ -473,3 +473,42 @@ current approval arguments are an application-level evidence gate, not a
 cryptographically verified client signature or provider-side authorization.
 Operational recovery should still be followed by project regression checks
 and any required client acceptance review.
+
+
+### Verified project archive backup and isolated recovery
+
+The project archive now has a backup workflow in
+`app/memory/project_archive_backup.py`, exposed through
+`ProjectMemory` and the orchestrator. A backup includes a transactionally
+copied SQLite project registry and every regular file beneath each indexed
+project directory, including current project records, event histories, and
+immutable version snapshots. The manifest records file sizes and SHA-256
+checksums, project identities/codes, and archive format version.
+
+Create backups only after the operator has stopped or otherwise quiesced all
+project writes. The API requires an explicit `quiescence_confirmed=True`
+attestation; it cannot independently stop workers or prove that no writer is
+active. The backup destination must be outside the live projects directory.
+SQLite is copied using SQLite's online backup API, so its WAL state is
+captured consistently. Symlinks and unsupported filesystem entries inside
+project folders fail the backup rather than being silently followed or
+omitted.
+
+Before restoration, the verifier checks every manifest-listed file, file
+size, checksum, SQLite integrity, project folder identity, registry-to-folder
+catalog agreement, and every indexed version-snapshot reference. Recovery
+always writes to a new, empty destination directory. It never replaces or
+overwrites the live project archive. The recovered directory can be opened
+with a new `ProjectMemory(destination)` instance for validation and controlled
+operational cutover.
+
+This protects the project registry, project JSON records, event histories,
+and version snapshots as one archive set. It does not yet include deliverable
+exports stored outside the projects directory, external provider resources,
+live client databases, external credentials, or the independent verification
+keys. Those require separate backup/ownership procedures. The manifest hashes
+detect accidental corruption and incomplete copies; the manifest is not
+digitally signed and is not a defense against a malicious actor who can alter
+both files and manifest. Store backups in a separately access-controlled,
+encrypted, off-host location and retain independent copies. No live production
+archive has been backed up or restored by this repository change.
