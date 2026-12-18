@@ -36,8 +36,7 @@ def _load_json(path: str) -> dict[str, Any]:
     return value
 
 
-def _ssh(config: dict[str, Any], remote_command: str) -> subprocess.CompletedProcess[str]:
-    ssh = config["ssh"]
+def _ssh(ssh: dict[str, Any], remote_command: str) -> subprocess.CompletedProcess[str]:
     command = [
         "ssh",
         "-i", str(ssh["identity_file"]),
@@ -120,20 +119,24 @@ def run_independence_verification(config: dict[str, Any]) -> dict[str, Any]:
         )
     ssh = config["ssh"]
     runtime = config["runtime"]
-    for key in ("host", "identity_file", "known_hosts_file", "auto_engine_service",
-                "client_runtime_compose_file", "client_runtime_service"):
-        if not ssh.get(key):
-            raise RunnerError("SSH verifier configuration is incomplete.")
+    auto_ssh = ssh.get("auto_engine", {})
+    client_ssh = ssh.get("client_runtime", {})
+    for target, keys in (
+        (auto_ssh, ("host", "identity_file", "known_hosts_file", "service")),
+        (client_ssh, ("host", "identity_file", "known_hosts_file", "compose_file", "service")),
+    ):
+        if not isinstance(target, dict) or any(not target.get(key) for key in keys):
+            raise RunnerError("Separate Auto Engine and client-runtime SSH access is required.")
     for key in ("health_url", "operation", "persistence"):
         if not runtime.get(key):
             raise RunnerError("Client runtime probe configuration is incomplete.")
 
     # First stop Auto Engine remotely. If we cannot positively confirm the
     # service is inactive, do not issue any attestation at all.
-    engine_service = shlex.quote(str(ssh["auto_engine_service"]))
-    _ssh(config, f"sudo -n systemctl stop {engine_service}")
+    engine_service = shlex.quote(str(auto_ssh["service"]))
+    _ssh(auto_ssh, f"sudo -n systemctl stop {engine_service}")
     _ssh(
-        config,
+        auto_ssh,
         f"if systemctl is-active --quiet {engine_service}; then exit 1; else exit 0; fi",
     )
 
@@ -166,9 +169,9 @@ def run_independence_verification(config: dict[str, Any]) -> dict[str, Any]:
 
     persistence_passed = False
     if record_id is not None:
-        compose_file = shlex.quote(str(ssh["client_runtime_compose_file"]))
-        client_service = shlex.quote(str(ssh["client_runtime_service"]))
-        _ssh(config, f"docker compose -f {compose_file} restart {client_service}")
+        compose_file = shlex.quote(str(client_ssh["compose_file"]))
+        client_service = shlex.quote(str(client_ssh["service"]))
+        _ssh(client_ssh, f"docker compose -f {compose_file} restart {client_service}")
         read_template = str(persistence["read_url_template"])
         read_url = read_template.format(
             record_id=quote(str(record_id), safe=""),
