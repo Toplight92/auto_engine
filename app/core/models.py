@@ -31,7 +31,6 @@ class Requirement:
 @dataclass
 class Project:
     project_id: str
-    project_code: Optional[str] = None
     client_name: Optional[str] = None
     title: Optional[str] = None
     description: str = ""
@@ -58,6 +57,9 @@ class Project:
     updated_at: str = field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
+    # Custodian-facing immutable registry identifier; appended to preserve
+    # positional compatibility for existing Project constructors.
+    project_code: Optional[str] = None
 
 
 @dataclass
