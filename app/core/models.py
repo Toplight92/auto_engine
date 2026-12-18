@@ -31,6 +31,7 @@ class Requirement:
 @dataclass
 class Project:
     project_id: str
+    project_code: Optional[str] = None
     client_name: Optional[str] = None
     title: Optional[str] = None
     description: str = ""
