@@ -1,5 +1,6 @@
 """Tests for permanent project identity and indexed archive lookup."""
 
+import json
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -72,6 +73,38 @@ class ProjectRegistryTests(unittest.TestCase):
         self.assertEqual(archived["archive_status"], "archived")
         self.assertTrue(project_file.is_file())
         self.assertIsNotNone(self.memory.load_project_object(project.project_code))
+
+
+    def test_legacy_project_is_assigned_a_code_when_recovered(self):
+        legacy_dir = Path(self.temp_dir.name) / "legacy-project"
+        legacy_dir.mkdir()
+        (legacy_dir / "project.json").write_text(
+            json.dumps({
+                "project_id": "legacy-project",
+                "title": "Legacy Website",
+                "client_name": "Legacy Client",
+                "description": "Previously stored project",
+                "status": "handed_over",
+                "current_stage": "delivery",
+                "requirements": [],
+                "integrations": [],
+                "agent_outputs": {},
+                "client_updates": [],
+                "approvals": [],
+                "deployment_readiness": {},
+            }),
+            encoding="utf-8",
+        )
+
+        recovered = self.memory.load_project_object("legacy-project")
+
+        self.assertIsNotNone(recovered.project_code)
+        self.assertEqual(
+            self.memory.load_project_object(recovered.project_code).project_id,
+            "legacy-project",
+        )
+        persisted = json.loads((legacy_dir / "project.json").read_text(encoding="utf-8"))
+        self.assertEqual(persisted["project_code"], recovered.project_code)
 
     def test_unknown_code_does_not_resolve(self):
         self.assertIsNone(self.memory.load_project_object("AE-2099-999999"))
