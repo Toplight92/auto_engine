@@ -271,7 +271,20 @@ operator has deliberately restarted Auto Engine, import the report using
 callback to `Orchestrator.verify_client_independence(project_id, report,
 signature_verifier)`. The importer binds the report to the generated
 handover reference, checks its freshness and unique nonce, and validates
-the required checks.
+the required checks. The trusted callback can be constructed as:
+
+```python
+from pathlib import Path
+from app.core.independence_signatures import verify_report_signature
+
+public_key_pem = Path("/secure/config/independence-public.pem").read_bytes()
+signature_verifier = lambda report: verify_report_signature(report, public_key_pem)
+result = orchestrator.verify_client_independence(
+    project_id,
+    report,
+    signature_verifier,
+)
+```
 
 This runner is an initial Linux/systemd/Docker Compose implementation. It
 does not yet support Railway-native stop/start control, Windows hosts,
