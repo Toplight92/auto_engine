@@ -292,3 +292,42 @@ Kubernetes, file-only deliveries, or source-repository acceptance. Those
 delivery types need their own external adapters and acceptance tests. The
 runner's SSH control and product endpoints must be configured and security
 reviewed per client; no live client deployment has been tested by CI.
+
+
+## Client-authorized maintenance engagement implementation
+
+The first separate maintenance workflow is implemented in
+`app/core/client_maintenance.py` and exposed through the orchestrator.
+Maintenance cannot be opened until the project has a recorded client handover.
+Each new engagement requires a matching project ID, named client authorizer,
+traceable authorization reference, explicit scope, allowed action list,
+time-limited access reference, and timezone-aware authorization/expiry times.
+
+An engagement is separate from the original build and has its own ID and
+history. Supported actions are diagnosis, patching, upgrades, deployment,
+and rollback. Every recorded change must match an authorized scope item and
+action. Mutating changes require test evidence, a delivery/deployment
+reference, and a rollback reference. Failed tests remain blocked in history;
+a later passing attempt can supersede the failed attempt, but the failed
+attempt is not erased.
+
+Closure requires every latest recorded change to be verified, a client-return
+reference, and evidence that maintenance access was revoked. A client may
+also revoke an active engagement early, with a revocation identity and
+reference. An expired engagement cannot accept new changes and must still be
+closed or explicitly revoked before a new engagement can be opened.
+
+The orchestrator exposes:
+- `open_client_maintenance_engagement(project_id, authorization)`
+- `record_client_maintenance_change(project_id, engagement_id, evidence)`
+- `close_client_maintenance_engagement(project_id, engagement_id, evidence)`
+- `revoke_client_maintenance_engagement(project_id, engagement_id, ...)`
+
+The maintenance record stores references to authorization and access grants,
+not credentials or secret values. This is an authorization/evidence ledger;
+it does not itself provision, grant, rotate, or revoke provider credentials,
+connect to the client runtime, execute code changes, or deploy updates. Those
+actions must be performed by a separately authorized provider adapter and
+verified workflow. The original delivered product remains independent when
+no maintenance engagement is active, and the project is not moved back into
+the Auto Engine build pipeline merely because a maintenance record exists.
