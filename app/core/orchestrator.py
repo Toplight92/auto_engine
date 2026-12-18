@@ -31,6 +31,7 @@ from app.core.analytics.reporting import build_analysis_report, export_analysis_
 from app.core.llm_reasoning import LLMReasoning
 from app.core.deployment_audit import DeploymentAudit
 from app.core.client_runtime import build_client_runtime_manifest
+from app.core.client_handover import ClientHandoverEvidence, ClientHandoverManager
 from app.core.client_runtime_package import build_client_runtime_package
 from app.core.client_artifact_export import (
     build_client_artifact_package,
@@ -152,6 +153,9 @@ class Orchestrator:
         )
         self.deployment_audit = DeploymentAudit(
             state=self.state,
+            project_memory=self.project_memory,
+        )
+        self.client_handover_manager = ClientHandoverManager(
             project_memory=self.project_memory,
         )
         self.delivery_agent = DeliveryAgent(state=self.state)
@@ -1146,6 +1150,17 @@ class Orchestrator:
                 message=f"Engineering pipeline failed: {exc}",
                 project_id=project.project_id if project else None,
             )
+
+    def hand_over_client_project(
+        self,
+        project_id: str,
+        evidence: ClientHandoverEvidence,
+    ):
+        """Record client handover only after its evidence gates pass."""
+        project = self.recover_project(project_id)
+        if project is None:
+            raise ValueError(f"Project not found: {project_id}")
+        return self.client_handover_manager.hand_over(project, evidence)
 
     def get_status(self) -> Dict[str, Any]:
         """Return the current engine state."""
