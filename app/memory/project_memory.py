@@ -708,7 +708,7 @@ class ProjectMemory:
         # value at the same path, or remove the field so it can be re-entered.
         import re
         for path in historical["version"].get("redacted_fields", []):
-            parts = [int(match.group(2)) if match.group(2) else match.group(1) for match in re.finditer(r"([^.\\[\\]]+)|\\[(\\d+)\\]", path)]
+            parts = [int(part) if part.isdigit() else part for part in path.replace("[", ".").replace("]", "").split(".") if part]
             source = current
             target = restored
             for part in parts[:-1]:
