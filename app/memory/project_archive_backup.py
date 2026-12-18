@@ -202,8 +202,15 @@ class ProjectArchiveBackup:
         for relative_name, expected in files.items():
             relative = _safe_relative(relative_name)
             file_path = archive_path / relative
-            if file_path.is_symlink() or not file_path.is_file():
+            cursor = archive_path
+            for part in relative.parts:
+                cursor = cursor / part
+                if cursor.is_symlink():
+                    raise ValueError(f"Archive path contains a symlink: {relative_name}")
+            resolved_file = file_path.resolve()
+            if archive_path not in resolved_file.parents or not resolved_file.is_file():
                 raise ValueError(f"Archive file is missing or unsafe: {relative_name}")
+            file_path = resolved_file
             if not isinstance(expected, dict):
                 raise ValueError(f"Invalid file metadata: {relative_name}")
             if file_path.stat().st_size != expected.get("size"):
