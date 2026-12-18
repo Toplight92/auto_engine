@@ -143,7 +143,7 @@ class BackupAutomationService:
             return {"status": "SKIPPED", "reason": "A backup cycle is already running."}
         paused = False
         try:
-            if not self.pause_writers():
+            if self.pause_writers() is not True:
                 result = {
                     "status": "SKIPPED",
                     "reason": "Runtime did not confirm that all project writers were paused.",
@@ -186,12 +186,20 @@ class BackupAutomationService:
             self._record_error(f"{type(exc).__name__}: {exc}")
             raise
         finally:
+            resume_error = None
             if paused:
                 try:
                     self.resume_writers()
                 except Exception as exc:
-                    self._record_error(f"CRITICAL: writer resume failed: {type(exc).__name__}: {exc}")
+                    resume_error = exc
+                    self._record_error(
+                        f"CRITICAL: writer resume failed: {type(exc).__name__}: {exc}"
+                    )
             self._cycle_lock.release()
+            if resume_error is not None:
+                raise RuntimeError(
+                    "CRITICAL: backup cycle could not resume project writers."
+                ) from resume_error
 
     def apply_retention(self) -> Dict[str, Any]:
         """Prune only recognized, verified backups while keeping recent copies."""
