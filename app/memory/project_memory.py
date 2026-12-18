@@ -93,6 +93,7 @@ class ProjectMemory:
             "design_handoff_completed",
             "interior_handoff_completed",
             "handed_over",
+            "independence_verified",
         }
 
         if project.status not in allowed_statuses:
