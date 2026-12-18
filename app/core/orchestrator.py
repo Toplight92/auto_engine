@@ -448,7 +448,7 @@ class Orchestrator:
                         stage="intake",
                         message=f"Dataset could not be imported: {exc}",
                         project_id=project.project_id,
-            project_code=project.project_code,
+                        project_code=project.project_code,
                         data={"invalid_dataset": True},
                     )
 
@@ -563,7 +563,7 @@ class Orchestrator:
                         f"implementations: {missing}"
                     ),
                     project_id=project.project_id,
-            project_code=project.project_code,
+                    project_code=project.project_code,
                     data={
                         "request": request,
                         "classification": classification,
@@ -596,7 +596,7 @@ class Orchestrator:
                         "data source through a configured integration."
                     ),
                     project_id=project.project_id,
-            project_code=project.project_code,
+                    project_code=project.project_code,
                     data={
                         "classification": classification,
                         "capability_audit": capability_audit,
@@ -650,7 +650,7 @@ class Orchestrator:
                             f"{data_analysis_result.error or 'unknown analysis error'}"
                         ),
                         project_id=project.project_id,
-            project_code=project.project_code,
+                        project_code=project.project_code,
                         data={
                             "data_analysis_plan": data_analysis_plan,
                             "data_analysis_result": data_analysis_result,
