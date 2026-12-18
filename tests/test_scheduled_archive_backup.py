@@ -75,8 +75,8 @@ class ScheduledArchiveBackupTests(unittest.TestCase):
         first = self.backup.run_once()["backup"]["backup_path"]
         second = self.backup.run_once()["backup"]["backup_path"]
         third = self.backup.run_once()["backup"]["backup_path"]
-        self.assertTrue(Path(first).exists())
-        self.assertFalse(Path(second).exists())
+        self.assertFalse(Path(first).exists())
+        self.assertTrue(Path(second).exists())
         self.assertTrue(Path(third).exists())
         remaining = list((self.root / "backups").glob("project-archive-*"))
         self.assertEqual(len(remaining), 2)
