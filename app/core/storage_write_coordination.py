@@ -25,7 +25,7 @@ except ImportError:  # pragma: no cover
 
 
 class StorageWriteCoordinator:
-    """POSIX advisory shared/exclusive lock shared by all Auto Engine workers."""
+    """Cross-process file lock shared by all Auto Engine workers."""
 
     def __init__(self, lock_path: str | Path, *, timeout_seconds: float = 30.0) -> None:
         if fcntl is None and msvcrt is None:
@@ -52,7 +52,7 @@ class StorageWriteCoordinator:
         if configured:
             path = Path(configured).expanduser()
         else:
-            path = Path(projects_dir).expanduser().resolve().parent / ".auto-engine-storage.lock"
+            path = Path(projects_dir).expanduser().resolve() / ".storage-write.lock"
         timeout = float(os.getenv("AUTO_ENGINE_STORAGE_LOCK_TIMEOUT_SECONDS", "30"))
         return cls(path, timeout_seconds=timeout)
 
