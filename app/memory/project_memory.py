@@ -421,6 +421,38 @@ class ProjectMemory:
         }
         batch: List[Dict[str, Any]] = []
 
+        # Reserve every pre-existing code before allocating codes for legacy
+        # records that have none. Filesystem iteration order is not guaranteed.
+        if not dry_run:
+            imported_codes: List[str] = []
+
+            def reserve_imported_batch() -> None:
+                if imported_codes:
+                    self.registry.advance_sequences_for_codes(imported_codes)
+                    imported_codes.clear()
+
+            with os.scandir(self.base_dir) as code_entries:
+                for entry in code_entries:
+                    if not entry.is_dir(follow_symlinks=False):
+                        continue
+                    candidate = Path(entry.path) / "project.json"
+                    if os.path.islink(candidate) or not candidate.is_file():
+                        continue
+                    try:
+                        snapshot = json.loads(candidate.read_text(encoding="utf-8"))
+                        if (
+                            isinstance(snapshot, dict)
+                            and str(snapshot.get("project_id") or "").strip() == entry.name
+                            and snapshot.get("project_code")
+                        ):
+                            imported_codes.append(str(snapshot["project_code"]))
+                            if len(imported_codes) >= batch_size:
+                                reserve_imported_batch()
+                    except (OSError, UnicodeError, json.JSONDecodeError):
+                        # The main pass records malformed/unreadable snapshots.
+                        continue
+            reserve_imported_batch()
+
         def note_error(project_dir: str, exc: Exception) -> None:
             result["failed"] += 1
             if len(result["error_samples"]) < 50:
