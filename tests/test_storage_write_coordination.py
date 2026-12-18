@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import multiprocessing
 import threading
 import time
 
@@ -85,3 +86,36 @@ def test_project_memory_mutations_obey_shared_backup_pause(tmp_path, monkeypatch
 
     event = memory.record_event("project-1", "write_after_backup")
     assert event["event_type"] == "write_after_backup"
+
+
+def _hold_lock_in_child(lock_path, entered, release):
+    child = StorageWriteCoordinator(lock_path, timeout_seconds=2.0)
+    with child.writer():
+        entered.set()
+        release.wait(timeout=3.0)
+
+
+def test_pause_waits_for_writer_in_another_process(tmp_path):
+    lock_path = str(tmp_path / "multiprocess.lock")
+    entered = multiprocessing.Event()
+    release = multiprocessing.Event()
+    child = multiprocessing.Process(
+        target=_hold_lock_in_child,
+        args=(lock_path, entered, release),
+    )
+    child.start()
+    try:
+        assert entered.wait(timeout=2)
+        coordinator = StorageWriteCoordinator(lock_path, timeout_seconds=0.15)
+        assert coordinator.pause_writers() is False
+        release.set()
+        child.join(timeout=2)
+        assert child.exitcode == 0
+        assert coordinator.pause_writers() is True
+        coordinator.resume_writers()
+    finally:
+        release.set()
+        child.join(timeout=2)
+        if child.is_alive():
+            child.terminate()
+            child.join(timeout=1)
