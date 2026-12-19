@@ -634,12 +634,47 @@ class Orchestrator:
 
                 self.project_memory.save_project(project)
 
-            self.state.set_action("engineering_pipeline_completed")
+            # A completed planning or specialist handoff is a valid result
+            # when no implementation phase is required. For engineering
+            # requests, however, delivery preparation must not hide an
+            # incomplete implementation attempt.
+            implementation_succeeded = (
+                implementation is None or implementation.success
+            )
+
+            if implementation_succeeded:
+                self.state.set_action("engineering_pipeline_completed")
+                pipeline_message = (
+                    "Engineering pipeline completed successfully."
+                )
+            else:
+                self.state.set_action(
+                    "engineering_pipeline_delivery_prepared_implementation_incomplete"
+                )
+                implementation_status = (
+                    getattr(implementation, "status", "INCOMPLETE") or "INCOMPLETE"
+                )
+
+                if implementation_status == "PENDING":
+                    pipeline_message = (
+                        "Delivery package prepared, but implementation is "
+                        "pending approval or an available executable tool."
+                    )
+                elif implementation_status == "PARTIAL_FAILURE":
+                    pipeline_message = (
+                        "Delivery package prepared, but one or more "
+                        "implementation steps failed."
+                    )
+                else:
+                    pipeline_message = (
+                        "Delivery package prepared, but implementation "
+                        "has not been confirmed successful."
+                    )
 
             return PipelineResult(
-                success=True,
+                success=implementation_succeeded,
                 stage="delivery",
-                message="Engineering pipeline completed successfully.",
+                message=pipeline_message,
                 project_id=project_id,
                 data={
                     "request": request,
@@ -649,6 +684,11 @@ class Orchestrator:
                     "tool_selection": tool_selection,
                     "execution_plan": execution_plan,
                     "implementation": implementation,
+                    "pipeline_status": (
+                        "completed"
+                        if implementation_succeeded
+                        else "delivery_prepared_implementation_incomplete"
+                    ),
                     "llm_reasoning": llm_reasoning,
                     "upgrade_plans": upgrade_plans,
                     "architecture": architecture,

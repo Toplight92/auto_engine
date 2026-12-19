@@ -779,5 +779,95 @@ class OrchestratorPipelineTests(unittest.TestCase):
         self.assertFalse(project.deployment_readiness.get("secure_credentials", False))
 
 
+    def test_pending_implementation_does_not_report_pipeline_success(self):
+        """A prepared delivery package must not mask pending implementation."""
+        state = EngineState()
+        orchestrator = Orchestrator(
+            state=state,
+            project_memory=ProjectMemory(),
+            llm_reasoning=FakeLLMReasoning(),
+        )
+
+        def pending_implementation(**kwargs):
+            return SimpleNamespace(
+                project_id=kwargs["project"].project_id,
+                success=False,
+                status="PENDING",
+                implemented_tools=[],
+                pending_tools=["database"],
+                approval_required_tools=["database"],
+                failed_tools=[],
+                message="Approval is required.",
+            )
+
+        orchestrator.implementation_engine.implement = pending_implementation
+        request = ClientRequest(
+            raw_request=(
+                "Build an automation system that receives customer requests, "
+                "processes the information, sends notifications, and produces "
+                "a final report."
+            ),
+            client_name="Pending Implementation Regression Client",
+            source="pending_implementation_regression",
+        )
+
+        result = orchestrator.run_engineering_pipeline(request)
+
+        self.assertFalse(result.success)
+        self.assertEqual(result.stage, "delivery")
+        self.assertEqual(
+            result.data["pipeline_status"],
+            "delivery_prepared_implementation_incomplete",
+        )
+        self.assertEqual(result.data["implementation"].status, "PENDING")
+        self.assertIn("pending", result.message.lower())
+
+    def test_partial_implementation_failure_does_not_report_pipeline_success(self):
+        """A partial execution failure must remain visible in the pipeline result."""
+        state = EngineState()
+        orchestrator = Orchestrator(
+            state=state,
+            project_memory=ProjectMemory(),
+            llm_reasoning=FakeLLMReasoning(),
+        )
+
+        def partial_failure(**kwargs):
+            return SimpleNamespace(
+                project_id=kwargs["project"].project_id,
+                success=False,
+                status="PARTIAL_FAILURE",
+                implemented_tools=["database"],
+                pending_tools=[],
+                approval_required_tools=[],
+                failed_tools=["workflow_engine"],
+                message="A selected tool failed.",
+            )
+
+        orchestrator.implementation_engine.implement = partial_failure
+        request = ClientRequest(
+            raw_request=(
+                "Build an automation system that receives customer requests, "
+                "processes the information, sends notifications, and produces "
+                "a final report."
+            ),
+            client_name="Partial Failure Regression Client",
+            source="partial_failure_regression",
+        )
+
+        result = orchestrator.run_engineering_pipeline(request)
+
+        self.assertFalse(result.success)
+        self.assertEqual(result.stage, "delivery")
+        self.assertEqual(
+            result.data["pipeline_status"],
+            "delivery_prepared_implementation_incomplete",
+        )
+        self.assertEqual(
+            result.data["implementation"].status,
+            "PARTIAL_FAILURE",
+        )
+        self.assertIn("failed", result.message.lower())
+
+
 if __name__ == "__main__":
     unittest.main()
