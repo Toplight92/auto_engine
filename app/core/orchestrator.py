@@ -540,6 +540,7 @@ class Orchestrator:
             client_name=metadata.get("client_name") or project.client_name,
             source=metadata.get("source"),
             submitted_at=metadata.get("submitted_at") or project.created_at,
+            provider_account_owner=metadata.get("provider_account_owner"),
         )
 
         return self.run_engineering_pipeline(
@@ -585,6 +586,7 @@ class Orchestrator:
                 "client_name": request.client_name,
                 "source": request.source,
                 "submitted_at": request.submitted_at,
+                "provider_account_owner": request.provider_account_owner,
             }
 
         initialized = self.initialize_project(project)
@@ -602,6 +604,7 @@ class Orchestrator:
                     data=request.data,
                     data_content=request.data_content,
                     data_format=request.data_format,
+                    provider_account_owner=request.provider_account_owner,
                 )
 
             if request.data is None and request.data_content is not None:
@@ -652,6 +655,7 @@ class Orchestrator:
                 assessment,
                 classification.categories,
                 classification.design_intents,
+                provider_account_owner=request.provider_account_owner,
             )
 
             # Decompose the user's stated outcome into concrete functions
@@ -1482,19 +1486,30 @@ class Orchestrator:
         provider: str,
         capability: str,
         operation: str,
-        account_owner: str,
+        account_owner: Optional[str] = None,
         purpose: str,
         requested_by: str = "engine_owner",
     ) -> ProviderExecutionResolution:
         """Resolve a project's provider/account before specialist execution.
 
-        The selected account owner is mandatory. The method records only the
-        resolution and authorization request metadata on the project; provider
-        credentials remain outside project state in the configured secret store.
+        The account owner must be explicitly selected in this call or in the
+        original project request. No owner/client account fallback is permitted.
+        Only resolution and authorization metadata are persisted; credentials
+        remain outside project state in the configured secret store.
         """
         project = self.recover_project(project_id)
         if project is None:
             raise ValueError(f"Project not found: {project_id}")
+
+        if account_owner is None:
+            account_owner = project.agent_outputs.get("request_metadata", {}).get(
+                "provider_account_owner"
+            )
+        if account_owner not in {"engine_owner", "client"}:
+            raise ValueError(
+                "Provider account ownership must be explicitly selected as "
+                "engine_owner or client before provider resolution."
+            )
 
         resolution = self.provider_connection_registry.resolve(
             provider=provider,
