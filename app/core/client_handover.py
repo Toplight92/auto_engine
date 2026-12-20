@@ -34,6 +34,7 @@ class ClientHandoverResult:
     """Outcome of an evidence-gated client handover attempt."""
 
     project_id: str
+    project_code: str
     status: str
     handed_over: bool
     independence_verified: bool = False
@@ -57,6 +58,10 @@ def validate_handover_evidence(
         blockers.append("Actual client artifacts have not been exported.")
     if export.get("project_id") != project.project_id:
         blockers.append("Artifact export does not belong to this project.")
+    if not isinstance(project.project_code, str) or not project.project_code.strip():
+        blockers.append("Permanent project code is missing from the project record.")
+    if export.get("project_code") != project.project_code:
+        blockers.append("Artifact export project code does not match the permanent project code.")
     count = export.get("artifact_count")
     if isinstance(count, bool) or not isinstance(count, int) or count < 1:
         blockers.append("Artifact export contains no verified deliverables.")
@@ -97,6 +102,7 @@ class ClientHandoverManager:
         if blockers:
             result = ClientHandoverResult(
                 project_id=project.project_id,
+                project_code=project.project_code or "",
                 status="HANDOVER_BLOCKED",
                 handed_over=False,
                 blockers=blockers,
@@ -115,6 +121,7 @@ class ClientHandoverManager:
         reference = f"HANDOVER-{project.project_id}-{timestamp.replace(':', '').replace('-', '')}"
         result = ClientHandoverResult(
             project_id=project.project_id,
+            project_code=project.project_code or "",
             status="HANDED_OVER",
             handed_over=True,
             independence_verified=False,
@@ -126,6 +133,7 @@ class ClientHandoverManager:
             "evidence": {
                 "artifact_export": {
                     "project_id": evidence.artifact_export.get("project_id"),
+                    "project_code": evidence.artifact_export.get("project_code"),
                     "artifact_count": evidence.artifact_export.get("artifact_count"),
                     "manifest": evidence.artifact_export.get("manifest"),
                 },
