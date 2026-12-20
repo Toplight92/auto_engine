@@ -137,11 +137,152 @@ def handle(task_name, payload):
         return {"text": template.format_map(values)}
     raise ValueError(f"Unsupported client task: {task_name}")
 '''
+    authorization = r'''"""Verify client-controlled signed execution authorization."""
+import hashlib
+import hmac
+import json
+from pathlib import Path
+
+
+def execution_authorized(contract_path, authorization_path, contract, key):
+    if not isinstance(key, str) or len(key) < 32:
+        return False
+    if not isinstance(contract, dict) or contract.get("execution_enabled") is not True:
+        return False
+    try:
+        authorization = json.loads(Path(authorization_path).read_text(encoding="utf-8"))
+        contract_digest = hashlib.sha256(Path(contract_path).read_bytes()).hexdigest()
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return False
+    required = {
+        "schema_version",
+        "project_id",
+        "project_code",
+        "task_contract_sha256",
+        "authorized_by",
+        "approval_reference",
+        "deployment_validation_reference",
+        "authorized_at",
+        "signature",
+    }
+    if not isinstance(authorization, dict) or set(authorization) != required:
+        return False
+    if authorization.get("schema_version") != "1.0":
+        return False
+    if authorization.get("project_id") != contract.get("project_id"):
+        return False
+    if authorization.get("project_code") != contract.get("project_code"):
+        return False
+    if authorization.get("task_contract_sha256") != contract_digest:
+        return False
+    for field, limit in (
+        ("authorized_by", 120),
+        ("approval_reference", 256),
+        ("deployment_validation_reference", 256),
+    ):
+        value = authorization.get(field)
+        if not isinstance(value, str) or not value.strip() or len(value.strip()) > limit:
+            return False
+    signature = authorization.get("signature")
+    if not isinstance(signature, str) or len(signature) != 64:
+        return False
+    payload = {key: value for key, value in authorization.items() if key != "signature"}
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    expected = hmac.new(key.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(signature, expected)
+'''
+    authorize_execution = r'''"""Client-side command to authorize an independently validated runtime."""
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Authorize a client runtime after client approval and deployment validation.")
+    parser.add_argument("--approved-by", required=True)
+    parser.add_argument("--approval-reference", required=True)
+    parser.add_argument("--deployment-validation-reference", required=True)
+    args = parser.parse_args()
+
+    key = os.environ.get("CLIENT_EXECUTION_AUTHORIZATION_KEY", "")
+    if len(key) < 32:
+        raise SystemExit("CLIENT_EXECUTION_AUTHORIZATION_KEY must contain at least 32 random characters.")
+    contract_path = Path("task-contract.json")
+    manifest_path = Path("manifest.json")
+    if not contract_path.is_file() or not manifest_path.is_file():
+        raise SystemExit("task-contract.json and manifest.json are required.")
+    contract = json.loads(contract_path.read_text(encoding="utf-8"))
+    if (
+        contract.get("workflow_approved") is not True
+        or contract.get("contract_status") != "ready"
+        or contract.get("unmapped_workflow_steps") != []
+    ):
+        raise SystemExit("Only a complete, approved task contract can be authorized.")
+    if not isinstance(args.approved_by, str) or not args.approved_by.strip() or len(args.approved_by.strip()) > 120:
+        raise SystemExit("A valid approver identity is required.")
+    if not isinstance(args.approval_reference, str) or not args.approval_reference.strip() or len(args.approval_reference.strip()) > 256:
+        raise SystemExit("A client approval reference is required.")
+    if not isinstance(args.deployment_validation_reference, str) or not args.deployment_validation_reference.strip() or len(args.deployment_validation_reference.strip()) > 256:
+        raise SystemExit("A deployment validation reference is required.")
+
+    contract["execution_enabled"] = True
+    contract_bytes = (json.dumps(contract, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    contract_path.write_bytes(contract_bytes)
+    payload = {
+        "schema_version": "1.0",
+        "project_id": contract["project_id"],
+        "project_code": contract["project_code"],
+        "task_contract_sha256": hashlib.sha256(contract_bytes).hexdigest(),
+        "authorized_by": args.approved_by.strip(),
+        "approval_reference": args.approval_reference.strip(),
+        "deployment_validation_reference": args.deployment_validation_reference.strip(),
+        "authorized_at": datetime.now(timezone.utc).isoformat(),
+    }
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    authorization = dict(payload)
+    authorization["signature"] = hmac.new(key.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
+    authorization_path = Path("execution-authorization.json")
+    authorization_path.write_text(
+        json.dumps(authorization, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    entries = {item["filename"]: item for item in manifest.get("files", [])}
+    for path in (contract_path, authorization_path):
+        data = path.read_bytes()
+        entries[path.name] = {
+            "filename": path.name,
+            "size_bytes": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+    manifest["files"] = sorted(entries.values(), key=lambda item: item["filename"])
+    manifest["task_contract_execution_enabled"] = True
+    manifest_path.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    print("Client execution authorization recorded. Keep the authorization key secret.")
+
+
+if __name__ == "__main__":
+    main()
+'''
     app = r'''import json, os, re, sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 DB=os.environ.get("CLIENT_DATABASE_PATH","/data/client.sqlite3")
 TOKEN=os.environ.get("CLIENT_API_TOKEN","")
 CONTRACT=os.path.join(os.path.dirname(__file__),"task-contract.json")
+AUTHORIZATION=os.path.join(os.path.dirname(__file__),"execution-authorization.json")
+EXECUTION_KEY=os.environ.get("CLIENT_EXECUTION_AUTHORIZATION_KEY","")
+try:
+    from authorization import execution_authorized
+except ImportError:
+    execution_authorized=lambda *args: False
 CONTRACT_REQUIRED=False
 def schema_matches(value,schema):
     if not isinstance(schema,dict): return False
@@ -182,6 +323,8 @@ def contract_rejection(step_id,task,payload):
         return (409,"workflow_control_required")
     if contract.get("execution_enabled") is not True:
         return (403,"task_execution_disabled")
+    if not execution_authorized(CONTRACT,AUTHORIZATION,contract,EXECUTION_KEY):
+        return (403,"execution_authorization_missing")
     return None
 def workflow_rejection(request_data):
     if not CONTRACT_REQUIRED: return (403,"workflow_contract_required")
@@ -194,6 +337,8 @@ def workflow_rejection(request_data):
         return (403,"task_contract_not_ready")
     if contract.get("execution_enabled") is not True:
         return (403,"task_execution_disabled")
+    if not execution_authorized(CONTRACT,AUTHORIZATION,contract,EXECUTION_KEY):
+        return (403,"execution_authorization_missing")
     definitions=contract.get("task_definitions",[])
     if not isinstance(definitions,list) or not definitions:
         return (403,"task_contract_not_ready")
@@ -292,10 +437,15 @@ try:
  from workflow_runner import execute_workflow
 except ImportError:
  execute_workflow=None
+try:
+ from authorization import execution_authorized
+except ImportError:
+ execution_authorized=lambda *args: False
 DB=os.environ.get("CLIENT_DATABASE_PATH","/data/client.sqlite3")
 CONTRACT=os.path.join(os.path.dirname(__file__),"task-contract.json")
+AUTHORIZATION=os.path.join(os.path.dirname(__file__),"execution-authorization.json")
+EXECUTION_KEY=os.environ.get("CLIENT_EXECUTION_AUTHORIZATION_KEY","")
 CONTRACT_REQUIRED=False
-EXECUTION_AUTHORIZED=False
 def dbopen():
  return sqlite3.connect(DB,timeout=10)
 def initialize():
@@ -303,8 +453,8 @@ def initialize():
   if not os.path.isfile(CONTRACT):
    raise RuntimeError("Required client task contract is missing.")
   with open(CONTRACT,encoding="utf-8") as contract_file: contract=json.load(contract_file)
-  if contract.get("execution_enabled") is not True or not EXECUTION_AUTHORIZED:
-   raise RuntimeError("Client task execution is disabled pending separate authorization and deployment validation.")
+  if not execution_authorized(CONTRACT,AUTHORIZATION,contract,EXECUTION_KEY):
+   raise RuntimeError("Client task execution is disabled pending a valid client-signed authorization record.")
  d=dbopen()
  d.execute("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT 'queued', attempt_count INTEGER DEFAULT 0, result_json TEXT, error_message TEXT)")
  columns={row[1] for row in d.execute("PRAGMA table_info(jobs)")}
@@ -513,7 +663,7 @@ while True:
     files = {
       "app.py":app,"worker.py":worker,"tasks.py":tasks,
       "requirements.txt":"",
-      ".env.example":"CLIENT_API_TOKEN=replace-with-a-long-random-client-secret\nCLIENT_DATABASE_PATH=/data/client.sqlite3\n",
+      ".env.example":"CLIENT_API_TOKEN=replace-with-a-long-random-client-secret\nCLIENT_EXECUTION_AUTHORIZATION_KEY=replace-with-at-least-32-random-characters\nCLIENT_DATABASE_PATH=/data/client.sqlite3\n",
       ".dockerignore":".env\n.git\n__pycache__\n*.pyc\n",
       "Dockerfile":"FROM python:3.12-slim\nENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1\nWORKDIR /app\nCOPY . .\nRUN useradd --system --uid 10001 clientapp && mkdir -p /data && chown -R clientapp:clientapp /app /data\nUSER clientapp\nEXPOSE 8080\nCMD [\"python\",\"app.py\"]\n",
       "docker-compose.yml":compose,
@@ -534,6 +684,8 @@ Never reuse Auto Engine credentials or commit .env. Run docker compose up --buil
 The API binds to localhost. Public exposure requires TLS, reviewed authentication
 and authorization, rate limiting, monitoring, backups and tested restores.
 
+{"Execution starts disabled. After the client approves the workflow and the client independently validates the deployment, set a separate random CLIENT_EXECUTION_AUTHORIZATION_KEY (at least 32 characters) in .env and run authorize_execution.py with --approved-by, --approval-reference, and --deployment-validation-reference. The command records a signed authorization tied to this exact task-contract file and updates the package integrity manifest. The references are recorded, not independently verified." if validated_contract else "No workflow execution contract is included in this generic runtime scaffold."}
+
 No hosting has been provisioned and no independent deployment test has run.
 """
     }
@@ -541,6 +693,8 @@ No hosting has been provisioned and no independent deployment test has run.
     if validated_contract is not None:
       files["task-contract.json"] = json.dumps(validated_contract, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
       files["workflow_runner.py"] = workflow_runner
+      files["authorization.py"] = authorization
+      files["authorize_execution.py"] = authorize_execution
     return {"schema_version":"1.0","project_id":manifest.get("project_id"),
       "project_code":manifest.get("project_code"),"project_namespace":namespace,
       "package_status":"generated_scaffold","production_ready":False,
