@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from app.core.client_task_contract import PROJECT_CODE_PATTERN, RUNTIME_TASK_SCHEMAS
+from app.core.client_runtime_health import apply_client_runtime_health
 
 
 def _validate_task_contract(manifest: dict[str, Any], contract: Any) -> dict[str, Any]:
@@ -147,8 +148,7 @@ from pathlib import Path
 def _runtime_package_digest(root):
     root = Path(root)
     try:
-        manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
-        entries = manifest.get("files")
+        manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))        entries = manifest.get("files")
         if not isinstance(entries, list):
             return None
         expected = set()
@@ -297,8 +297,7 @@ def execution_authorized(contract_path, authorization_path, contract, key):
     expected = hmac.new(key.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
     return hmac.compare_digest(signature, expected)
 '''
-    authorize_execution = r'''"""Client-side command to authorize an independently validated runtime."""
-import argparse
+    authorize_execution = r'''"""Client-side command to authorize an independently validated runtime."""import argparse
 from datetime import datetime, timezone
 import hashlib
 import hmac
@@ -447,8 +446,7 @@ def main():
     }
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     authorization = dict(payload)
-    authorization["signature"] = hmac.new(key.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
-    authorization_path = root / "execution-authorization.json"
+    authorization["signature"] = hmac.new(key.encode("utf-8"), canonical, hashlib.sha256).hexdigest()    authorization_path = root / "execution-authorization.json"
     if authorization_path.is_symlink():
         raise SystemExit("The execution authorization file cannot be a symlink.")
     authorization_path.write_text(
@@ -597,8 +595,7 @@ class API(BaseHTTPRequestHandler):
                 d.commit(); d.close()
                 return self.reply(202,{"job_id":c.lastrowid,"status":"queued","workflow":True})
             task=x.get("task_name"); payload=x.get("payload",{}); step_id=x.get("step_id")
-            if not isinstance(task,str) or not task.strip() or len(task)>120 or not isinstance(payload,dict): return self.reply(400,{"error":"invalid_fields"})
-            rejection=contract_rejection(step_id,task,payload)
+            if not isinstance(task,str) or not task.strip() or len(task)>120 or not isinstance(payload,dict): return self.reply(400,{"error":"invalid_fields"})            rejection=contract_rejection(step_id,task,payload)
             if rejection is not None: return self.reply(rejection[0],{"error":rejection[1]})
             d=dbopen()
             if self.path=="/jobs":
@@ -747,8 +744,7 @@ def execute_workflow(contract, step_payloads, approvals=None):
         raise ValueError("Workflow step_payloads must be an object.")
     if approvals is None:
         approvals = {}
-    elif not isinstance(approvals, dict):
-        raise ValueError("Workflow approvals must be an object.")
+    elif not isinstance(approvals, dict):        raise ValueError("Workflow approvals must be an object.")
 
     step_ids = []
     required_approvals = set()
@@ -897,8 +893,7 @@ def main():
         description="Validate a client-owned runtime independently of Auto Engine."
     )
     parser.add_argument("--base-url", default="http://127.0.0.1:8080")
-    parser.add_argument(
-        "--confirm-auto-engine-disconnected",
+    parser.add_argument(        "--confirm-auto-engine-disconnected",
         action="store_true",
         help="Confirm Auto Engine has been shut down/disconnected for this project.",
     )
@@ -1047,8 +1042,7 @@ def _request(base_url, path, token, payload=None):
     data = None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
     request = urllib.request.Request(
         base_url.rstrip("/") + path,
-        data=data,
-        headers={
+        data=data,        headers={
             "Authorization": "Bearer " + token,
             "Content-Type": "application/json",
         },
@@ -1197,8 +1191,7 @@ def main():
                 read_status, after = _request(args.base_url, "/jobs/" + str(job_id), token)
                 if read_status == 200 and isinstance(after, dict):
                     persisted = (
-                        after.get("status") == "completed"
-                        and after.get("result") == result_value
+                        after.get("status") == "completed"                        and after.get("result") == result_value
                     )
                     break
             except Exception:
@@ -1347,8 +1340,7 @@ def main():
             "status": "CONFIGURATION_READY",
             "project_code": manifest.get("project_code"),
             "deployment_started": False,
-            "message": "Docker Compose configuration and client secrets passed preflight. Re-run with --deploy to start services.",
-        }, ensure_ascii=False))
+            "message": "Docker Compose configuration and client secrets passed preflight. Re-run with --deploy to start services.",        }, ensure_ascii=False))
         return
 
     _run(["docker", "compose", "up", "--build", "-d"], root, timeout=600)
@@ -1450,6 +1442,7 @@ successful scaffold check is not a production-readiness certification.
       files["workflow_runner.py"] = workflow_runner
       files["authorization.py"] = authorization
       files["authorize_execution.py"] = authorize_execution
+    apply_client_runtime_health(files)
     return {"schema_version":"1.0","project_id":manifest.get("project_id"),
       "project_code":manifest.get("project_code"),"project_namespace":namespace,
       "package_status":"generated_scaffold","production_ready":False,
@@ -1497,8 +1490,7 @@ def verify_client_runtime_package(directory: str | Path) -> dict[str, Any]:
     if manifest.get("package_status") != "generated_scaffold":
         raise ValueError("Client runtime package status is invalid.")
     project_id = manifest.get("project_id")
-    if not isinstance(project_id, str) or not project_id.strip():
-        raise ValueError("Client runtime package project_id is invalid.")
+    if not isinstance(project_id, str) or not project_id.strip():        raise ValueError("Client runtime package project_id is invalid.")
     project_code = manifest.get("project_code")
     if project_code is not None and (
         not isinstance(project_code, str) or not PROJECT_CODE_PATTERN.fullmatch(project_code)
