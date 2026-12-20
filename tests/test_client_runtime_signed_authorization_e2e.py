@@ -110,6 +110,22 @@ class ClientRuntimeSignedAuthorizationE2ETests(unittest.TestCase):
             self.assertTrue(authorization["execution_enabled"])
             self.assertEqual(authorization["project_code"], "AE-2026-000798")
 
+            deployment_spec = importlib.util.spec_from_file_location(
+                "generated_client_deployment_runner",
+                root / "deploy_client_runtime.py",
+            )
+            deployment = importlib.util.module_from_spec(deployment_spec)
+            deployment_spec.loader.exec_module(deployment)
+            runtime_manifest = json.loads(
+                (root / "manifest.json").read_text(encoding="utf-8")
+            )
+            deployment._verify_execution_authorization(
+                root,
+                runtime_manifest,
+                {"CLIENT_EXECUTION_AUTHORIZATION_KEY": key},
+            )
+            self.assertFalse((root / "__pycache__").exists())
+
             previous_database = os.environ.get("CLIENT_DATABASE_PATH")
             previous_token = os.environ.get("CLIENT_API_TOKEN")
             previous_key = os.environ.get("CLIENT_EXECUTION_AUTHORIZATION_KEY")
