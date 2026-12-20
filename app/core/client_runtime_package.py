@@ -522,6 +522,12 @@ def schema_matches(value,schema):
         return item_schema is None or all(schema_matches(item,item_schema) for item in value)
     if kind=="string":
         return isinstance(value,str) and len(value)>=schema.get("minLength",0)
+    if kind=="integer":
+        return isinstance(value,int) and not isinstance(value,bool)
+    if kind=="number":
+        return isinstance(value,(int,float)) and not isinstance(value,bool)
+    if kind=="boolean":
+        return isinstance(value,bool)
     return True
 def contract_rejection(step_id,task,payload):
     if not CONTRACT_REQUIRED: return None
