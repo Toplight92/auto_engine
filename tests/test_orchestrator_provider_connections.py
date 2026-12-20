@@ -35,6 +35,7 @@ class OrchestratorProviderConnectionTests(unittest.TestCase):
                 operations=["create_design"],
                 execution_methods=["api"],
                 required_scopes=["file_content:write"],
+                production_ready=True,
             ),
             executor=lambda connection, operation, arguments: {
                 "success": True,
