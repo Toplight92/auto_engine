@@ -19,7 +19,7 @@ class ProviderConnectionRegistryTests(unittest.TestCase):
                 operations=["create_design", "update_design"],
                 execution_methods=["api"],
                 required_scopes=["file_content:write", "file_content:read"],
-                production_ready=False,
+                production_ready=True,
             ),
             executor=lambda connection, operation, arguments: {
                 "success": True,
@@ -159,7 +159,7 @@ class ProviderConnectionRegistryTests(unittest.TestCase):
             provider="figma", adapter_id="figma_api_v1",
             implementation_ref="app.integrations.figma.FigmaAdapter",
             capabilities=["ui_ux_design"], operations=["create_design"],
-            execution_methods=["api"],
+            execution_methods=["api"], production_ready=True,
         ))
         result = registry.resolve(
             provider="figma", capability="ui_ux_design", operation="create_design",
@@ -175,7 +175,7 @@ class ProviderConnectionRegistryTests(unittest.TestCase):
                 provider="figma", adapter_id="figma_api_v1",
                 implementation_ref="app.integrations.figma.FigmaAdapter",
                 capabilities=["ui_ux_design"], operations=["create_design"],
-                execution_methods=["api"],
+                execution_methods=["api"], production_ready=True,
             ),
             executor=lambda connection, operation, arguments: {
                 "success": True, "provider": "other", "operation": operation,
