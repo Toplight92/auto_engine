@@ -1615,11 +1615,17 @@ class Orchestrator:
         self,
         project_id: str,
         evidence: ServiceExecutionEvidence,
+        *,
+        evidence_verifier,
     ) -> Dict[str, Any]:
-        """Record verified service execution; never infer it from planning output."""
+        """Record service execution only after an independent evidence verifier accepts it."""
         if not isinstance(evidence, ServiceExecutionEvidence):
             raise TypeError("evidence must be ServiceExecutionEvidence.")
         record = evidence.to_record()
+        if not callable(evidence_verifier):
+            raise TypeError("An independent evidence_verifier callback is required.")
+        if evidence_verifier(evidence) is not True:
+            raise PermissionError("External service execution evidence was not verified.")
         project = self.recover_project(project_id)
         if project is None:
             raise ValueError(f"Project not found: {project_id}")
