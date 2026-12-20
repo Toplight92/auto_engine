@@ -118,10 +118,18 @@ class ClientRuntimeIntegrationAdapterTests(unittest.TestCase):
         manifest = self._manifest([{"system": "HubSpot"}])
         package = build_client_runtime_package(manifest)
         scope = {"__name__": "generated_client_app_test", "__file__": "app.py"}
-        exec(compile(package["files"]["app.py"], "app.py", "exec"), scope)
-        schema = {"type": "integer"}
-        self.assertTrue(scope["schema_matches"](5, schema))
-        self.assertFalse(scope["schema_matches"](True, schema))
+        previous_token = os.environ.get("CLIENT_API_TOKEN")
+        os.environ["CLIENT_API_TOKEN"] = "test-client-runtime-token"
+        try:
+            exec(compile(package["files"]["app.py"], "app.py", "exec"), scope)
+            schema = {"type": "integer"}
+            self.assertTrue(scope["schema_matches"](5, schema))
+            self.assertFalse(scope["schema_matches"](True, schema))
+        finally:
+            if previous_token is None:
+                os.environ.pop("CLIENT_API_TOKEN", None)
+            else:
+                os.environ["CLIENT_API_TOKEN"] = previous_token
 
 
 if __name__ == "__main__":
