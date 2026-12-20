@@ -64,7 +64,7 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
                 }
             )
         entries = {item["filename"]: item for item in file_entries}
-        if enable_execution:
+        if enable_execution and include_authorization:
             hashed = sorted(
                 [
                     {"filename": item["filename"], "sha256": item["sha256"]}
