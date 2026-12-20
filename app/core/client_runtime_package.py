@@ -669,7 +669,7 @@ def run_once():
    if execute_workflow is None: raise ValueError("This runtime package has no approved workflow runner.")
    with open(CONTRACT,encoding="utf-8") as contract_file: contract=json.load(contract_file)
    if not execution_authorized(CONTRACT,AUTHORIZATION,contract,EXECUTION_KEY):
-    raise RuntimeError("Client execution authorization is no longer valid.")
+    raise RuntimeError("Client task execution is disabled because the client-signed authorization is missing or invalid.")
    result=execute_workflow(contract,task_payload.get("step_payloads"),task_payload.get("approvals",{}))
   else:
    if task=="__workflow__": raise ValueError("Workflow jobs require an approved client task contract.")
