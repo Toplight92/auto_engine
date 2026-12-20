@@ -44,11 +44,19 @@ class ClientArtifactExportTests(unittest.TestCase):
         self.assertNotIn("private intake text", str(package["files"]))
         self.assertFalse(package["production_ready"])
 
+    def test_permanent_project_code_is_required(self):
+        with self.assertRaisesRegex(ValueError, "permanent project_code"):
+            build_client_artifact_package(
+                project_id="CLIENT-42",
+                client_name=None,
+                outputs={"qa_plan": {"passed": True}},
+            )
+
     def test_empty_outputs_are_rejected(self):
         with self.assertRaises(ValueError):
             build_client_artifact_package(
                 project_id="CLIENT-42",
-            project_code="AE-2026-000042",
+                project_code="AE-2026-000042",
                 client_name=None,
                 outputs={"architecture": None, "documentation": False},
             )
@@ -109,6 +117,7 @@ class ClientArtifactExportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_client_artifact_package(
                 project_id="///",
+                project_code="AE-2026-000042",
                 client_name=None,
                 outputs={"qa_plan": {"passed": True}},
             )
@@ -134,7 +143,7 @@ class ClientArtifactExportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_client_artifact_package(
                 project_id="CLIENT-42",
-            project_code="AE-2026-000042",
+                project_code="AE-2026-000042",
                 client_name=None,
                 outputs={
                     "qa_plan": {"passed": True},
