@@ -37,6 +37,7 @@ class ClientRuntimeProbeAdapter(Protocol):
 @dataclass
 class IndependenceVerificationResult:
     project_id: str
+    project_code: str
     status: str
     verified: bool
     checks: list[IndependenceProbe] = field(default_factory=list)
@@ -61,6 +62,12 @@ class ClientIndependenceVerifier:
         handover = project.agent_outputs.get("client_handover", {})
         if not isinstance(handover, dict) or handover.get("handed_over") is not True:
             raise ValueError("Client project must be handed over before independence testing.")
+
+        if handover.get("project_code") != project.project_code:
+            raise ValueError("Handover permanent project code does not match the project record.")
+        export_evidence = handover.get("evidence", {}).get("artifact_export", {})
+        if not isinstance(export_evidence, dict) or export_evidence.get("project_code") != project.project_code:
+            raise ValueError("Handover artifact project code does not match the project record.")
 
         delivery_mode = handover.get("evidence", {}).get("delivery_mode")
         methods = [
@@ -107,6 +114,7 @@ class ClientIndependenceVerifier:
         timestamp = datetime.now(timezone.utc).isoformat()
         result = IndependenceVerificationResult(
             project_id=project.project_id,
+            project_code=project.project_code or "",
             status="INDEPENDENCE_VERIFIED" if verified else "INDEPENDENCE_NOT_VERIFIED",
             verified=verified,
             checks=checks,

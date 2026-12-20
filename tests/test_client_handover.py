@@ -15,7 +15,7 @@ class ClientHandoverTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.memory = ProjectMemory(base_dir=Path(self.temp.name))
         self.manager = ClientHandoverManager(project_memory=self.memory)
-        self.project = Project(project_id="CLIENT-42", client_name="Example Client")
+        self.project = Project(project_id="CLIENT-42", client_name="Example Client", project_code="AE-2026-000042")
 
     def tearDown(self):
         self.temp.cleanup()
@@ -25,6 +25,7 @@ class ClientHandoverTests(unittest.TestCase):
             "artifact_export": {
                 "status": "exported",
                 "project_id": self.project.project_id,
+                "project_code": self.project.project_code,
                 "artifact_count": 2,
                 "manifest": "/deliverables/manifest.json",
             },
@@ -80,12 +81,26 @@ class ClientHandoverTests(unittest.TestCase):
         self.assertEqual(result.status, "HANDED_OVER")
         self.assertFalse(result.independence_verified)
 
+    def test_artifact_export_must_match_permanent_project_code(self):
+        result = self.manager.hand_over(
+            self.project,
+            self.evidence(artifact_export={
+                "status": "exported",
+                "project_id": self.project.project_id,
+                "project_code": "AE-2026-999999",
+                "artifact_count": 1,
+            }),
+        )
+        self.assertFalse(result.handed_over)
+        self.assertTrue(any("project code" in item for item in result.blockers))
+
     def test_artifact_export_must_belong_to_same_project(self):
         result = self.manager.hand_over(
             self.project,
             self.evidence(artifact_export={
                 "status": "exported",
                 "project_id": "SOMEONE-ELSE",
+                "project_code": self.project.project_code,
                 "artifact_count": 1,
             }),
         )

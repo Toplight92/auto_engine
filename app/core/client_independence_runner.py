@@ -114,7 +114,7 @@ def _record(checks: list[dict[str, Any]], name: str, passed: bool) -> None:
 
 def run_independence_verification(config: dict[str, Any]) -> dict[str, Any]:
     """Stop Auto Engine, probe client runtime, and return a signed report."""
-    required = ("project_id", "handover_reference", "runtime_id", "ssh", "runtime")
+    required = ("project_id", "project_code", "handover_reference", "runtime_id", "ssh", "runtime")
     if any(not config.get(key) for key in required):
         raise RunnerError("Verifier configuration is missing required fields.")
     delivery_mode = config.get("delivery_mode", "hosted_application")
@@ -219,6 +219,7 @@ def run_independence_verification(config: dict[str, Any]) -> dict[str, Any]:
     report = {
         "schema_version": "1.0",
         "project_id": str(config["project_id"]),
+        "project_code": str(config["project_code"]),
         "handover_reference": str(config["handover_reference"]),
         "runtime_id": str(config["runtime_id"]),
         "auto_engine_state": "stopped",

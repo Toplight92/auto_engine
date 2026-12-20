@@ -78,6 +78,13 @@ class ExternalIndependenceReportImporter:
 
         if report.get("project_id") != project.project_id:
             raise ExternalIndependenceReportError("Report project does not match.")
+        if not project.project_code or report.get("project_code") != project.project_code:
+            raise ExternalIndependenceReportError("Report permanent project code does not match.")
+        if handover.get("project_code") != project.project_code:
+            raise ExternalIndependenceReportError("Handover permanent project code does not match.")
+        artifact_evidence = evidence.get("artifact_export", {})
+        if not isinstance(artifact_evidence, dict) or artifact_evidence.get("project_code") != project.project_code:
+            raise ExternalIndependenceReportError("Handover artifact project code does not match.")
         if report.get("handover_reference") != handover.get("handover_reference"):
             raise ExternalIndependenceReportError(
                 "Report is not bound to this project's recorded handover reference."
@@ -163,6 +170,7 @@ class ExternalIndependenceReportImporter:
         if failed:
             result = IndependenceVerificationResult(
                 project_id=project.project_id,
+                project_code=project.project_code or "",
                 status="INDEPENDENCE_NOT_VERIFIED",
                 verified=False,
                 checks=checks,
@@ -171,6 +179,7 @@ class ExternalIndependenceReportImporter:
         else:
             result = IndependenceVerificationResult(
                 project_id=project.project_id,
+                project_code=project.project_code or "",
                 status="INDEPENDENCE_VERIFIED",
                 verified=True,
                 checks=checks,

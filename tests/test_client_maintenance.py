@@ -19,11 +19,11 @@ class ClientMaintenanceManagerTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.memory = ProjectMemory(base_dir=Path(self.temp.name))
-        self.project = Project(project_id="MAINT-1", client_name="Example Client")
+        self.project = Project(project_id="MAINT-1", client_name="Example Client", project_code="AE-2026-000001")
         handover = ClientHandoverEvidence(
             artifact_export={
                 "status": "exported", "project_id": "MAINT-1",
-                "artifact_count": 1, "manifest": "manifest.json",
+                "project_code": "AE-2026-000001", "artifact_count": 1, "manifest": "manifest.json",
             },
             qa_passed=True,
             client_acceptance_reference="client-acceptance-1",
