@@ -1398,7 +1398,7 @@ if __name__ == "__main__":
       "requirements.txt":"",
       ".env.example":"CLIENT_API_TOKEN=replace-with-a-long-random-client-secret\nCLIENT_EXECUTION_AUTHORIZATION_KEY=replace-with-at-least-32-random-characters\nCLIENT_DATABASE_PATH=/data/client.sqlite3\n",
       ".dockerignore":".env\n.git\n__pycache__\n*.pyc\n",
-      "Dockerfile":"FROM python:3.12-slim\nENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1\nWORKDIR /app\nCOPY . .\nRUN useradd --system --uid 10001 clientapp && mkdir -p /data && chown -R clientapp:clientapp /app /data\nUSER clientapp\nEXPOSE 8080\nCMD [\"python\",\"app.py\"]\n",
+      "Dockerfile":"FROM python:3.12-slim\nENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1\nWORKDIR /app\nCOPY . .\nRUN useradd --system --uid 10001 clientapp && mkdir -p /data /backups && chown -R clientapp:clientapp /app /data /backups\nUSER clientapp\nEXPOSE 8080\nCMD [\"python\",\"app.py\"]\n",
       "docker-compose.yml":compose,
       "README.md":f"""# Client runtime {namespace}
 
