@@ -793,7 +793,7 @@ Never reuse Auto Engine credentials or commit .env. Run docker compose up --buil
 The API binds to localhost. Public exposure requires TLS, reviewed authentication
 and authorization, rate limiting, monitoring, backups and tested restores.
 
-{"Execution starts disabled. After the client approves the workflow and the client independently validates the deployment, set a separate random CLIENT_EXECUTION_AUTHORIZATION_KEY (at least 32 characters) in .env and run authorize_execution.py with --approved-by, --approval-reference, and --deployment-validation-reference. The command records a signed authorization tied to this exact task-contract file and updates the package integrity manifest. The references are recorded, not independently verified." if validated_contract else "No workflow execution contract is included in this generic runtime scaffold."}
+{"Execution starts disabled. After the client approves the workflow and independently validates the deployment, put a separate random CLIENT_EXECUTION_AUTHORIZATION_KEY (at least 32 characters) in .env and run authorize_execution.py in this package directory with --approved-by, --approval-reference, and --deployment-validation-reference. The command records a signed authorization bound to the exact task contract and runtime files, then updates the integrity manifest. Rebuild/restart the runtime with docker compose up --build -d to apply it. The references are recorded, not independently verified." if validated_contract else "No workflow execution contract is included in this generic runtime scaffold."}
 
 No hosting has been provisioned and no independent deployment test has run.
 """
