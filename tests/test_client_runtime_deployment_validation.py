@@ -75,7 +75,7 @@ class ClientRuntimeDeploymentValidationTests(unittest.TestCase):
             if command[:4] == ["docker", "compose", "config", "--quiet"]:
                 return subprocess.CompletedProcess(command, 0, "", "")
             if command[:4] == ["docker", "compose", "ps", "--services"]:
-                return subprocess.CompletedProcess(command, 0, "api\nworker\n", "")
+                return subprocess.CompletedProcess(command, 0, "api\nworker\nbackup\n", "")
             if command[:3] == ["docker", "compose", "restart"]:
                 return subprocess.CompletedProcess(command, 0, "restarted", "")
             raise AssertionError("Unexpected command: " + repr(command))

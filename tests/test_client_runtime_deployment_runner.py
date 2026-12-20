@@ -87,7 +87,7 @@ class ClientRuntimeDeploymentRunnerTests(unittest.TestCase):
         def fake_run(command, **kwargs):
             commands.append(command)
             if command == ["docker", "compose", "ps", "--services", "--filter", "status=running"]:
-                return subprocess.CompletedProcess(command, 0, "api\nworker\n", "")
+                return subprocess.CompletedProcess(command, 0, "api\nworker\nbackup\n", "")
             return subprocess.CompletedProcess(command, 0, "", "")
 
         try:
