@@ -748,8 +748,9 @@ def verify_client_runtime_package(directory: str | Path) -> dict[str, Any]:
         not isinstance(project_code, str) or not PROJECT_CODE_PATTERN.fullmatch(project_code)
     ):
         raise ValueError("Client runtime package permanent project_code is invalid.")
-    if manifest.get("task_contract_execution_enabled") not in (None, False):
-        raise ValueError("Client runtime package must not enable task execution.")
+    execution_enabled = manifest.get("task_contract_execution_enabled")
+    if execution_enabled not in (None, False, True):
+        raise ValueError("Client runtime package execution flag is invalid.")
     entries = manifest.get("files")
     if not isinstance(entries, list) or not entries:
         raise ValueError("Client runtime package manifest contains no files.")
@@ -778,11 +779,14 @@ def verify_client_runtime_package(directory: str | Path) -> dict[str, Any]:
         if len(data) != size or actual != digest:
             raise ValueError(f"Client runtime package integrity check failed: {filename}")
         verified.append({"filename": filename, "size_bytes": size, "sha256": actual})
+    if execution_enabled is True and not {"task-contract.json", "execution-authorization.json"}.issubset(expected):
+        raise ValueError("Execution-enabled packages require a task contract and signed authorization file.")
     actual_names = {child.name for child in root.iterdir()}
     if actual_names != expected:
         raise ValueError("Client runtime package contains missing or unexpected entries.")
     return {
         "status": "verified",
+        "execution_authorization_present": "execution-authorization.json" in expected,
         "project_id": project_id,
         "project_code": project_code,
         "file_count": len(verified),
