@@ -51,6 +51,10 @@ from app.core.client_artifact_export import (
     build_client_artifact_package,
     write_client_artifact_package,
 )
+from app.core.service_execution import (
+    ClientDeliveryPreferences,
+    ServiceExecutionEvidence,
+)
 from app.client.copilot import ClientCopilot
 from app.upgrade.capability_audit import CapabilityAuditor
 from app.upgrade.coordinator import UpgradeCoordinator
@@ -737,6 +741,22 @@ class Orchestrator:
                 )
 
             if "data_analysis" in classification.categories and request.data is None:
+                if service_execution_pending:
+                    project.agent_outputs["service_execution"] = {
+                        "status": "awaiting_external_execution",
+                        "route": "external_platform",
+                        "required_evidence": [
+                            "authorised platform/workspace reference",
+                            "client approval reference",
+                            "actual execution reference",
+                            "verification/review reference",
+                        ],
+                        "note": (
+                            "Specifications and handoff preparation are not proof "
+                            "that work was executed in the external platform."
+                        ),
+                    }
+
                 project.agent_outputs.update({
                     "classification": classification,
                     "capability_audit": capability_audit,
@@ -1022,6 +1042,9 @@ class Orchestrator:
                     integration_plan=integration_plan,
                 )
 
+            if service_execution_pending:
+                execution_completed = False
+
             if implementation is not None and any(
                 isinstance(item, dict)
                 and item.get("tool_name") == "workflow_engine"
@@ -1149,15 +1172,19 @@ class Orchestrator:
             deployment_result = None
             deployment_audit = None
 
+            service_execution_pending = False
             if "ui_ux_design" in classification.categories:
                 self.lifecycle.mark_ready_for_final_review(project)
-                self.lifecycle.mark_design_handoff_completed(project)
+                self.lifecycle.mark_awaiting_service_execution(project)
+                service_execution_pending = True
             elif "digital_marketing" in classification.categories:
                 self.lifecycle.mark_ready_for_final_review(project)
-                self.lifecycle.mark_marketing_handoff_completed(project)
+                self.lifecycle.mark_awaiting_service_execution(project)
+                service_execution_pending = True
             elif "interior_design" in classification.categories:
                 self.lifecycle.mark_ready_for_final_review(project)
-                self.lifecycle.mark_interior_handoff_completed(project)
+                self.lifecycle.mark_awaiting_service_execution(project)
+                service_execution_pending = True
             else:
                 self.lifecycle.mark_ready_for_final_review(project)
 
@@ -1306,6 +1333,7 @@ class Orchestrator:
                     "documentation": documentation,
                     "client_copilot": copilot_report,
                     "delivery": delivery_package,
+                    "service_execution": project.agent_outputs.get("service_execution"),
                     "client_runtime_manifest": client_runtime_manifest,
                     "client_runtime_package": client_runtime_package,
                     "client_artifact_export": client_artifact_export,
@@ -1359,6 +1387,9 @@ class Orchestrator:
                 success=execution_completed,
                 stage="delivery",
                 message=(
+                    "Specialist planning and QA preparation are complete, but actual external-platform execution and verification are still pending."
+                    if service_execution_pending
+                    else (
                     "Engineering preparation reached delivery, but workflow "
                     "execution remains pending or failed; production deployment "
                     "must remain blocked."
@@ -1369,7 +1400,7 @@ class Orchestrator:
                         if production_readiness is not None
                         and not production_readiness.ready
                         else "Engineering pipeline completed successfully."
-                    )
+                    ))
                 ),
                 project_id=project_id,
                 data={
