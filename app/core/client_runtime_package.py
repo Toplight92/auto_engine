@@ -346,6 +346,8 @@ def execute_workflow(contract, step_payloads, approvals=None):
         raise ValueError("A supported client task contract is required.")
     if contract.get("workflow_approved") is not True or contract.get("contract_status") != "ready":
         raise PermissionError("The client workflow contract is not approved and ready.")
+    if contract.get("unmapped_workflow_steps") != []:
+        raise ValueError("The client workflow contract still contains unmapped steps.")
     if contract.get("execution_enabled") is not True:
         raise PermissionError("Client workflow execution is disabled pending separate authorization.")
 
@@ -354,8 +356,9 @@ def execute_workflow(contract, step_payloads, approvals=None):
         raise ValueError("The client workflow contract contains no task definitions.")
     if not isinstance(step_payloads, dict):
         raise ValueError("Workflow step_payloads must be an object.")
-    approvals = approvals or {}
-    if not isinstance(approvals, dict):
+    if approvals is None:
+        approvals = {}
+    elif not isinstance(approvals, dict):
         raise ValueError("Workflow approvals must be an object.")
 
     step_ids = []
