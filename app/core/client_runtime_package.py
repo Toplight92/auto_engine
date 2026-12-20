@@ -10,7 +10,44 @@ def build_client_runtime_package(manifest: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(namespace, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", namespace):
         raise ValueError("Unsafe client namespace.")
     scheduled = any(isinstance(x, dict) and x.get("name") == "client_scheduler" and x.get("required") for x in manifest.get("runtime_services", []))
-    app = r'''import json, os, sqlite3
+    tasks = r'''"""Small, explicit and safe built-in client task handlers."""
+from string import Formatter
+
+def handle(task_name, payload):
+    if not isinstance(payload, dict):
+        raise ValueError("Task payload must be an object.")
+    if task_name == "validate_required_fields":
+        data, required = payload.get("data"), payload.get("required_fields")
+        if not isinstance(data, dict) or not isinstance(required, list) or not all(isinstance(x, str) and x for x in required):
+            raise ValueError("Expected data object and required_fields string list.")
+        missing = [field for field in required if field not in data or data[field] is None or data[field] == ""]
+        return {"valid": not missing, "missing_fields": missing}
+    if task_name == "count_records":
+        records = payload.get("records")
+        if not isinstance(records, list):
+            raise ValueError("records must be a list.")
+        return {"count": len(records)}
+    if task_name == "filter_records":
+        records, field = payload.get("records"), payload.get("field")
+        if not isinstance(records, list) or not isinstance(field, str) or not field:
+            raise ValueError("Expected records list and non-empty field.")
+        return {"records": [row for row in records if isinstance(row, dict) and row.get(field) == payload.get("equals")]}
+    if task_name == "map_fields":
+        record, mapping = payload.get("record"), payload.get("mapping")
+        if not isinstance(record, dict) or not isinstance(mapping, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in mapping.items()):
+            raise ValueError("Expected record object and string-to-string mapping.")
+        return {"record": {target: record[source] for source, target in mapping.items() if source in record}}
+    if task_name == "render_template":
+        template, values = payload.get("template"), payload.get("values")
+        if not isinstance(template, str) or not isinstance(values, dict) or not all(isinstance(k, str) for k in values):
+            raise ValueError("Expected template string and values object.")
+        fields = {name for _, name, _, _ in Formatter().parse(template) if name}
+        if not fields.issubset(values):
+            raise ValueError("Template contains values that were not supplied.")
+        return {"text": template.format_map(values)}
+    raise ValueError(f"Unsupported client task: {task_name}")
+'''
+    app = r'''import json, os, re, sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 DB=os.environ.get("CLIENT_DATABASE_PATH","/data/client.sqlite3")
 TOKEN=os.environ.get("CLIENT_API_TOKEN","")
