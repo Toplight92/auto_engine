@@ -187,6 +187,14 @@ def execution_authorized(contract_path, authorization_path, contract, key):
     try:
         authorization = json.loads(Path(authorization_path).read_text(encoding="utf-8"))
         contract_digest = hashlib.sha256(Path(contract_path).read_bytes()).hexdigest()
+        manifest = json.loads((Path(contract_path).parent / "manifest.json").read_text(encoding="utf-8"))
+        if (
+            manifest.get("package_status") != "generated_scaffold"
+            or manifest.get("project_id") != contract.get("project_id")
+            or manifest.get("project_code") != contract.get("project_code")
+            or manifest.get("task_contract_execution_enabled") is not True
+        ):
+            return False
         package_digest = _runtime_package_digest(Path(contract_path).parent)
     except (OSError, UnicodeError, json.JSONDecodeError):
         return False
@@ -312,6 +320,12 @@ def main():
     contract_path.write_bytes(contract_bytes)
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if (
+        manifest.get("package_status") != "generated_scaffold"
+        or manifest.get("project_id") != contract.get("project_id")
+        or manifest.get("project_code") != contract.get("project_code")
+    ):
+        raise SystemExit("The runtime manifest does not match the approved project identity.")
     entries = {item["filename"]: item for item in manifest.get("files", [])}
     contract_entries = []
     for filename, path in (("task-contract.json", contract_path),):
