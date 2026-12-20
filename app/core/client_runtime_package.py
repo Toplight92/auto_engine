@@ -1030,9 +1030,221 @@ if __name__ == "__main__":
     main()
 '''
 
+    operation_validator = r'''"""Prove client workflow execution and persistence after Auto Engine disconnect."""
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
+import urllib.error
+import urllib.request
+
+
+def _request(base_url, path, token, payload=None):
+    data = None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    request = urllib.request.Request(
+        base_url.rstrip("/") + path,
+        data=data,
+        headers={
+            "Authorization": "Bearer " + token,
+            "Content-Type": "application/json",
+        },
+        method="GET" if data is None else "POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        try:
+            body = json.loads(exc.read().decode("utf-8"))
+        except Exception:
+            body = {}
+        return exc.code, body
+
+
+def _token():
+    value = os.environ.get("CLIENT_API_TOKEN", "")
+    if value:
+        return value
+    env_path = Path(".env")
+    if env_path.is_file() and not env_path.is_symlink():
+        for line in env_path.read_text(encoding="utf-8").splitlines():
+            if line.strip().startswith("CLIENT_API_TOKEN="):
+                return line.split("=", 1)[1].strip().strip('"').strip("'")
+    return ""
+
+
+def _check(name, passed, detail):
+    return {"name": name, "passed": bool(passed), "detail": str(detail)[:300]}
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Run a client-owned workflow and verify its result survives a runtime restart."
+    )
+    parser.add_argument("--base-url", default="http://127.0.0.1:8080")
+    parser.add_argument("--confirm-auto-engine-disconnected", action="store_true")
+    parser.add_argument("--restart-services", action="store_true")
+    parser.add_argument("--workflow-input", help="JSON file with step_payloads and optional real human approvals.")
+    parser.add_argument("--timeout-seconds", type=int, default=90)
+    parser.add_argument("--evidence", required=True, help="Evidence output path outside this runtime package.")
+    args = parser.parse_args()
+
+    if not args.confirm_auto_engine_disconnected:
+        raise SystemExit("Confirm Auto Engine is shut down/disconnected before testing.")
+    if not args.restart_services:
+        raise SystemExit("The full independence test requires --restart-services to verify persistence after restart.")
+    if isinstance(args.timeout_seconds, bool) or not 5 <= args.timeout_seconds <= 600:
+        raise SystemExit("--timeout-seconds must be between 5 and 600.")
+
+    root = Path(__file__).resolve().parent
+    evidence_path = Path(args.evidence).expanduser().resolve()
+    if evidence_path == root or root in evidence_path.parents:
+        raise SystemExit("Evidence must be written outside the runtime package so it cannot alter signed package integrity.")
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("package_status") != "generated_scaffold" or manifest.get("auto_engine_runtime_dependency") is not False:
+        raise SystemExit("This is not an independent client runtime package.")
+    token = _token()
+    checks = [
+        _check("auto_engine_disconnected", True, "Operator confirmed Auto Engine is shut down/disconnected."),
+        _check("client_api_secret", bool(token) and len(token) >= 32, "Client API secret present; value not recorded."),
+    ]
+    if not checks[-1]["passed"]:
+        raise SystemExit("Set a valid CLIENT_API_TOKEN in the client runtime .env file.")
+
+    contract_path = root / "task-contract.json"
+    if contract_path.is_file():
+        contract = json.loads(contract_path.read_text(encoding="utf-8"))
+        if (
+            manifest.get("task_contract_execution_enabled") is not True
+            or contract.get("execution_enabled") is not True
+            or contract.get("contract_status") != "ready"
+        ):
+            raise SystemExit("The client workflow is not enabled by a valid client execution authorization.")
+        if not args.workflow_input:
+            raise SystemExit("--workflow-input is required for an authorized workflow runtime.")
+        input_path = Path(args.workflow_input).expanduser().resolve()
+        if input_path.is_relative_to(root):
+            raise SystemExit("Workflow test input must be stored outside the runtime package.")
+        workflow_input = json.loads(input_path.read_text(encoding="utf-8"))
+        if not isinstance(workflow_input, dict) or not isinstance(workflow_input.get("step_payloads"), dict):
+            raise SystemExit("Workflow input must contain a step_payloads object.")
+        payload = {
+            "step_payloads": workflow_input["step_payloads"],
+            "approvals": workflow_input.get("approvals", {}),
+        }
+        endpoint = "/workflows"
+        expected_workflow = True
+    else:
+        if args.workflow_input:
+            raise SystemExit("A generic runtime without a task contract does not accept workflow input.")
+        payload = {"task_name": "count_records", "payload": {"records": [1, 2, 3]}}
+        endpoint = "/jobs"
+        expected_workflow = False
+
+    try:
+        status, submitted = _request(args.base_url, endpoint, token, payload)
+        job_id = submitted.get("job_id") if isinstance(submitted, dict) else None
+        checks.append(_check("client_job_submission", status == 202 and isinstance(job_id, int), "HTTP " + str(status)))
+    except Exception as exc:
+        checks.append(_check("client_job_submission", False, type(exc).__name__))
+        job_id = None
+
+    result = None
+    if job_id is not None:
+        deadline = time.monotonic() + args.timeout_seconds
+        while time.monotonic() < deadline:
+            try:
+                read_status, job = _request(args.base_url, "/jobs/" + str(job_id), token)
+                if read_status == 200 and isinstance(job, dict):
+                    if job.get("status") in ("completed", "failed"):
+                        result = job
+                        break
+            except Exception:
+                pass
+            time.sleep(2)
+    completed = isinstance(result, dict) and result.get("status") == "completed"
+    result_value = result.get("result") if isinstance(result, dict) else None
+    result_valid = (
+        isinstance(result_value, dict)
+        and result_value.get("workflow_status") == "completed"
+        and isinstance(result_value.get("step_results"), dict)
+    ) if expected_workflow else (
+        isinstance(result_value, dict) and result_value.get("count") == 3
+    )
+    checks.append(_check("client_job_completed", completed, "Job " + str(job_id) + (" completed." if completed else " did not complete successfully.")))
+    checks.append(_check("client_operation_result", result_valid, "Returned result matches the expected operation." if result_valid else "Returned result did not match the expected operation."))
+
+    restart_ok = False
+    try:
+        restart = subprocess.run(
+            ["docker", "compose", "restart"],
+            cwd=root, capture_output=True, text=True, timeout=90,
+        )
+        restart_ok = restart.returncode == 0
+        checks.append(_check("client_runtime_restart", restart_ok, restart.stderr or "Client-owned API/worker services restarted."))
+    except Exception as exc:
+        checks.append(_check("client_runtime_restart", False, type(exc).__name__))
+
+    persisted = False
+    if restart_ok and job_id is not None:
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            try:
+                read_status, after = _request(args.base_url, "/jobs/" + str(job_id), token)
+                if read_status == 200 and isinstance(after, dict):
+                    persisted = (
+                        after.get("status") == "completed"
+                        and after.get("result") == result_value
+                    )
+                    break
+            except Exception:
+                pass
+            time.sleep(2)
+    checks.append(_check("result_persisted_after_restart", persisted, "The completed job and exact result remained available after restart." if persisted else "The completed job result was not verified after restart."))
+
+    passed = all(item["passed"] for item in checks)
+    evidence = {
+        "schema_version": "1.0",
+        "project_id": manifest.get("project_id"),
+        "project_code": manifest.get("project_code"),
+        "status": "INDEPENDENT_OPERATION_VERIFIED" if passed else "INDEPENDENT_OPERATION_NOT_VERIFIED",
+        "verified": passed,
+        "auto_engine_disconnected": {"operator_confirmed": True},
+        "job_id": job_id,
+        "checks": checks,
+        "verified_at": datetime.now(timezone.utc).isoformat() if passed else None,
+        "limitations": [
+            "Auto Engine disconnection is an operator attestation, not a remote process inspection.",
+            "This verifies the tested client workflow/runtime path and persisted result, not every business case, external integration, security control, backup, or production-readiness requirement.",
+        ],
+    }
+    evidence_path.parent.mkdir(parents=True, exist_ok=True)
+    evidence_path.write_text(
+        json.dumps(evidence, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    print(json.dumps({
+        "status": evidence["status"],
+        "project_code": evidence["project_code"],
+        "job_id": job_id,
+        "passed_checks": sum(1 for item in checks if item["passed"]),
+        "total_checks": len(checks),
+        "evidence_file": str(evidence_path),
+    }, ensure_ascii=False))
+    raise SystemExit(0 if passed else 1)
+
+
+if __name__ == "__main__":
+    main()
+'''
+
     files = {
       "app.py":app,"worker.py":worker,"tasks.py":tasks,
       "validate_deployment.py":deployment_validator,
+      "verify_independent_operation.py":operation_validator,
       "requirements.txt":"",
       ".env.example":"CLIENT_API_TOKEN=replace-with-a-long-random-client-secret\nCLIENT_EXECUTION_AUTHORIZATION_KEY=replace-with-at-least-32-random-characters\nCLIENT_DATABASE_PATH=/data/client.sqlite3\n",
       ".dockerignore":".env\n.git\n__pycache__\n*.pyc\n",
@@ -1064,8 +1276,15 @@ runtime restart/recovery check. The script checks the Compose configuration,
 required running services, API health, authentication boundary and (optionally)
 health recovery after restart, then writes a deployment evidence JSON file.
 The disconnection flag records an operator confirmation; it cannot remotely
-prove that Auto Engine is stopped. A successful scaffold check is not a
-production-readiness certification.
+prove that Auto Engine is stopped. After authorization, run
+`python verify_independent_operation.py --confirm-auto-engine-disconnected --restart-services --evidence ../independent-operation-evidence.json`
+from this directory. For a workflow-enabled package, also supply
+`--workflow-input /path/outside/package/workflow-test-input.json` containing
+real step payloads and any actual required human approvals. This second test
+submits a client job, waits for its result, restarts the client runtime, and
+checks that the same completed result is still available. Keep its evidence
+outside the runtime package so signed package integrity is preserved. A
+successful scaffold check is not a production-readiness certification.
 """
     }
     if scheduled: files["scheduler.py"]=scheduler
