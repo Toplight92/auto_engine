@@ -87,6 +87,7 @@ The first artifact-export foundation is now implemented:
 - Recognized credential/secret fields are redacted during JSON serialization.
 - The export location and file list are recorded in the pipeline result and delivery package.
 - Delivery artifact lists are based on supplied outputs rather than checklist items.
+- The package writer verifies the staged package and final published directory against the manifest before reporting export success. Verification checks project identity, exact directory contents, safe unique filenames, file sizes, and SHA-256 checksums; modified, missing, symlinked, or unexpected files fail closed. This verifies package integrity only, not client acceptance, deployment, ownership transfer, or independent operation.
 
 This is an initial structured JSON export, not yet a complete multi-format artifact system. It does not yet package binary design assets, native Figma/CAD project files, spreadsheet workbooks, or a source-code repository unless those are separately produced and supported by a future exporter. A successful export proves only that the listed files were written; it does not prove client acceptance, deployment, ownership transfer, or independent operation.
 
