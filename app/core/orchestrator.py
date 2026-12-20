@@ -8,6 +8,9 @@ the core orchestration layer.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import os
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 from app.core.models import ClientRequest, Project
@@ -17,13 +20,35 @@ from app.core.production_gate import ProductionReadinessGate
 from app.core.lifecycle import ProjectLifecycle
 from app.core.deployment_authorization import DeploymentAuthorizationGate
 from app.core.deployment import DeploymentExecutor
+from app.core.deployment_target import DeploymentTarget
+from app.core.railway_deployment import DeploymentExecutionApproval
 from app.core.implementation import ImplementationEngine
 from app.core.execution_planner import ExecutionPlanner
+from app.core.data_analysis_planner import DataAnalysisPlanner
+from app.core.data_analysis_executor import DataAnalysisExecutor
+from app.core.data_ingestion import load_csv_records, load_json_records, load_xlsx_records
+from app.core.analytics.reporting import build_analysis_report, export_analysis_report
 from app.core.llm_reasoning import LLMReasoning
 from app.core.deployment_audit import DeploymentAudit
+from app.core.client_runtime import build_client_runtime_manifest
+from app.core.client_handover import ClientHandoverEvidence, ClientHandoverManager
+from app.core.client_independence import ClientIndependenceVerifier
+from app.core.external_independence_report import ExternalIndependenceReportImporter
+from app.core.client_maintenance import (
+    ClientMaintenanceManager,
+    MaintenanceAuthorization,
+    MaintenanceChangeEvidence,
+    MaintenanceClosureEvidence,
+)
+from app.core.client_runtime_package import build_client_runtime_package
+from app.core.client_artifact_export import (
+    build_client_artifact_package,
+    write_client_artifact_package,
+)
 from app.client.copilot import ClientCopilot
 from app.upgrade.capability_audit import CapabilityAuditor
 from app.upgrade.coordinator import UpgradeCoordinator
+from app.upgrade.objective_analyzer import ObjectiveCapabilityAnalyzer
 
 from app.agents.intake import IntakeAgent
 from app.agents.requirements import RequirementsAgent
@@ -47,7 +72,7 @@ from app.agents.interior_specification import InteriorDesignSpecificationAgent
 from app.agents.interior_qa import InteriorDesignQAAgent
 from app.agents.interior_documentation import InteriorDesignDocumentationAgent
 from app.agents.interior_delivery import InteriorDesignDeliveryAgent
-from app.tools.selector import ToolSelector
+from app.tools.selector import ToolSelector, ToolSelectionResult
 
 
 @dataclass
@@ -59,6 +84,7 @@ class PipelineResult:
     message: str
     project_id: Optional[str] = None
     data: Dict[str, Any] = field(default_factory=dict)
+    project_code: Optional[str] = None
 
 
 class Orchestrator:
@@ -68,6 +94,7 @@ class Orchestrator:
         "intake",
         "requirements",
         "classification",
+        "capability_upgrade",
         "architecture",
         "implementation",
         "qa",
@@ -81,16 +108,25 @@ class Orchestrator:
         state: Optional[EngineState] = None,
         project_memory: Optional[ProjectMemory] = None,
         llm_reasoning: Optional[LLMReasoning] = None,
+        deployment_executor: Optional[DeploymentExecutor] = None,
+        independence_probe_adapter: Optional[Any] = None,
     ) -> None:
         self.state = state or engine_state
         self.project_memory = project_memory or ProjectMemory()
+        # Backup automation is opt-in and must be wired to the host runtime's
+        # real writer pause/resume controls before it can be started.
+        self.backup_automation = None
 
         self.intake_agent = IntakeAgent(state=self.state)
         self.requirements_agent = RequirementsAgent(state=self.state)
         self.classifier_agent = ClassifierAgent(state=self.state)
         self.capability_auditor = CapabilityAuditor()
+        self.objective_capability_analyzer = ObjectiveCapabilityAnalyzer()
         self.tool_selector = ToolSelector()
-        self.upgrade_coordinator = UpgradeCoordinator()
+        self.llm_reasoning = llm_reasoning or LLMReasoning()
+        self.upgrade_coordinator = UpgradeCoordinator(
+            reasoner=self.llm_reasoning,
+        )
         self.architect_agent = ArchitectAgent(state=self.state)
         self.workflow_agent = WorkflowEngineerAgent(state=self.state)
         self.integration_agent = IntegrationEngineerAgent(state=self.state)
@@ -113,18 +149,44 @@ class Orchestrator:
         self.production_gate = ProductionReadinessGate(state=self.state)
         self.lifecycle = ProjectLifecycle(state=self.state, project_memory=self.project_memory)
         self.deployment_authorization_gate = DeploymentAuthorizationGate(state=self.state)
-        self.deployment_executor = DeploymentExecutor(
+        # Keep dry-run as the default; production requires an explicitly
+        # configured executor with a provider adapter and client approval.
+        self.deployment_executor = deployment_executor or DeploymentExecutor(
             state=self.state,
             dry_run=True,
         )
         self.execution_planner = ExecutionPlanner(state=self.state)
-        self.llm_reasoning = llm_reasoning or LLMReasoning()
         self.implementation_engine = ImplementationEngine(
             state=self.state,
             project_memory=self.project_memory,
         )
+        self.data_analysis_planner = DataAnalysisPlanner()
+        self.data_analysis_executor = DataAnalysisExecutor(
+            executor=self.implementation_engine.tool_executor,
+        )
         self.deployment_audit = DeploymentAudit(
             state=self.state,
+            project_memory=self.project_memory,
+        )
+        self.client_handover_manager = ClientHandoverManager(
+            project_memory=self.project_memory,
+        )
+        # Production independence evidence must be generated by a separate
+        # verifier after this Auto Engine process has stopped. The in-process
+        # adapter is retained only for isolated tests/development, never as
+        # production proof.
+        self.client_independence_verifier = (
+            ClientIndependenceVerifier(
+                adapter=independence_probe_adapter,
+                project_memory=self.project_memory,
+            )
+            if independence_probe_adapter is not None
+            else None
+        )
+        self.external_independence_report_importer = ExternalIndependenceReportImporter(
+            project_memory=self.project_memory,
+        )
+        self.client_maintenance_manager = ClientMaintenanceManager(
             project_memory=self.project_memory,
         )
         self.delivery_agent = DeliveryAgent(state=self.state)
@@ -135,6 +197,8 @@ class Orchestrator:
         """Register a project as the active project."""
 
         self.state.set_project(project)
+        self.client_copilot.record_stage_update(project)
+        self.project_memory.save_project(project)
         self.state.set_action("project_initialized")
 
         return PipelineResult(
@@ -142,6 +206,8 @@ class Orchestrator:
             stage="intake",
             message="Project initialized successfully.",
             project_id=project.project_id,
+            project_code=project.project_code,
+            data={"project_name": project.title},
         )
 
     def recover_project(
@@ -164,6 +230,104 @@ class Orchestrator:
 
         return project
 
+
+
+    def list_project_versions(
+        self,
+        project_reference: str,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[Dict[str, Any]]:
+        """List the saved, immutable versions of a project."""
+        return self.project_memory.list_project_versions(
+            project_reference,
+            limit=limit,
+            offset=offset,
+        )
+
+    def retrieve_project_version(
+        self,
+        project_reference: str,
+        version_number: int,
+    ) -> Optional[Dict[str, Any]]:
+        """Retrieve a historical snapshot after checksum and identity validation."""
+        return self.project_memory.get_project_version(
+            project_reference,
+            version_number,
+        )
+
+    def search_project_archive(
+        self,
+        query: str = "",
+        *,
+        client_name: Optional[str] = None,
+        lifecycle_status: Optional[str] = None,
+        archive_status: Optional[str] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[Dict[str, Any]]:
+        """Search project codes, names, clients, and archive status."""
+        return self.project_memory.search_projects(
+            query,
+            client_name=client_name,
+            lifecycle_status=lifecycle_status,
+            archive_status=archive_status,
+            limit=limit,
+            offset=offset,
+        )
+
+    def retrieve_archived_project(self, project_reference: str) -> PipelineResult:
+        """Read a project by permanent code without starting maintenance."""
+        project = self.project_memory.load_project_object(project_reference)
+        if project is None:
+            return PipelineResult(
+                success=False,
+                stage="archive_lookup",
+                message=f"No archived project was found for: {project_reference}",
+            )
+        history = self.project_memory.get_history(project.project_id)
+        registry_record = self.project_memory.get_project_registry_record(
+            project.project_id
+        )
+        return PipelineResult(
+            success=True,
+            stage="archive_lookup",
+            message="Project record and history retrieved. No maintenance access was opened.",
+            project_id=project.project_id,
+            project_code=project.project_code,
+            data={
+                "project_code": project.project_code,
+                "project_name": project.title,
+                "project": project,
+                "registry": registry_record,
+                "history": history,
+                "maintenance_authorization_required": True,
+            },
+        )
+
+
+    def rename_project(self, project_reference: str, project_name: str) -> Dict[str, Any]:
+        """Update the searchable project name while preserving its project code."""
+        record = self.project_memory.rename_project(project_reference, project_name)
+        if record is None:
+            raise ValueError(f"Project not found: {project_reference}")
+        return record
+
+    def archive_completed_project(self, project_reference: str) -> Dict[str, Any]:
+        """Archive only a project that has completed client handover."""
+        project = self.project_memory.load_project_object(project_reference)
+        if project is None:
+            raise ValueError(f"Project not found: {project_reference}")
+        if project.status not in {"handed_over", "independence_verified"}:
+            raise ValueError(
+                "Only projects that have completed client handover can be archived."
+            )
+        record = self.project_memory.archive_project(project.project_id)
+        if record is None:
+            raise ValueError("Project registry record is unavailable.")
+        return record
+
     def set_stage(self, stage: str) -> PipelineResult:
         """Move the active project to a valid pipeline stage."""
 
@@ -184,6 +348,7 @@ class Orchestrator:
             )
 
         project.current_stage = stage
+        self.client_copilot.record_stage_update(project)
         self.state.set_action(f"stage_changed:{stage}")
         self.project_memory.save_project(project)
 
@@ -192,11 +357,66 @@ class Orchestrator:
             stage=stage,
             message=f"Project moved to stage: {stage}.",
             project_id=project.project_id,
+            project_code=project.project_code,
+        )
+
+    def resume_engineering_pipeline(
+        self,
+        project_id: str,
+    ) -> PipelineResult:
+        """Resume a blocked project using its original client request."""
+
+        project = self.recover_project(project_id)
+        if project is None:
+            return PipelineResult(
+                success=False,
+                stage="recovery",
+                message=f"Unable to recover project: {project_id}",
+                project_id=project_id,
+            )
+
+        if project.current_stage != "capability_upgrade":
+            return PipelineResult(
+                success=False,
+                stage=project.current_stage,
+                message=(
+                    "Project is not awaiting capability recovery; "
+                    "resume is allowed only from capability_upgrade."
+                ),
+                project_id=project_id,
+            )
+
+        metadata = project.agent_outputs.get("request_metadata", {})
+        raw_request = metadata.get("raw_request") or project.description
+        if not isinstance(raw_request, str) or not raw_request.strip():
+            return PipelineResult(
+                success=False,
+                stage="recovery",
+                message="Original client request is missing from project storage.",
+                project_id=project_id,
+            )
+
+        request = ClientRequest(
+            raw_request=raw_request,
+            client_name=metadata.get("client_name") or project.client_name,
+            source=metadata.get("source"),
+            submitted_at=metadata.get("submitted_at") or project.created_at,
+        )
+
+        return self.run_engineering_pipeline(
+            request,
+            existing_project=project,
         )
 
     def run_engineering_pipeline(
         self,
         request: ClientRequest,
+        *,
+        existing_project: Optional[Project] = None,
+        workflow_approvals: Optional[Dict[str, Any]] = None,
+        execute_workflows: bool = False,
+        deployment_target: Optional[DeploymentTarget] = None,
+        deployment_execution_approval: Optional[DeploymentExecutionApproval] = None,
     ) -> PipelineResult:
         """Run the current planning and engineering pipeline.
 
@@ -204,15 +424,29 @@ class Orchestrator:
         real external production actions.
         """
 
-        project_id = f"AUTO-{request.submitted_at.replace(':', '').replace('-', '').replace('+00:00', '')}"
+        is_resuming = existing_project is not None
 
-        project = Project(
-            project_id=project_id,
-            client_name=request.client_name or "Unknown Client",
-            description=request.raw_request,
-            current_stage="intake",
-            status="active",
-        )
+        if is_resuming:
+            project = existing_project
+            project_id = project.project_id
+        else:
+            project_id = (
+                f"AUTO-{request.submitted_at.replace(':', '').replace('-', '').replace('+00:00', '')}"
+            )
+            project = Project(
+                project_id=project_id,
+                title=(request.raw_request.strip().splitlines()[0][:120] if request.raw_request.strip() else "Untitled project"),
+                client_name=request.client_name or "Unknown Client",
+                description=request.raw_request,
+                current_stage="intake",
+                status="active",
+            )
+            project.agent_outputs["request_metadata"] = {
+                "raw_request": request.raw_request,
+                "client_name": request.client_name,
+                "source": request.source,
+                "submitted_at": request.submitted_at,
+            }
 
         initialized = self.initialize_project(project)
 
@@ -220,11 +454,43 @@ class Orchestrator:
             return initialized
 
         try:
-            request = self.intake_agent.process(
-                client_name=request.client_name,
-                source=request.source,
-                description=request.raw_request,
-            )
+            if not is_resuming:
+                request = self.intake_agent.process(
+                    client_name=request.client_name,
+                    source=request.source,
+                    description=request.raw_request,
+                    data=request.data,
+                    data_content=request.data_content,
+                    data_format=request.data_format,
+                )
+
+            if request.data is None and request.data_content is not None:
+                data_format = (request.data_format or "").strip().lower()
+                try:
+                    if data_format == "csv":
+                        request.data = load_csv_records(request.data_content)
+                    elif data_format == "json":
+                        request.data = load_json_records(request.data_content)
+                    elif data_format == "xlsx":
+                        request.data = load_xlsx_records(request.data_content)
+                    else:
+                        raise ValueError(
+                            "data_format must be explicitly set to 'csv' or 'json'."
+                        )
+                except ValueError as exc:
+                    self.set_stage("intake")
+                    self.project_memory.save_project(project)
+                    return PipelineResult(
+                        success=False,
+                        stage="intake",
+                        message=f"Dataset could not be imported: {exc}",
+                        project_id=project.project_id,
+                        project_code=project.project_code,
+                        data={"invalid_dataset": True},
+                    )
+
+                # Raw upload bytes/text are not retained in project state.
+                request.data_content = None
 
             self.set_stage("requirements")
             assessment = self.requirements_agent.analyze(request)
@@ -248,6 +514,22 @@ class Orchestrator:
                 classification.design_intents,
             )
 
+            # Decompose the user's stated outcome into concrete functions
+            # before auditing the registry. This lets unfamiliar platform
+            # objectives expose their missing capabilities instead of
+            # being treated as generic automation requests.
+            objective_analysis = self.objective_capability_analyzer.analyze(
+                request.raw_request,
+                reasoner=(
+                    self.llm_reasoning
+                    if classification.categories == ["general_automation"]
+                    else None
+                ),
+            )
+            for capability in objective_analysis.required_capabilities:
+                if capability not in classification.required_capabilities:
+                    classification.required_capabilities.append(capability)
+
             capability_audit = self.capability_auditor.audit(
                 classification.required_capabilities
             )
@@ -256,10 +538,21 @@ class Orchestrator:
                 classification.required_capabilities
             )
 
+            # A callable simulation is still a production capability gap.
+            # Ask the upgrade coordinator to research a real provider adapter
+            # instead of treating the reference implementation as sufficient.
+            upgrade_candidates = list(capability_audit.missing_capabilities)
+            for capability in (
+                list(getattr(capability_audit, "simulated_capabilities", []))
+                + list(getattr(capability_audit, "local_only_capabilities", []))
+            ):
+                if capability not in upgrade_candidates:
+                    upgrade_candidates.append(capability)
+
             upgrade_plans = []
-            for missing_capability in capability_audit.missing_capabilities:
+            for capability in upgrade_candidates:
                 upgrade_plan = self.upgrade_coordinator.plan_upgrade(
-                    missing_capability,
+                    capability,
                     project_context=request.raw_request,
                 )
                 upgrade_plans.append(upgrade_plan)
@@ -285,7 +578,18 @@ class Orchestrator:
                     capability_audit.missing_capabilities
                 )
 
+                project.agent_outputs.update({
+                    "request_metadata": project.agent_outputs.get(
+                        "request_metadata", {}
+                    ),
+                    "classification": classification,
+                    "objective_analysis": objective_analysis,
+                    "capability_audit": capability_audit,
+                    "tool_selection": tool_selection,
+                    "upgrade_plans": upgrade_plans,
+                })
                 self.set_stage("capability_upgrade")
+                self.project_memory.save_project(project)
 
                 return PipelineResult(
                     success=False,
@@ -296,12 +600,44 @@ class Orchestrator:
                         f"implementations: {missing}"
                     ),
                     project_id=project.project_id,
+                    project_code=project.project_code,
                     data={
                         "request": request,
                         "classification": classification,
+                        "objective_analysis": objective_analysis,
                         "capability_audit": capability_audit,
                         "tool_selection": tool_selection,
                         "upgrade_plans": upgrade_plans,
+                    },
+                )
+
+            if "data_analysis" in classification.categories and request.data is None:
+                project.agent_outputs.update({
+                    "classification": classification,
+                    "capability_audit": capability_audit,
+                    "tool_selection": tool_selection,
+                    "data_analysis": {
+                        "status": "awaiting_input",
+                        "required_input": "structured_dataset",
+                    },
+                })
+                self.set_stage("requirements")
+                self.project_memory.save_project(project)
+                return PipelineResult(
+                    success=False,
+                    stage="requirements",
+                    message=(
+                        "Data analysis is available, but this request needs a "
+                        "structured dataset before analysis can run. Supply "
+                        "records as a list of objects, or connect a supported "
+                        "data source through a configured integration."
+                    ),
+                    project_id=project.project_id,
+                    project_code=project.project_code,
+                    data={
+                        "classification": classification,
+                        "capability_audit": capability_audit,
+                        "missing_input": "structured_dataset",
                     },
                 )
 
@@ -316,6 +652,71 @@ class Orchestrator:
             design_artifacts = None
             marketing_specification = None
             interior_specification = None
+            data_analysis_plan = None
+            data_analysis_result = None
+            data_analysis_report = None
+            analysis_records = None
+
+            if "data_analysis" in classification.categories:
+                data_analysis_plan = self.data_analysis_planner.plan(
+                    request.raw_request,
+                    request.data,
+                )
+                data_analysis_result = self.data_analysis_executor.execute(
+                    data_analysis_plan,
+                    request.data,
+                )
+                project.agent_outputs["data_analysis"] = {
+                    "status": "completed" if data_analysis_result.success else "failed",
+                    "goal": data_analysis_plan.goal,
+                    "operations": [
+                        step.operation for step in data_analysis_plan.steps
+                    ],
+                    "input_row_count": len(request.data),
+                    "completed_step_count": len(data_analysis_result.results),
+                    "error": data_analysis_result.error,
+                }
+                if not data_analysis_result.success:
+                    self.set_stage("implementation")
+                    self.project_memory.save_project(project)
+                    return PipelineResult(
+                        success=False,
+                        stage="implementation",
+                        message=(
+                            "The data analysis pipeline could not complete: "
+                            f"{data_analysis_result.error or 'unknown analysis error'}"
+                        ),
+                        project_id=project.project_id,
+                        project_code=project.project_code,
+                        data={
+                            "data_analysis_plan": data_analysis_plan,
+                            "data_analysis_result": data_analysis_result,
+                        },
+                    )
+
+                data_analysis_report = build_analysis_report(
+                    data_analysis_plan.goal,
+                    data_analysis_result,
+                    source_row_count=len(request.data),
+                )
+                project.agent_outputs["data_analysis"]["report"] = data_analysis_report
+
+                # Export a row-level CSV only when the requested plan actually
+                # performed a dataset transformation. Summary-only analysis
+                # remains aggregate-only and does not expose source rows.
+                exportable_transformations = {
+                    "clean_duplicates", "fill_missing", "drop_missing", "trim_text"
+                }
+                for step_result in data_analysis_result.results:
+                    if step_result.get("operation") not in exportable_transformations:
+                        continue
+                    output = step_result.get("result")
+                    if isinstance(output, dict):
+                        candidate_records = output.get("data")
+                        if isinstance(candidate_records, list) and all(
+                            isinstance(row, dict) for row in candidate_records
+                        ):
+                            analysis_records = candidate_records
 
             if "ui_ux_design" in classification.categories:
                 design_specification = (
@@ -357,6 +758,7 @@ class Orchestrator:
             integration_plan = None
             llm_reasoning = None
             execution_plan = None
+            workflow_execution_plan = None
             implementation = None
 
             if (
@@ -402,24 +804,67 @@ class Orchestrator:
                     "workflow_engine": {
                         "operation": "execute",
                         "workflow": workflow,
+                        "approvals": workflow_approvals or {},
+                        # Execution remains a dry run unless the caller explicitly
+                        # opts in to running the mapped, production-ready actions.
+                        "dry_run": not execute_workflows,
                         "execution_context": execution_context,
                     },
                 }
 
+                execution_tool_selection = tool_selection
+                if "data_analysis" in classification.categories:
+                    execution_tool_selection = ToolSelectionResult(
+                        required_capabilities=list(tool_selection.required_capabilities),
+                        selected_tools=[
+                            tool for tool in tool_selection.selected_tools
+                            if tool.name != "data_analysis"
+                        ],
+                        missing_capabilities=list(tool_selection.missing_capabilities),
+                        approval_required_tools=[
+                            name for name in tool_selection.approval_required_tools
+                            if name != "data_analysis"
+                        ],
+                    )
+
                 execution_plan = self.execution_planner.plan(
                     project=project,
-                    tool_selection=tool_selection,
+                    tool_selection=execution_tool_selection,
                     tool_arguments=tool_arguments,
                 )
+                workflow_execution_plan = execution_plan
+                workflow = self.workflow_agent.bind_execution_plan(workflow, workflow_execution_plan)
+                execution_context["workflow"] = workflow
+                tool_arguments["workflow_engine"]["workflow"] = workflow
+
+                workflow_controller = next(
+                    (tool for tool in execution_tool_selection.selected_tools if tool.name == "workflow_engine"),
+                    None,
+                )
+                if workflow_controller is not None:
+                    execution_tool_selection = ToolSelectionResult(
+                        required_capabilities=list(execution_tool_selection.required_capabilities),
+                        selected_tools=[workflow_controller],
+                        missing_capabilities=list(execution_tool_selection.missing_capabilities),
+                        approval_required_tools=[],
+                        simulated_tools=list(execution_tool_selection.simulated_tools),
+                        production_missing_capabilities=list(execution_tool_selection.production_missing_capabilities),
+                    )
+                    execution_plan = self.execution_planner.plan(
+                        project=project,
+                        tool_selection=execution_tool_selection,
+                        tool_arguments=tool_arguments,
+                    )
 
                 implementation = self.implementation_engine.implement(
                     project=project,
-                    tool_selection=tool_selection,
+                    tool_selection=execution_tool_selection,
                     execution_plan=execution_plan,
                     tool_arguments=tool_arguments,
                     execution_context=execution_context,
                 )
 
+            execution_validation = None
             self.set_stage("qa")
 
             if "ui_ux_design" in classification.categories:
@@ -451,6 +896,21 @@ class Orchestrator:
                     workflow=workflow,
                     integration_plan=integration_plan,
                 )
+
+            if implementation is not None and any(
+                isinstance(item, dict)
+                and item.get("tool_name") == "workflow_engine"
+                for item in implementation.results
+            ):
+                execution_validation = self.qa_agent.validate_execution(
+                    workflow,
+                    implementation,
+                )
+                validation_project = self.state.get_project()
+                if validation_project is not None:
+                    validation_project.deployment_readiness[
+                        "execution_trace_validation"
+                    ] = execution_validation.passed
 
             self.set_stage("documentation")
 
@@ -535,6 +995,21 @@ class Orchestrator:
                 delivery_package = self.delivery_agent.prepare(
                     request=request,
                     project_id=project_id,
+                    artifact_evidence={
+                        "request": request,
+                        "requirements": assessment,
+                        "classification": classification,
+                        "architecture": architecture,
+                        "workflow": workflow,
+                        "integration_plan": integration_plan,
+                        "implementation": implementation,
+                        "execution_validation": execution_validation,
+                        "data_analysis_report": data_analysis_report,
+                        "analysis_records": analysis_records,
+                        "design_artifacts": design_artifacts,
+                        "qa_plan": qa_plan,
+                        "documentation": documentation,
+                    },
                 )
 
             project = self.state.get_project()
@@ -562,7 +1037,8 @@ class Orchestrator:
                 self.lifecycle.mark_ready_for_final_review(project)
 
                 production_readiness = self.production_gate.evaluate(
-                    delivery_package
+                    delivery_package,
+                    capability_audit=capability_audit,
                 )
 
                 project = self.state.get_project()
@@ -593,6 +1069,11 @@ class Orchestrator:
                 deployment_result = self.deployment_executor.execute(
                     project=project,
                     authorization=deployment_authorization,
+                    target=deployment_target,
+                    execution_approval=deployment_execution_approval,
+                )
+                deployment_result = self.deployment_executor.verify_deployment(
+                    deployment_result
                 )
 
                 if (
@@ -612,34 +1093,149 @@ class Orchestrator:
                 project.requirements = assessment.known_requirements
                 project.architecture = architecture
                 project.workflow = workflow
-                project.integrations = integration_plan
-                project.agent_outputs = {
+                project.integrations = (
+                    list(integration_plan.integrations)
+                    if integration_plan is not None
+                    else []
+                )
+                client_runtime_manifest = build_client_runtime_manifest(
+                    project_id=project.project_id,
+                    client_name=project.client_name,
+                    required_capabilities=classification.required_capabilities,
+                    integrations=project.integrations,
+                    workflow_trigger=getattr(workflow, "trigger", ""),
+                )
+                client_runtime_package = build_client_runtime_package(client_runtime_manifest)
+
+                # Export only real specialist outputs. The runtime package above
+                # remains a scaffold and is deliberately not counted as a deliverable.
+                artifact_package = build_client_artifact_package(
+                    project_id=project.project_id,
+                    client_name=project.client_name,
+                    outputs={
+                        "requirements": assessment,
+                        "classification": classification,
+                        "architecture": architecture,
+                        "workflow": workflow,
+                        "integration_plan": integration_plan,
+                        "implementation": implementation,
+                        "execution_validation": execution_validation,
+                        "data_analysis_report": data_analysis_report,
+                        "analysis_records": analysis_records,
+                        "design_specification": design_specification,
+                        "design_artifacts": design_artifacts,
+                        "marketing_specification": marketing_specification,
+                        "interior_specification": interior_specification,
+                        "qa_plan": qa_plan,
+                        "documentation": documentation,
+                    },
+                )
+                artifact_root = Path(
+                    os.environ.get(
+                        "AUTO_ENGINE_ARTIFACT_ROOT",
+                        "artifacts/client-deliverables",
+                    )
+                )
+                delivery_version = datetime.now(timezone.utc).strftime(
+                    "%Y%m%dT%H%M%S%fZ"
+                )
+                client_artifact_export = write_client_artifact_package(
+                    artifact_package,
+                    artifact_root
+                    / artifact_package["project_directory"]
+                    / f"delivery-{delivery_version}",
+                )
+                if hasattr(delivery_package, "exported_files"):
+                    delivery_package.exported_files = [
+                        item["filename"]
+                        for item in client_artifact_export["files"]
+                    ]
+                    delivery_package.export_manifest = client_artifact_export["manifest"]
+                if hasattr(delivery_package, "outstanding_items"):
+                    delivery_package.outstanding_items = [
+                        item for item in delivery_package.outstanding_items
+                        if "Export the actual client deliverables" not in item
+                    ]
+
+                project.agent_outputs.update({
                     "classification": classification,
                     "capability_audit": capability_audit,
                     "tool_selection": tool_selection,
                     "execution_plan": execution_plan,
+                    "workflow_execution_plan": workflow_execution_plan,
                     "implementation": implementation,
                     "llm_reasoning": llm_reasoning,
                     "upgrade_plans": upgrade_plans,
                     "qa_plan": qa_plan,
+                    "execution_validation": execution_validation,
                     "documentation": documentation,
                     "client_copilot": copilot_report,
                     "delivery": delivery_package,
+                    "client_runtime_manifest": client_runtime_manifest,
+                    "client_runtime_package": client_runtime_package,
+                    "client_artifact_export": client_artifact_export,
                     "production_readiness": production_readiness,
+                    "production_execution_ready": (
+                        production_readiness.ready
+                        if production_readiness is not None
+                        else None
+                    ),
+                    "production_missing_capabilities": list(
+                        getattr(
+                            capability_audit,
+                            "production_missing_capabilities",
+                            [],
+                        )
+                    ),
                     "deployment_authorization": deployment_authorization,
                     "deployment_result": deployment_result,
-                }
+                })
 
                 project.current_stage = "delivery"
+                # Refresh the Custodian report after delivery artifacts exist so
+                # the final milestone reflects the actual package and readiness evidence.
+                copilot_report = self.client_copilot.record_stage_update(project)
 
                 self.project_memory.save_project(project)
 
             self.state.set_action("engineering_pipeline_completed")
 
+            execution_completed = (
+                bool(implementation.success)
+                if implementation is not None
+                else (
+                    bool(data_analysis_result.success)
+                    if data_analysis_result is not None
+                    else True
+                )
+            )
+            if implementation is not None and any(
+                isinstance(item, dict)
+                and item.get("tool_name") == "workflow_engine"
+                for item in implementation.results
+            ):
+                execution_completed = bool(
+                    execution_completed
+                    and execution_validation is not None
+                    and execution_validation.passed
+                )
+
             return PipelineResult(
-                success=True,
+                success=execution_completed,
                 stage="delivery",
-                message="Engineering pipeline completed successfully.",
+                message=(
+                    "Engineering preparation reached delivery, but workflow "
+                    "execution remains pending or failed; production deployment "
+                    "must remain blocked."
+                    if not execution_completed
+                    else (
+                        "Engineering preparation completed, but production "
+                        "deployment is blocked by readiness checks."
+                        if production_readiness is not None
+                        and not production_readiness.ready
+                        else "Engineering pipeline completed successfully."
+                    )
+                ),
                 project_id=project_id,
                 data={
                     "request": request,
@@ -656,16 +1252,27 @@ class Orchestrator:
                     "design_artifacts": design_artifacts,
                     "marketing_specification": marketing_specification,
                     "interior_specification": interior_specification,
+                    "data_analysis_plan": data_analysis_plan,
+                    "data_analysis_result": data_analysis_result,
+                    "data_analysis_report": data_analysis_report,
+                    "data_analysis_report_json": (
+                        export_analysis_report(data_analysis_report)
+                        if data_analysis_report is not None
+                        else None
+                    ),
                     "workflow": workflow,
                     "integration_plan": integration_plan,
                     "llm_reasoning": llm_reasoning,
                     "qa_plan": qa_plan,
+                    "execution_validation": execution_validation,
                     "documentation": documentation,
                     "client_copilot": copilot_report,
                     "delivery": delivery_package,
+                    "client_artifact_export": project.agent_outputs.get("client_artifact_export"),
                     "production_readiness": production_readiness,
                     "deployment_authorization": deployment_authorization,
                     "deployment_result": deployment_result,
+                    "execution_completed": execution_completed,
                 },
             )
 
@@ -680,6 +1287,212 @@ class Orchestrator:
                 message=f"Engineering pipeline failed: {exc}",
                 project_id=project.project_id if project else None,
             )
+
+    def configure_backup_automation(
+        self,
+        *,
+        pause_writers,
+        resume_writers,
+        config=None,
+    ):
+        """Configure scheduled backups with the host runtime's writer controls.
+
+        The application lifecycle must supply callbacks that pause every
+        project/archive and client-deliverables writers and wait for all in-flight writes to finish. No scheduler
+        is started during import or Orchestrator construction.
+        """
+        from app.core.archive_automation import (
+            BackupAutomationConfig,
+            BackupAutomationService,
+            backup_automation_from_environment,
+        )
+
+        if config is None:
+            self.backup_automation = backup_automation_from_environment(
+                projects_dir=self.project_memory.base_dir,
+                pause_writers=pause_writers,
+                resume_writers=resume_writers,
+            )
+        else:
+            if not isinstance(config, BackupAutomationConfig):
+                raise TypeError("config must be a BackupAutomationConfig instance.")
+            self.backup_automation = BackupAutomationService(
+                config,
+                pause_writers=pause_writers,
+                resume_writers=resume_writers,
+            )
+        return self.backup_automation.status()
+
+    def start_backup_automation(self, *, run_immediately: bool = True):
+        """Start configured scheduled backups from the application lifecycle."""
+        if self.backup_automation is None:
+            raise RuntimeError(
+                "Backup automation is not configured with runtime writer controls."
+            )
+        self.backup_automation.start(run_immediately=run_immediately)
+        return self.backup_automation.status()
+
+    def stop_backup_automation(self, timeout: float = 30.0):
+        """Gracefully stop the backup scheduler during application shutdown."""
+        if self.backup_automation is None:
+            return {"state": "NOT_CONFIGURED", "stopped": True}
+        stopped = self.backup_automation.stop(timeout=timeout)
+        return {"state": self.backup_automation.status()["state"], "stopped": stopped}
+
+    def get_backup_automation_status(self):
+        """Return the last backup, recovery drill, and scheduler error status."""
+        if self.backup_automation is None:
+            return {"state": "NOT_CONFIGURED"}
+        return self.backup_automation.status()
+
+    def create_project_archive_backup(
+        self,
+        backup_root,
+        *,
+        quiescence_confirmed: bool = False,
+        additional_sources=None,
+    ):
+        """Create a verified backup of project records and selected deliverables."""
+        return self.project_memory.create_project_archive_backup(
+            backup_root,
+            quiescence_confirmed=quiescence_confirmed,
+            additional_sources=additional_sources,
+        )
+
+    def verify_project_archive_backup(self, backup_path):
+        """Verify a project archive backup before any recovery attempt."""
+        return self.project_memory.verify_project_archive_backup(backup_path)
+
+    def restore_project_archive_backup(self, backup_path, destination):
+        """Restore an archive into a separate directory without replacing live data."""
+        return self.project_memory.restore_project_archive_backup(
+            backup_path,
+            destination,
+        )
+
+    def preview_project_version_restore(
+        self,
+        project_reference: str,
+        version_number: int,
+    ):
+        """Show the impact of recovering an archived engineering record."""
+        return self.project_memory.preview_project_version_restore(
+            project_reference,
+            version_number,
+        )
+
+    def restore_project_version(
+        self,
+        project_reference: str,
+        version_number: int,
+        *,
+        confirmed_project_code: str,
+        approved_by: str,
+        approval_reference: str,
+    ):
+        """Restore a project record only after explicit Custodian approval."""
+        return self.project_memory.restore_project_version(
+            project_reference,
+            version_number,
+            confirmed_project_code=confirmed_project_code,
+            approved_by=approved_by,
+            approval_reference=approval_reference,
+        )
+
+    def hand_over_client_project(
+        self,
+        project_id: str,
+        evidence: ClientHandoverEvidence,
+    ):
+        """Record client handover only after its evidence gates pass."""
+        project = self.recover_project(project_id)
+        if project is None:
+            raise ValueError(f"Project not found: {project_id}")
+        return self.client_handover_manager.hand_over(project, evidence)
+
+    def verify_client_independence(
+        self,
+        project_id: str,
+        report: Optional[Dict[str, Any]] = None,
+        signature_verifier: Optional[Any] = None,
+    ):
+        """Import independently signed evidence generated while Auto Engine was stopped.
+
+        This method deliberately does not run the product probes itself:
+        doing so from inside Auto Engine could never prove that Auto Engine
+        was stopped during those probes.
+        """
+        if report is None or signature_verifier is None:
+            raise RuntimeError(
+                "Independence must be tested by an external verifier while Auto Engine is stopped; "
+                "submit its signed report after Auto Engine restarts."
+            )
+        project = self.recover_project(project_id)
+        if project is None:
+            raise ValueError(f"Project not found: {project_id}")
+        return self.external_independence_report_importer.import_report(
+            project,
+            report,
+            signature_verifier,
+        )
+
+    def open_client_maintenance_engagement(
+        self,
+        project_id: str,
+        authorization: MaintenanceAuthorization,
+    ):
+        """Open a new engagement only after fresh client authorization."""
+        project = self.recover_project(project_id)
+        if project is None:
+            raise ValueError(f"Project not found: {project_id}")
+        return self.client_maintenance_manager.open_engagement(project, authorization)
+
+    def record_client_maintenance_change(
+        self,
+        project_id: str,
+        engagement_id: str,
+        evidence: MaintenanceChangeEvidence,
+    ):
+        """Record a scoped maintenance change and its test/rollback evidence."""
+        project = self.recover_project(project_id)
+        if project is None:
+            raise ValueError(f"Project not found: {project_id}")
+        return self.client_maintenance_manager.record_change(
+            project, engagement_id, evidence
+        )
+
+    def close_client_maintenance_engagement(
+        self,
+        project_id: str,
+        engagement_id: str,
+        evidence: MaintenanceClosureEvidence,
+    ):
+        """Close maintenance after client return and access revocation are evidenced."""
+        project = self.recover_project(project_id)
+        if project is None:
+            raise ValueError(f"Project not found: {project_id}")
+        return self.client_maintenance_manager.close_engagement(
+            project, engagement_id, evidence
+        )
+
+    def revoke_client_maintenance_engagement(
+        self,
+        project_id: str,
+        engagement_id: str,
+        *,
+        revoked_by: str,
+        revocation_reference: str,
+    ):
+        """Record externally completed access revocation for a maintenance engagement."""
+        project = self.recover_project(project_id)
+        if project is None:
+            raise ValueError(f"Project not found: {project_id}")
+        return self.client_maintenance_manager.revoke_engagement(
+            project,
+            engagement_id,
+            revoked_by=revoked_by,
+            revocation_reference=revocation_reference,
+        )
 
     def get_status(self) -> Dict[str, Any]:
         """Return the current engine state."""

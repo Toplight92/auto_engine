@@ -34,13 +34,16 @@ FOUNDATIONAL_TOOLS = [
         category="integration",
         capabilities=["webhook"],
         protected=True,
+        metadata={"execution_status":"local_only","backend":"local_validator","production_ready":"false","integration_gap":"No inbound network listener or provider subscription."},
     ),
     ToolDefinition(
         name="database",
-        description="Read, write, query, and manage structured database data.",
+        description="Read and write allowlisted PostgreSQL tables using bounded, parameterized operations.",
         category="data",
         capabilities=["database"],
         protected=True,
+        metadata={"execution_status": "provider_unconfigured", "backend": "postgresql", "production_ready": "false", "integration_gap": "PostgreSQL runtime configuration and successful connection verification required."},
+        requires_approval=True,
     ),
     ToolDefinition(
         name="crm",
@@ -48,13 +51,16 @@ FOUNDATIONAL_TOOLS = [
         category="business",
         capabilities=["crm"],
         protected=True,
+        metadata={"execution_status": "provider_unconfigured", "backend": "hubspot", "production_ready": "false", "integration_gap": "HubSpot private-app token and successful connection verification required."},
+        requires_approval=True,
     ),
     ToolDefinition(
         name="messaging",
-        description="Send and receive messages through supported communication platforms.",
+        description="Send approved SMS and WhatsApp messages through a configured Twilio account.",
         category="communication",
         capabilities=["messaging"],
         protected=True,
+        metadata={"execution_status": "provider_unconfigured", "backend": "twilio", "production_ready": "false", "integration_gap": "Twilio credentials and successful account verification required."},
         requires_approval=True,
     ),
     ToolDefinition(
@@ -63,6 +69,7 @@ FOUNDATIONAL_TOOLS = [
         category="documents",
         capabilities=["document_processor", "document_automation"],
         protected=True,
+        metadata={"execution_status":"local_native","backend":"local","production_ready":"true"},
     ),
     ToolDefinition(
         name="workflow_engine",
@@ -70,6 +77,7 @@ FOUNDATIONAL_TOOLS = [
         category="automation",
         capabilities=["workflow_engine", "workflow_automation"],
         protected=True,
+        metadata={"execution_status": "local_native", "backend": "controlled_registered_tools", "production_ready": "true"},
     ),
     ToolDefinition(
         name="browser_automation",
@@ -85,22 +93,26 @@ FOUNDATIONAL_TOOLS = [
         category="files",
         capabilities=["file_management", "file_handling"],
         protected=True,
+        metadata={"execution_status":"local_native","backend":"local_project_filesystem","production_ready":"true"},
         requires_approval=True,
     ),
     ToolDefinition(
         name="email",
-        description="Send, receive, classify, and automate email workflows.",
+        description="Prepare emails locally and send through a configured SMTP provider.",
         category="communication",
         capabilities=["email"],
         protected=True,
+        metadata={"execution_status": "provider_unconfigured", "backend": "smtp", "production_ready": "false"},
         requires_approval=True,
     ),
     ToolDefinition(
         name="scheduler",
-        description="Schedule delayed, recurring, and time-based automation tasks.",
+        description="Persist and execute delayed or recurring registered-tool actions through the controlled executor.",
         category="automation",
         capabilities=["scheduling"],
         protected=True,
+        metadata={"execution_status":"local_native","backend":"sqlite_persistent_worker","production_ready":"true"},
+        requires_approval=True,
     ),
     ToolDefinition(
         name="authentication",
@@ -108,6 +120,7 @@ FOUNDATIONAL_TOOLS = [
         category="security",
         capabilities=["authentication", "authorization"],
         protected=True,
+        metadata={"execution_status":"local_only","backend":"local_auth_validator","production_ready":"false","integration_gap":"No external identity provider or SSO adapter is configured."},
     ),
     ToolDefinition(
         name="data_transformer",
@@ -115,6 +128,7 @@ FOUNDATIONAL_TOOLS = [
         category="data",
         capabilities=["data_transformation"],
         protected=True,
+        metadata={"execution_status":"local_native","backend":"local","production_ready":"true"},
     ),
     ToolDefinition(
         name="data_analysis",
@@ -122,6 +136,7 @@ FOUNDATIONAL_TOOLS = [
         category="data",
         capabilities=["data_analysis", "analytics", "statistics", "kpi_analysis"],
         protected=True,
+        metadata={"execution_status": "local_native", "backend": "local_python", "production_ready": "true"},
     ),
 ]
 

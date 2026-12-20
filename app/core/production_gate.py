@@ -7,7 +7,7 @@ It does not perform deployment actions.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from app.agents.delivery import DeliveryPackage
 from app.core.state import EngineState, engine_state
@@ -50,6 +50,7 @@ class ProductionReadinessGate:
     def evaluate(
         self,
         delivery_package: DeliveryPackage,
+        capability_audit: Any = None,
     ) -> ProductionReadinessResult:
         """Evaluate production readiness without performing deployment."""
 
@@ -120,6 +121,35 @@ class ProductionReadinessGate:
                 details="Delivery package must have reached final review.",
             ),
         ]
+
+        if capability_audit is not None:
+            production_complete = bool(
+                getattr(capability_audit, "production_complete", False)
+            )
+            missing_capabilities = list(
+                getattr(
+                    capability_audit,
+                    "production_missing_capabilities",
+                    [],
+                )
+            )
+            checks.append(
+                ReadinessCheck(
+                    check_id="PR-008",
+                    name="Required capabilities production-ready",
+                    passed=production_complete,
+                    blocking=True,
+                    details=(
+                        "Required capabilities are not production-ready: "
+                        + ", ".join(missing_capabilities)
+                        if missing_capabilities
+                        else (
+                            "Every required capability must be explicitly "
+                            "verified as production-ready."
+                        )
+                    ),
+                )
+            )
 
         passed_checks = [
             check.name

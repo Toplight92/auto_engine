@@ -22,18 +22,24 @@ class IntakeAgent:
         description: str,
         client_name: str = "Unknown Client",
         source: str = "manual",
+        data: Optional[list[dict]] = None,
+        data_content: Optional[str | bytes] = None,
+        data_format: Optional[str] = None,
     ) -> ClientRequest:
         """Create a structured client request from raw input."""
 
         description = description.strip()
-        client_name = client_name.strip() or "Unknown Client"
-        source = source.strip() or "manual"
+        client_name = (client_name or "").strip() or "Unknown Client"
+        source = (source or "").strip() or "manual"
 
         request = ClientRequest(
             raw_request=description,
             client_name=client_name,
             source=source,
             submitted_at=datetime.now(timezone.utc).isoformat(),
+            data=data,
+            data_content=data_content,
+            data_format=data_format,
         )
 
         self.state.set_agent(self.name)

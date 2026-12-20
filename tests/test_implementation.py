@@ -12,31 +12,33 @@ from app.tools.selector import ToolSelectionResult
 
 
 class ImplementationEngineTests(unittest.TestCase):
-    def test_reference_database_execution_is_marked_simulated(self):
+    def test_database_prepare_is_local_and_does_not_contact_provider(self):
         from app.tools.implementations.foundational import execute_database
 
-        result = execute_database(
-            operation="create",
-            execution_context={"project_id": "project-1"},
-        )
+        result = execute_database(operation="prepare")
 
-        self.assertEqual(result["status"], "simulated")
-        self.assertEqual(result["execution_mode"], "reference")
-        self.assertEqual(result["backend"], "local_reference")
+        self.assertTrue(result["success"])
+        self.assertEqual(result["status"], "prepared")
+        self.assertEqual(result["provider"], "postgresql")
+        self.assertFalse(result["provider_contacted"])
 
-    def test_reference_crm_execution_is_marked_simulated(self):
+    def test_crm_without_provider_credentials_is_not_simulated(self):
+        from unittest.mock import patch
         from app.tools.implementations.foundational import execute_crm
 
-        result = execute_crm(
-            operation="create_contact",
-            execution_context={"project_id": "project-1"},
-        )
+        with patch.dict("os.environ", {"AUTO_ENGINE_HUBSPOT_ACCESS_TOKEN": ""}):
+            result = execute_crm(
+                operation="create_contact",
+                properties={"email": "client@example.com"},
+                execution_context={"project_id": "project-1"},
+            )
 
-        self.assertEqual(result["status"], "simulated")
-        self.assertEqual(result["execution_mode"], "reference")
-        self.assertEqual(result["backend"], "local_reference")
+        self.assertFalse(result["success"])
+        self.assertEqual(result["status"], "provider_unconfigured")
+        self.assertEqual(result["provider"], "hubspot")
+        self.assertFalse(result["provider_contacted"])
 
-    def test_reference_workflow_execution_is_marked_simulated(self):
+    def test_unmapped_workflow_steps_are_not_executed_or_marked_successful(self):
         from app.tools.implementations.foundational import execute_workflow_engine
 
         class Workflow:
@@ -48,10 +50,14 @@ class ImplementationEngineTests(unittest.TestCase):
             execution_context={"project_id": "project-1"},
         )
 
-        self.assertEqual(result["status"], "simulated")
-        self.assertEqual(result["execution_mode"], "reference")
-        self.assertEqual(result["backend"], "local_reference")
-        self.assertEqual(result["step_count"], 2)
+        self.assertEqual(result["status"], "NO_EXECUTABLE_STEPS")
+        self.assertEqual(result["execution_mode"], "controlled_local")
+        self.assertFalse(result["provider_contacted"])
+        self.assertEqual(len(result["step_results"]), 2)
+        self.assertTrue(all(
+            step["status"] == "design_only"
+            for step in result["step_results"]
+        ))
 
 
     """Verify controlled implementation behavior."""
@@ -117,6 +123,19 @@ class ImplementationEngineTests(unittest.TestCase):
             self.project.agent_outputs["implementation"]["status"],
             "IMPLEMENTED",
         )
+
+    def test_dry_run_is_pending_not_implemented(self):
+        self.executor.register_implementation(
+            "test_tool",
+            lambda: {"success": True, "status": "DRY_RUN_READY", "dry_run": True},
+        )
+        tool = self.registry.get("test_tool")
+        result = self.engine.implement(self.project, self._selection(tool))
+        self.assertFalse(result.success)
+        self.assertEqual(result.status, "PENDING")
+        self.assertEqual(result.pending_tools, ["test_tool"])
+        self.assertEqual(result.implemented_tools, [])
+        self.assertEqual(result.results[0]["status"], "dry_run_ready")
 
     def test_persisted_execution_output_is_sanitized(self):
         """Persisted implementation data must not retain raw output or context."""

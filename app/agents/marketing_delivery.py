@@ -25,6 +25,9 @@ class MarketingDeliveryPackage:
     assumptions: List[str] = field(default_factory=list)
     unresolved_items: List[str] = field(default_factory=list)
     delivery_notes: List[str] = field(default_factory=list)
+    completed_artifacts: List[str] = field(default_factory=list)
+    exported_files: List[str] = field(default_factory=list)
+    export_manifest: str | None = None
 
 
 class MarketingDeliveryAgent:
@@ -95,6 +98,20 @@ class MarketingDeliveryAgent:
                 "Re-run relevant QA after substantive revisions before final handoff.",
             ],
         )
+
+        package.completed_artifacts = [
+            name
+            for name, value in {
+                "request": request,
+                "requirements": assessment,
+                "classification": classification,
+                "architecture": architecture,
+                "marketing_specification": specification,
+                "marketing_qa": qa_plan,
+                "marketing_documentation": documentation,
+            }.items()
+            if value is not None
+        ]
 
         package.unresolved_items.extend(
             getattr(assessment, "missing_information", []) or []

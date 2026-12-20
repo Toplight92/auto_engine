@@ -1,0 +1,20 @@
+[Unit]
+Description=Auto Engine verified project archive backup
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/opt/auto-engine
+Environment=AUTO_ENGINE_SERVICE_NAME=auto-engine.service
+Environment=AUTO_ENGINE_BACKUP_ROOT=/var/backups/auto-engine/project-archives
+Environment=AUTO_ENGINE_ARTIFACT_ROOT=/opt/auto-engine/artifacts/client-deliverables
+Environment=AUTO_ENGINE_BACKUP_RETENTION=14
+ExecStart=/opt/auto-engine/.venv/bin/python -m scripts.run_scheduled_archive_backup
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full

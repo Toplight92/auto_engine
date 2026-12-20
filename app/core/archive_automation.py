@@ -1,7 +1,7 @@
 """Opt-in scheduled project archive backups, retention, and isolated recovery drills.
 
 This service never assumes that a running process is quiescent. The runtime must
-inject callbacks that pause and resume *all* project writers. Without a
+inject callbacks that pause and resume *all* project/archive and client-deliverables writers. Without a
 successful pause acknowledgement, a backup is skipped. The service is opt-in:
 the application lifecycle must explicitly start it after configuring those
 callbacks.
@@ -23,7 +23,7 @@ from app.memory.project_archive_backup import ProjectArchiveBackup
 from app.memory.project_memory import ProjectMemory
 
 
-_BACKUP_NAME = re.compile(r"^project-archive-\\d{8}T\\d{6}Z-[a-f0-9]{10}$")
+_BACKUP_NAME = re.compile(r"^project-archive-\d{8}T\d{6}Z-[a-f0-9]{10}$")
 
 
 @dataclass(frozen=True)
@@ -72,7 +72,7 @@ class BackupAutomationService:
     """Background scheduler with explicit writer-quiescence and recovery checks.
 
     pause_writers must stop new writes and wait for in-flight writes to finish,
-    returning True only when the whole project store is quiescent. resume_writers
+    returning True only when both the project archive and client deliverables are quiescent. resume_writers
     must always restore normal operation. These callbacks are deployment/runtime
     responsibilities; this class does not pretend a thread lock can stop other
     processes or workers.
@@ -143,10 +143,10 @@ class BackupAutomationService:
             return {"status": "SKIPPED", "reason": "A backup cycle is already running."}
         paused = False
         try:
-            if not self.pause_writers():
+            if self.pause_writers() is not True:
                 result = {
                     "status": "SKIPPED",
-                    "reason": "Runtime did not confirm that all project writers were paused.",
+                    "reason": "Runtime did not confirm that all project/archive and client-deliverables writers were paused.",
                 }
                 self._record_error(result["reason"])
                 return result
@@ -186,12 +186,20 @@ class BackupAutomationService:
             self._record_error(f"{type(exc).__name__}: {exc}")
             raise
         finally:
+            resume_error = None
             if paused:
                 try:
                     self.resume_writers()
                 except Exception as exc:
-                    self._record_error(f"CRITICAL: writer resume failed: {type(exc).__name__}: {exc}")
+                    resume_error = exc
+                    self._record_error(
+                        f"CRITICAL: writer resume failed: {type(exc).__name__}: {exc}"
+                    )
             self._cycle_lock.release()
+            if resume_error is not None:
+                raise RuntimeError(
+                    "CRITICAL: backup cycle could not resume project writers."
+                ) from resume_error
 
     def apply_retention(self) -> Dict[str, Any]:
         """Prune only recognized, verified backups while keeping recent copies."""
@@ -292,12 +300,12 @@ class BackupAutomationService:
                 shutil.rmtree(destination, ignore_errors=True)
 
     def _persist_drill_report(self, report: Dict[str, Any]) -> None:
-        """Persist a compact audit record separately from the temporary restore."""
-        reports = Path(self.config.drill_root) / "reports"
-        reports.mkdir(parents=True, exist_ok=True)
+        """Persist a recovery drill audit report outside its temporary restore."""
+        report_dir = Path(self.config.drill_root) / "reports"
+        report_dir.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        target = reports / f"recovery-drill-{stamp}-{uuid.uuid4().hex[:8]}.json"
-        temporary = target.with_suffix(".json.tmp")
+        report_path = report_dir / f"recovery-drill-{stamp}-{uuid.uuid4().hex[:8]}.json"
+        temporary = report_path.with_name(report_path.name + ".tmp")
         temporary.write_text(
             json.dumps(report, indent=2, ensure_ascii=False, sort_keys=True),
             encoding="utf-8",
@@ -306,7 +314,7 @@ class BackupAutomationService:
             os.chmod(temporary, 0o600)
         except OSError:
             pass
-        temporary.replace(target)
+        temporary.replace(report_path)
 
     def _record_error(self, message: str) -> None:
         with self._status_lock:

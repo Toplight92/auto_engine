@@ -11,6 +11,12 @@ class ClientRequest:
     submitted_at: str = field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
+    # Optional structured records supplied for an analytics request. This
+    # payload is transient and must not be copied into persistent project metadata.
+    data: Optional[List[Dict[str, Any]]] = None
+    # Raw upload content is transient; only parsed records enter analysis.
+    data_content: Optional[str | bytes] = None
+    data_format: Optional[str] = None
 
 
 @dataclass
@@ -51,6 +57,9 @@ class Project:
     updated_at: str = field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
+    # Custodian-facing immutable registry identifier; appended to preserve
+    # positional compatibility for existing Project constructors.
+    project_code: Optional[str] = None
 
 
 @dataclass

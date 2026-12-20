@@ -1,9 +1,11 @@
 """Regression tests for the Auto Engine orchestration pipeline."""
 
 import unittest
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-from app.core.models import ClientRequest
+from app.core.models import ClientRequest, Project
+from app.core.deployment import DeploymentExecutor
 from app.core.orchestrator import Orchestrator
 from app.core.state import EngineState
 from app.memory.project_memory import ProjectMemory
@@ -26,6 +28,18 @@ class FakeLLMReasoning:
 
 class OrchestratorPipelineTests(unittest.TestCase):
     """Verify that the central orchestrator connects the pipeline stages."""
+
+    def test_orchestrator_accepts_explicit_deployment_executor(self):
+        state = EngineState()
+        memory = ProjectMemory()
+        executor = DeploymentExecutor(state=state, dry_run=False)
+        orchestrator = Orchestrator(
+            state=state,
+            project_memory=memory,
+            llm_reasoning=FakeLLMReasoning(),
+            deployment_executor=executor,
+        )
+        self.assertIs(orchestrator.deployment_executor, executor)
 
     def test_domain_requirements_reach_architecture(self):
         """Domain requirements must reach the architecture agent."""
@@ -407,7 +421,9 @@ class OrchestratorPipelineTests(unittest.TestCase):
         """An upgrade must not make a metadata-only capability executable."""
 
         state = EngineState()
-        memory = ProjectMemory()
+        temp_dir = TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        memory = ProjectMemory(base_dir=temp_dir.name)
         orchestrator = Orchestrator(
             state=state,
             project_memory=memory,
@@ -492,6 +508,95 @@ class OrchestratorPipelineTests(unittest.TestCase):
         self.assertEqual(
             result.data["tool_selection"].missing_capabilities,
             [required_capability],
+        )
+
+        # Verify the blocked project can be recovered from durable storage.
+        loaded = memory.load_project_object(result.project_id)
+        self.assertIsNotNone(loaded)
+        self.assertEqual(loaded.current_stage, "capability_upgrade")
+
+        metadata = loaded.agent_outputs["request_metadata"]
+        self.assertEqual(
+            metadata["raw_request"],
+            request.raw_request,
+        )
+        self.assertEqual(metadata["client_name"], request.client_name)
+        self.assertEqual(metadata["source"], request.source)
+        self.assertEqual(metadata["submitted_at"], request.submitted_at)
+
+        for key in (
+            "classification",
+            "objective_analysis",
+            "capability_audit",
+            "tool_selection",
+            "upgrade_plans",
+        ):
+            self.assertIn(key, loaded.agent_outputs)
+
+        self.assertEqual(
+            loaded.agent_outputs["capability_audit"]["missing_capabilities"],
+            [required_capability],
+        )
+
+
+    def test_resume_reuses_original_project_and_request(self):
+        """Resume must preserve the project identity and original request."""
+
+        temp_dir = TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        memory = ProjectMemory(base_dir=temp_dir.name)
+        state = EngineState()
+        orchestrator = Orchestrator(state=state, project_memory=memory)
+
+        request_metadata = {
+            "raw_request": "Build a Figma automation system for a client.",
+            "client_name": "Resume Regression Client",
+            "source": "resume_regression",
+            "submitted_at": "2026-10-01T10:15:00+00:00",
+        }
+        project = Project(
+            project_id="AUTO-RESUME-REGRESSION",
+            client_name=request_metadata["client_name"],
+            description=request_metadata["raw_request"],
+            current_stage="capability_upgrade",
+            status="active",
+            agent_outputs={"request_metadata": request_metadata},
+        )
+        memory.save_project(project)
+
+        captured = {}
+        expected_result = SimpleNamespace(success=True, stage="delivery")
+
+        def fake_pipeline(request, *, existing_project=None):
+            captured["request"] = request
+            captured["project"] = existing_project
+            return expected_result
+
+        orchestrator.run_engineering_pipeline = fake_pipeline
+
+        result = orchestrator.resume_engineering_pipeline(project.project_id)
+
+        self.assertIs(result, expected_result)
+        self.assertIs(captured["project"], state.get_project())
+        self.assertEqual(
+            captured["project"].project_id,
+            "AUTO-RESUME-REGRESSION",
+        )
+        self.assertEqual(
+            captured["request"].raw_request,
+            request_metadata["raw_request"],
+        )
+        self.assertEqual(
+            captured["request"].client_name,
+            request_metadata["client_name"],
+        )
+        self.assertEqual(
+            captured["request"].source,
+            request_metadata["source"],
+        )
+        self.assertEqual(
+            captured["request"].submitted_at,
+            request_metadata["submitted_at"],
         )
 
     def test_digital_marketing_specification_reaches_orchestrator(self):
@@ -651,6 +756,14 @@ class OrchestratorPipelineTests(unittest.TestCase):
         self.assertIn("qa_plan", result.data)
         self.assertIn("documentation", result.data)
         self.assertIn("delivery", result.data)
+        self.assertEqual(
+            result.data["client_artifact_export"]["status"],
+            "exported",
+        )
+        self.assertGreater(
+            result.data["client_artifact_export"]["artifact_count"],
+            0,
+        )
 
         project = state.get_project()
 
@@ -701,6 +814,14 @@ class OrchestratorPipelineTests(unittest.TestCase):
         self.assertIn("qa_plan", result.data)
         self.assertIn("documentation", result.data)
         self.assertIn("delivery", result.data)
+        self.assertEqual(
+            result.data["client_artifact_export"]["status"],
+            "exported",
+        )
+        self.assertGreater(
+            result.data["client_artifact_export"]["artifact_count"],
+            0,
+        )
 
         project = state.get_project()
 
@@ -741,7 +862,19 @@ class OrchestratorPipelineTests(unittest.TestCase):
 
         result = orchestrator.run_engineering_pipeline(request)
 
-        self.assertTrue(result.success)
+        # Planning and handover artifacts are produced, but the current
+        # generic workflow plan has no executable child action. The
+        # orchestrator must report that honestly rather than success.
+        self.assertFalse(result.success)
+        self.assertFalse(result.data["execution_completed"])
+        self.assertIsNotNone(result.data["execution_validation"])
+        self.assertFalse(result.data["execution_validation"].passed)
+        self.assertTrue(
+            any("dry run" in item.lower()
+                for item in result.data["execution_validation"].failures)
+        )
+        self.assertIsNotNone(result.data["implementation"])
+        self.assertFalse(result.data["implementation"].success)
         self.assertEqual(result.stage, "delivery")
         self.assertIsNotNone(result.project_id)
 
@@ -756,15 +889,30 @@ class OrchestratorPipelineTests(unittest.TestCase):
         self.assertIn("documentation", result.data)
         self.assertIn("client_copilot", result.data)
         self.assertIn("delivery", result.data)
+        self.assertEqual(
+            result.data["client_artifact_export"]["status"],
+            "exported",
+        )
+        self.assertGreater(
+            result.data["client_artifact_export"]["artifact_count"],
+            0,
+        )
         self.assertIn("production_readiness", result.data)
+        self.assertEqual(result.data["production_readiness"].status, "BLOCKED")
         self.assertIn("deployment_authorization", result.data)
         self.assertIn("deployment_result", result.data)
+        self.assertTrue(result.data["client_copilot"].current_work)
+        self.assertTrue(result.data["client_copilot"].what_it_means)
+        self.assertTrue(result.data["client_copilot"].next_step)
 
         project = state.get_project()
 
         self.assertIsNotNone(project)
         self.assertEqual(project.project_id, result.project_id)
         self.assertEqual(project.current_stage, "delivery")
+        self.assertIn("client_copilot", project.agent_outputs)
+        self.assertIn("current_work", project.agent_outputs["client_copilot"])
+        self.assertIn("authorization_needed", project.agent_outputs["client_copilot"])
 
         self.assertIn("classification", project.agent_outputs)
         self.assertTrue(project.architecture)
@@ -778,6 +926,266 @@ class OrchestratorPipelineTests(unittest.TestCase):
         self.assertFalse(project.deployment_readiness.get("provider_configuration", False))
         self.assertFalse(project.deployment_readiness.get("secure_credentials", False))
 
+
+    def test_orchestrator_executes_mapped_local_workflow_action_once(self):
+        """Client intake must reach one real local action, QA planning, and gated delivery."""
+        from app.core.execution_planner import ExecutionPlanner
+        from app.core.implementation import ImplementationEngine
+        from app.tools.executor import ToolExecutor
+        from app.tools.implementations.foundational import execute_workflow_engine
+        from app.tools.registry import ToolDefinition, ToolRegistry
+        from app.tools.selector import ToolSelector
+        from app.upgrade.capability_audit import CapabilityAuditor
+
+        state = EngineState()
+        with TemporaryDirectory() as temp_dir:
+            memory = ProjectMemory(base_dir=temp_dir)
+            orchestrator = Orchestrator(
+                state=state,
+                project_memory=memory,
+                llm_reasoning=FakeLLMReasoning(),
+            )
+
+            registry = ToolRegistry()
+            registry.register(ToolDefinition(
+                name="workflow_engine",
+                description="Controlled workflow controller",
+                category="automation",
+                capabilities=["workflow_engine", "workflow_automation"],
+                metadata={
+                    "execution_status": "local_native",
+                    "backend": "controlled_registered_tools",
+                    "production_ready": "true",
+                },
+            ))
+            registry.register(ToolDefinition(
+                name="local_task",
+                description="Safe local integration-test action",
+                category="test",
+                capabilities=["test_local_action"],
+                metadata={
+                    "execution_status": "local_native",
+                    "backend": "test",
+                    "production_ready": "true",
+                },
+            ))
+
+            executor = ToolExecutor(registry=registry)
+            calls = []
+            executor.register_implementation(
+                "workflow_engine",
+                lambda **kwargs: execute_workflow_engine(
+                    _executor=executor,
+                    **kwargs,
+                ),
+            )
+            executor.register_implementation(
+                "local_task",
+                lambda **kwargs: (
+                    calls.append(kwargs["execution_context"]["project_id"])
+                    or {"success": True, "result": "local action completed"}
+                ),
+            )
+
+            orchestrator.tool_selector = ToolSelector(
+                registry=registry,
+                executor=executor,
+            )
+            orchestrator.capability_auditor = CapabilityAuditor(
+                registry=registry,
+                executor=executor,
+            )
+            orchestrator.execution_planner = ExecutionPlanner(
+                state=state,
+                registry=registry,
+            )
+            orchestrator.implementation_engine = ImplementationEngine(
+                state=state,
+                project_memory=memory,
+                tool_executor_instance=executor,
+            )
+
+            original_classify = orchestrator.classifier_agent.classify
+
+            def classify_with_test_action(request, assessment):
+                classification = original_classify(request, assessment)
+                classification.required_capabilities = [
+                    "workflow_engine",
+                    "test_local_action",
+                ]
+                return classification
+
+            orchestrator.classifier_agent.classify = classify_with_test_action
+            orchestrator.objective_capability_analyzer.analyze = (
+                lambda *args, **kwargs: SimpleNamespace(
+                    required_capabilities=[]
+                )
+            )
+
+            result = orchestrator.run_engineering_pipeline(
+                ClientRequest(
+                    raw_request=(
+                        "Build a workflow automation that completes a safe local task."
+                    ),
+                    client_name="Local Workflow Integration Test",
+                    source="orchestrator_workflow_integration",
+                ),
+                execute_workflows=True,
+            )
+
+            self.assertTrue(result.success, result.message)
+            self.assertTrue(result.data["execution_completed"])
+            self.assertTrue(result.data["implementation"].success)
+            self.assertEqual(result.data["implementation"].status, "IMPLEMENTED")
+            self.assertTrue(result.data["execution_validation"].passed)
+            self.assertEqual(
+                result.data["execution_validation"].verified_steps,
+                ["Execute local_task 1"],
+            )
+            self.assertEqual(calls, [result.project_id])
+
+            workflow_actions = [
+                step for step in result.data["workflow"].steps
+                if step.tool_name == "local_task"
+            ]
+            self.assertEqual(len(workflow_actions), 1)
+            self.assertEqual(
+                result.data["implementation"].implemented_tools,
+                ["workflow_engine"],
+            )
+
+            self.assertIn("qa_plan", result.data)
+            self.assertIn("delivery", result.data)
+            self.assertEqual(
+                result.data["client_artifact_export"]["status"],
+                "exported",
+            )
+            self.assertGreater(
+                result.data["client_artifact_export"]["artifact_count"],
+                0,
+            )
+            self.assertIsNotNone(result.data["production_readiness"])
+            self.assertEqual(
+                result.data["production_readiness"].status,
+                "BLOCKED",
+            )
+            failed_checks = result.data["production_readiness"].failed_checks
+            self.assertIn("QA validation passed", failed_checks)
+            self.assertIn("Client acceptance", failed_checks)
+
+    def test_data_analysis_request_waits_for_dataset_instead_of_running_empty_tool(self):
+            with TemporaryDirectory() as temp_dir:
+                orchestrator = Orchestrator(
+                    state=EngineState(),
+                    project_memory=ProjectMemory(base_dir=temp_dir),
+                    llm_reasoning=FakeLLMReasoning(),
+                )
+                result = orchestrator.run_engineering_pipeline(
+                    ClientRequest(
+                        raw_request="Perform data analysis on our sales dataset.",
+                        client_name="Analytics Client",
+                    )
+                )
+    
+                self.assertFalse(result.success)
+                self.assertEqual(result.stage, "requirements")
+                self.assertEqual(result.data["missing_input"], "structured_dataset")
+                project = orchestrator.state.get_project()
+                self.assertEqual(
+                    project.agent_outputs["data_analysis"]["status"],
+                    "awaiting_input",
+                )
+    
+    
+    def test_supplied_dataset_runs_through_orchestrator_analysis_pipeline(self):
+        data = [
+            {"period": "2025-03-01", "sales": 200},
+            {"period": "2025-01-01", "sales": 100},
+            {"period": "2025-02-01", "sales": 150},
+        ]
+        with TemporaryDirectory() as temp_dir:
+            orchestrator = Orchestrator(
+                state=EngineState(),
+                project_memory=ProjectMemory(base_dir=temp_dir),
+                llm_reasoning=FakeLLMReasoning(),
+            )
+            result = orchestrator.run_engineering_pipeline(
+                ClientRequest(
+                    raw_request="Perform data analysis and show the sales trend.",
+                    client_name="Analytics Client",
+                    data=data,
+                )
+            )
+
+            self.assertTrue(result.success, result.message)
+            analysis = result.data["data_analysis_result"]
+            self.assertTrue(analysis.success)
+            trend = next(
+                item["result"]
+                for item in analysis.results
+                if item["operation"] == "trend"
+            )
+            self.assertEqual(trend["first_value"], 100)
+            self.assertEqual(trend["last_value"], 200)
+            self.assertNotIn(
+                "data_analysis",
+                result.data["implementation"].implemented_tools,
+            )
+
+            saved_project = orchestrator.project_memory.load_project_object(
+                result.project_id
+            )
+            saved_analysis = saved_project.agent_outputs["data_analysis"]
+            self.assertEqual(saved_analysis["status"], "completed")
+            self.assertEqual(saved_analysis["input_row_count"], 3)
+            self.assertNotIn("rows", saved_analysis)
+            self.assertNotIn("data", saved_analysis)
+
+
+
+
+    def test_csv_upload_flows_through_orchestrator_into_analysis(self):
+        csv_content = (
+            "period,sales\n"
+            "2025-03-01,180\n"
+            "2025-01-01,100\n"
+            "2025-02-01,140\n"
+        )
+        with TemporaryDirectory() as temp_dir:
+            orchestrator = Orchestrator(
+                state=EngineState(),
+                project_memory=ProjectMemory(base_dir=temp_dir),
+                llm_reasoning=FakeLLMReasoning(),
+            )
+            result = orchestrator.run_engineering_pipeline(
+                ClientRequest(
+                    raw_request="Perform data analysis, clean duplicate rows from the dataset, and show the sales trend.",
+                    client_name="Analytics Client",
+                    data_content=csv_content,
+                    data_format="csv",
+                )
+            )
+
+            self.assertTrue(result.success, result.message)
+            analysis = result.data["data_analysis_result"]
+            trend = next(
+                item["result"]
+                for item in analysis.results
+                if item["operation"] == "trend"
+            )
+            self.assertEqual(trend["first_value"], 100)
+            self.assertEqual(trend["last_value"], 180)
+            self.assertEqual(trend["point_count"], 3)
+            report = result.data["data_analysis_report"]
+            self.assertEqual(report["status"], "completed")
+            self.assertEqual(report["source_row_count"], 3)
+            self.assertNotIn("data", report["steps"][0]["result"])
+            self.assertTrue(result.data["data_analysis_report_json"].startswith("{"))
+            exported_names = {
+                item["filename"]
+                for item in result.data["client_artifact_export"]["files"]
+            }
+            self.assertIn("cleaned-data.csv", exported_names)
 
 if __name__ == "__main__":
     unittest.main()

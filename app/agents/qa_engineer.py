@@ -35,6 +35,17 @@ class QAPlan:
     risks: List[str] = field(default_factory=list)
 
 
+@dataclass
+class ExecutionValidationResult:
+    """Independent validation of a workflow controller's execution evidence."""
+
+    passed: bool
+    status: str
+    expected_steps: List[str] = field(default_factory=list)
+    verified_steps: List[str] = field(default_factory=list)
+    failures: List[str] = field(default_factory=list)
+
+
 class QAEngineerAgent:
     """Design tests and quality checks for automation projects."""
 
@@ -42,6 +53,89 @@ class QAEngineerAgent:
 
     def __init__(self, state: Optional[EngineState] = None) -> None:
         self.state = state or engine_state
+
+    def validate_execution(
+        self,
+        workflow: WorkflowDefinition,
+        implementation: object,
+    ) -> ExecutionValidationResult:
+        """Validate execution evidence without invoking tools or repeating side effects."""
+
+        expected_steps = [
+            step.name
+            for step in list(getattr(workflow, "steps", []) or [])
+            if getattr(step, "tool_name", None)
+            and getattr(step, "tool_name", None) != "workflow_engine"
+        ]
+        failures: List[str] = []
+        verified_steps: List[str] = []
+
+        if not expected_steps:
+            failures.append("Workflow has no explicitly mapped child actions.")
+        if not bool(getattr(implementation, "success", False)):
+            failures.append("Implementation did not report successful completion.")
+
+        results = list(getattr(implementation, "results", []) or [])
+        controller_results = [
+            item for item in results
+            if isinstance(item, dict) and item.get("tool_name") == "workflow_engine"
+        ]
+        if len(controller_results) != 1:
+            failures.append("Expected exactly one workflow-controller execution.")
+            output = {}
+        else:
+            output = controller_results[0].get("output")
+            if not isinstance(output, dict):
+                output = {}
+                failures.append("Workflow controller did not return structured execution evidence.")
+
+        if output:
+            if output.get("success") is not True or output.get("status") != "COMPLETED":
+                failures.append("Workflow controller did not report completed execution.")
+            if output.get("dry_run") is not False:
+                failures.append("Workflow execution was a dry run, not an actual execution.")
+            if output.get("pending_steps"):
+                failures.append("Workflow contains pending steps.")
+            if output.get("failed_step"):
+                failures.append("Workflow contains a failed step.")
+
+            step_results = output.get("step_results")
+            if not isinstance(step_results, list):
+                step_results = []
+                failures.append("Workflow step evidence is missing or malformed.")
+
+            for step_name in expected_steps:
+                matches = [
+                    item for item in step_results
+                    if isinstance(item, dict) and item.get("step") == step_name
+                ]
+                if (
+                    len(matches) == 1
+                    and matches[0].get("status") == "completed"
+                    and matches[0].get("verified") is True
+                ):
+                    verified_steps.append(step_name)
+                else:
+                    failures.append(
+                        f"Workflow action was not evidenced as completed: {step_name}"
+                    )
+
+            if output.get("completed_steps") != expected_steps:
+                failures.append("Completed workflow steps do not exactly match planned actions.")
+
+        if getattr(workflow, "unmapped_tools", []):
+            failures.append("Workflow still contains unmapped tools or capabilities.")
+
+        passed = not failures
+        self.state.set_agent(self.name)
+        self.state.set_action("workflow_execution_evidence_validation")
+        return ExecutionValidationResult(
+            passed=passed,
+            status="PASSED" if passed else "FAILED",
+            expected_steps=expected_steps,
+            verified_steps=verified_steps,
+            failures=failures,
+        )
 
     def create_test_plan(
         self,

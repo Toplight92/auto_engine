@@ -5,6 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import List, Optional
 
+from app.upgrade.research_provider import (
+    CapabilityResearchEvidence,
+    CapabilityResearchProvider,
+    build_default_research_provider,
+)
+
 
 @dataclass
 class CapabilityResearchRequest:
@@ -14,6 +20,7 @@ class CapabilityResearchRequest:
     project_context: str = ""
     required_functions: List[str] = field(default_factory=list)
     constraints: List[str] = field(default_factory=list)
+    research_evidence: Optional[CapabilityResearchEvidence] = None
 
 
 @dataclass
@@ -47,12 +54,21 @@ class CapabilityResearchResult:
     recommendations: List[str] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
     complete: bool = False
+    evidence: Optional[CapabilityResearchEvidence] = None
 
 
 class CapabilityResearcher:
     """Research possible solutions for capabilities missing from Auto Engine."""
 
     name = "capability_researcher"
+
+    def __init__(
+        self,
+        provider: Optional[CapabilityResearchProvider] = None,
+    ) -> None:
+        self.provider = (
+            provider if provider is not None else build_default_research_provider()
+        )
 
     def research(
         self,
@@ -80,6 +96,47 @@ class CapabilityResearcher:
             request=request,
         )
 
+        evidence = None
+        research_complete = False
+        warnings: List[str] = []
+        if self.provider is not None:
+            query_context = [
+                capability,
+                *(f"Required function: {item}" for item in request.required_functions),
+                *(f"Constraint: {item}" for item in request.constraints),
+            ]
+            if request.project_context.strip():
+                query_context.append(
+                    f"Project context: {request.project_context.strip()}"
+                )
+            research_queries = [
+                " ".join([*query_context, question])
+                for question in research_questions
+            ]
+            try:
+                research_many = getattr(self.provider, "research_many", None)
+                if callable(research_many):
+                    evidence = research_many(research_queries)
+                else:
+                    evidence = self.provider.research(" ".join(research_queries))
+                research_complete = bool(evidence.sources) and not evidence.unresolved_questions
+                if evidence.unresolved_questions:
+                    warnings.append(
+                        f"Live research left {len(evidence.unresolved_questions)} "
+                        "question(s) unresolved."
+                    )
+            except Exception as exc:
+                # Provider failures are visible and fail closed; no synthetic
+                # documentation or verification is manufactured as fallback.
+                warnings = [f"Live research provider failed: {type(exc).__name__}."]
+        else:
+            warnings = [
+                "No live documentation research provider is configured; "
+                "candidate descriptions are unverified discovery hints only."
+            ]
+
+        request.research_evidence = evidence
+
         recommendations = []
 
         if discoveries:
@@ -99,11 +156,11 @@ class CapabilityResearcher:
             "Do not install or execute untrusted code automatically."
         )
 
-        warnings = [
+        warnings.extend([
             "Research results are proposals, not approved tools.",
             "External credentials must be supplied securely.",
             "Provider-specific requirements must be verified before implementation.",
-        ]
+        ])
 
         return CapabilityResearchResult(
             capability=capability,
@@ -111,7 +168,8 @@ class CapabilityResearcher:
             research_questions=research_questions,
             recommendations=recommendations,
             warnings=warnings,
-            complete=True,
+            complete=research_complete,
+            evidence=evidence,
         )
 
     @staticmethod

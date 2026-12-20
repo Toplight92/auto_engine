@@ -176,7 +176,14 @@ class DeploymentReadinessManagerTests(unittest.TestCase):
         )
 
         delivery = DeliveryAgent(state=state)
-        package = delivery.prepare(request, self.project.project_id)
+        package = delivery.prepare(
+            request,
+            self.project.project_id,
+            artifact_evidence={
+                "implementation": object(),
+                "qa_plan": object(),
+            },
+        )
 
         gate = ProductionReadinessGate(state=state)
         result = gate.evaluate(package)

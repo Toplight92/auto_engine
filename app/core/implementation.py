@@ -145,10 +145,16 @@ class ImplementationEngine:
                 **arguments,
             )
 
+            output_status = str(execution.output.get("status", "")).upper() if isinstance(execution.output, dict) else ""
+            is_dry_run = (
+                execution.success and isinstance(execution.output, dict)
+                and (execution.output.get("dry_run") is True or output_status == "DRY_RUN_READY")
+            )
+            is_pending = output_status == "PENDING"
             result_data = {
                 "tool_name": execution.tool_name,
-                "success": execution.success,
-                "status": "executed" if execution.success else "failed",
+                "success": execution.success and not is_dry_run,
+                "status": "dry_run_ready" if is_dry_run else ("pending" if is_pending else ("executed" if execution.success else "failed")),
                 "output": execution.output,
                 "error": execution.error,
                 "requires_approval": execution.requires_approval,
@@ -158,7 +164,9 @@ class ImplementationEngine:
 
             results.append(result_data)
 
-            if execution.success:
+            if is_dry_run or is_pending:
+                pending_tools.append(tool_name)
+            elif execution.success:
                 implemented_tools.append(tool_name)
             else:
                 failed_tools.append(tool_name)

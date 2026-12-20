@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime, time, timezone
 from statistics import mean, median, pstdev
 from typing import Any, Dict, List
 
@@ -19,6 +20,8 @@ SUPPORTED_OPERATIONS = {
     "trend",
     "kpi",
     "outliers",
+    "correlation",
+    "regression",
 }
 
 
@@ -43,7 +46,29 @@ def _numeric_values(data: List[Dict[str, Any]], field: str) -> List[float]:
     return values
 
 
-def execute_data_analysis(**kwargs: Any) -> Dict[str, Any]:
+def _parse_time_value(value: Any):
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, date):
+        parsed = datetime.combine(value, time.min)
+    elif isinstance(value, str):
+        candidate = value.strip()
+        try:
+            parsed = datetime.fromisoformat(candidate.replace("Z", "+00:00"))
+        except ValueError:
+            try:
+                parsed = datetime.combine(date.fromisoformat(candidate), time.min)
+            except ValueError:
+                return None
+    else:
+        return None
+
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    return parsed
+
+
+def _execute_local_python_analysis(**kwargs: Any) -> Dict[str, Any]:
     """Analyze structured records locally without external services."""
 
     operation = str(kwargs.get("operation", "")).strip().lower()
@@ -374,11 +399,40 @@ def execute_data_analysis(**kwargs: Any) -> Dict[str, Any]:
 
     if operation == "trend":
         field = kwargs.get("field")
+        time_field = kwargs.get("time_field")
 
         if not isinstance(field, str) or not field.strip():
             raise ValueError("A numeric field is required.")
 
-        values = _numeric_values(data, field.strip())
+        if time_field is not None:
+            if not isinstance(time_field, str) or not time_field.strip():
+                raise ValueError("time_field must be a non-empty column name.")
+            pairs = []
+            for row in data:
+                raw_time = row.get(time_field)
+                raw_value = row.get(field.strip())
+                if raw_time is None or raw_value is None:
+                    continue
+                if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float)):
+                    continue
+                parsed_time = _parse_time_value(raw_time)
+                if parsed_time is None:
+                    raise ValueError(
+                        f"Invalid time value in {time_field}: {raw_time!r}"
+                    )
+                pairs.append((parsed_time, float(raw_value)))
+            pairs.sort(key=lambda item: item[0])
+            values = [value for _, value in pairs]
+            if len(values) < 2:
+                raise ValueError(
+                    "At least two valid time-and-numeric-value pairs are required."
+                )
+            start_time = pairs[0][0].isoformat()
+            end_time = pairs[-1][0].isoformat()
+        else:
+            values = _numeric_values(data, field.strip())
+            start_time = None
+            end_time = None
 
         if len(values) < 2:
             raise ValueError("At least two numeric values are required.")
@@ -396,10 +450,139 @@ def execute_data_analysis(**kwargs: Any) -> Dict[str, Any]:
             "success": True,
             "operation": operation,
             "field": field.strip(),
+            "time_field": time_field,
+            "start_time": start_time,
+            "end_time": end_time,
+            "point_count": len(values),
             "first_value": values[0],
             "last_value": values[-1],
             "change": change,
+            "percent_change": (change / values[0] * 100) if values[0] != 0 else None,
             "direction": direction,
+            "execution_mode": "local_reference",
+            "provider_contacted": False,
+        }
+
+    if operation == "regression":
+        x_field = kwargs.get("x_field")
+        y_field = kwargs.get("y_field")
+        if not isinstance(x_field, str) or not x_field.strip():
+            raise ValueError("x_field is required for regression.")
+        if not isinstance(y_field, str) or not y_field.strip():
+            raise ValueError("y_field is required for regression.")
+        if x_field.strip() == y_field.strip():
+            raise ValueError("Regression requires two different numeric fields.")
+
+        pairs = []
+        for row in data:
+            x_value = row.get(x_field.strip())
+            y_value = row.get(y_field.strip())
+            if (
+                isinstance(x_value, (int, float))
+                and not isinstance(x_value, bool)
+                and isinstance(y_value, (int, float))
+                and not isinstance(y_value, bool)
+            ):
+                pairs.append((float(x_value), float(y_value)))
+
+        if len(pairs) < 2:
+            raise ValueError("At least two paired numeric observations are required.")
+
+        x_mean = mean(x for x, _ in pairs)
+        y_mean = mean(y for _, y in pairs)
+        x_sum_squares = sum((x - x_mean) ** 2 for x, _ in pairs)
+        if x_sum_squares == 0:
+            raise ValueError("Regression cannot use a constant predictor field.")
+
+        slope = sum(
+            (x - x_mean) * (y - y_mean) for x, y in pairs
+        ) / x_sum_squares
+        intercept = y_mean - slope * x_mean
+        fitted = [intercept + slope * x for x, _ in pairs]
+        residual_sum_squares = sum(
+            (actual - predicted) ** 2
+            for (_, actual), predicted in zip(pairs, fitted)
+        )
+        total_sum_squares = sum(
+            (actual - y_mean) ** 2 for _, actual in pairs
+        )
+        r_squared = (
+            1 - residual_sum_squares / total_sum_squares
+            if total_sum_squares else None
+        )
+
+        raw_predict_x = kwargs.get("predict_x", [])
+        if not isinstance(raw_predict_x, (list, tuple)):
+            raise TypeError("predict_x must be a list or tuple of numeric values.")
+        if any(
+            isinstance(value, bool) or not isinstance(value, (int, float))
+            for value in raw_predict_x
+        ):
+            raise ValueError("Every predict_x value must be numeric.")
+        predictions = [
+            {"x": float(value), "predicted_y": intercept + slope * float(value)}
+            for value in raw_predict_x
+        ]
+
+        return {
+            "success": True,
+            "operation": operation,
+            "x_field": x_field.strip(),
+            "y_field": y_field.strip(),
+            "count": len(pairs),
+            "slope": slope,
+            "intercept": intercept,
+            "r_squared": r_squared,
+            "fitted_values": fitted,
+            "predictions": predictions,
+            "method": "ordinary_least_squares_simple_linear_regression",
+            "execution_mode": "local_reference",
+            "provider_contacted": False,
+        }
+
+    if operation == "correlation":
+        field_x = kwargs.get("field_x")
+        field_y = kwargs.get("field_y")
+        if not isinstance(field_x, str) or not field_x.strip():
+            raise ValueError("field_x is required for correlation.")
+        if not isinstance(field_y, str) or not field_y.strip():
+            raise ValueError("field_y is required for correlation.")
+        if field_x.strip() == field_y.strip():
+            raise ValueError("Correlation requires two different numeric fields.")
+
+        pairs = []
+        for row in data:
+            x_value = row.get(field_x.strip())
+            y_value = row.get(field_y.strip())
+            if (
+                isinstance(x_value, (int, float))
+                and not isinstance(x_value, bool)
+                and isinstance(y_value, (int, float))
+                and not isinstance(y_value, bool)
+            ):
+                pairs.append((float(x_value), float(y_value)))
+
+        if len(pairs) < 2:
+            raise ValueError("At least two paired numeric observations are required.")
+
+        x_mean = mean(x for x, _ in pairs)
+        y_mean = mean(y for _, y in pairs)
+        numerator = sum((x - x_mean) * (y - y_mean) for x, y in pairs)
+        x_sum_squares = sum((x - x_mean) ** 2 for x, _ in pairs)
+        y_sum_squares = sum((y - y_mean) ** 2 for _, y in pairs)
+        denominator = (x_sum_squares * y_sum_squares) ** 0.5
+
+        if denominator == 0:
+            raise ValueError("Correlation is undefined for a constant field.")
+
+        return {
+            "success": True,
+            "operation": operation,
+            "field_x": field_x.strip(),
+            "field_y": field_y.strip(),
+            "count": len(pairs),
+            "pearson_correlation": numerator / denominator,
+            "method": "pearson",
             "execution_mode": "local_reference",
             "provider_contacted": False,
         }
@@ -408,11 +591,27 @@ def execute_data_analysis(**kwargs: Any) -> Dict[str, Any]:
         numerator = kwargs.get("numerator")
         denominator = kwargs.get("denominator")
 
-        if not isinstance(numerator, (int, float)):
-            raise ValueError("numerator must be numeric.")
+        if isinstance(numerator, str) and numerator.strip():
+            numerator_field = numerator.strip()
+            numerator_values = _numeric_values(data, numerator_field)
+            if not numerator_values:
+                raise ValueError(
+                    f"No numeric values found for numerator field: {numerator_field}"
+                )
+            numerator = sum(numerator_values)
+        elif not isinstance(numerator, (int, float)) or isinstance(numerator, bool):
+            raise ValueError("numerator must be numeric or a numeric field name.")
 
-        if not isinstance(denominator, (int, float)):
-            raise ValueError("denominator must be numeric.")
+        if isinstance(denominator, str) and denominator.strip():
+            denominator_field = denominator.strip()
+            denominator_values = _numeric_values(data, denominator_field)
+            if not denominator_values:
+                raise ValueError(
+                    f"No numeric values found for denominator field: {denominator_field}"
+                )
+            denominator = sum(denominator_values)
+        elif not isinstance(denominator, (int, float)) or isinstance(denominator, bool):
+            raise ValueError("denominator must be numeric or a numeric field name.")
 
         if denominator == 0:
             raise ValueError("denominator cannot be zero.")
@@ -468,4 +667,46 @@ def register_data_analysis_implementation(executor: Any) -> None:
     executor.register_implementation(
         "data_analysis",
         execute_data_analysis,
+    )
+
+
+class LocalPythonAnalyticsBackend:
+    """In-process Python backend for structured-record analytics."""
+
+    name = "local_python"
+    supported_operations = frozenset(SUPPORTED_OPERATIONS)
+
+    def availability(self):
+        from app.core.analytics.backends import BackendAvailability
+
+        return BackendAvailability(available=True)
+
+    def execute(self, operation: str, **kwargs: Any) -> Dict[str, Any]:
+        return _execute_local_python_analysis(
+            operation=operation,
+            **kwargs,
+        )
+
+
+from app.core.analytics.backends import AnalyticsBackendRegistry
+from app.core.analytics.router import AnalyticsRouter
+from app.core.analytics.sql import SQLAnalyticsBackend
+
+analytics_backend_registry = AnalyticsBackendRegistry()
+analytics_backend_registry.register(LocalPythonAnalyticsBackend())
+# Registered but unavailable until a read-only connection factory is configured.
+analytics_backend_registry.register(SQLAnalyticsBackend())
+analytics_router = AnalyticsRouter(analytics_backend_registry)
+
+
+def execute_data_analysis(**kwargs: Any) -> Dict[str, Any]:
+    """Route an analysis request to an available registered backend."""
+
+    arguments = dict(kwargs)
+    operation = arguments.pop("operation", "")
+    backend = arguments.pop("backend", None)
+    return analytics_router.execute(
+        operation=operation,
+        backend=backend,
+        **arguments,
     )

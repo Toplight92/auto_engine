@@ -26,6 +26,7 @@ class CapabilityVerificationEvidence:
 
     source: str = ""
     notes: List[str] = field(default_factory=list)
+    verified_external_domains: List[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ class CapabilityVerificationResult:
     verified: bool
     source: str
     notes: List[str] = field(default_factory=list)
+    verified_external_domains: List[str] = field(default_factory=list)
 
 
 class CapabilityEvidenceVerifier:
@@ -81,6 +83,7 @@ class CapabilityEvidenceVerifier:
                 notes=[
                     "No independent verification evidence was supplied."
                 ],
+                verified_external_domains=[],
             )
 
         evidence_solution = evidence.solution_name.strip()
@@ -115,6 +118,7 @@ class CapabilityEvidenceVerifier:
                 verified=False,
                 source=source,
                 notes=binding_errors,
+                verified_external_domains=[],
             )
 
         provider_verified = (
@@ -152,6 +156,11 @@ class CapabilityEvidenceVerifier:
             verified=verified,
             source=source,
             notes=notes,
+            verified_external_domains=[
+                item.strip().lower().removeprefix("https://").removeprefix("http://").split("/")[0]
+                for item in evidence.verified_external_domains
+                if isinstance(item, str) and item.strip()
+            ],
         )
 
 

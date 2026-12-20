@@ -265,3 +265,132 @@ def test_trim_text():
     assert result["success"] is True
     assert result["changed_values"] == 1
     assert result["data"][0]["name"] == "Alice"
+
+def test_kpi_aggregates_named_numeric_fields():
+    result = execute_data_analysis(
+        operation="kpi",
+        data=[
+            {"conversions": 5, "visits": 20},
+            {"conversions": 10, "visits": 80},
+        ],
+        numerator="conversions",
+        denominator="visits",
+    )
+
+    assert result["success"] is True
+    assert result["numerator"] == 15
+    assert result["denominator"] == 100
+    assert result["rate"] == 0.15
+    assert result["percentage"] == 15
+
+
+
+def test_time_series_trend_sorts_rows_chronologically():
+    result = execute_data_analysis(
+        operation="trend",
+        data=[
+            {"period": "2025-03-01", "sales": 180},
+            {"period": "2025-01-01", "sales": 100},
+            {"period": "2025-02-01", "sales": 140},
+        ],
+        field="sales",
+        time_field="period",
+    )
+    assert result["first_value"] == 100
+    assert result["last_value"] == 180
+    assert result["change"] == 80
+    assert result["percent_change"] == 80
+    assert result["point_count"] == 3
+    assert result["start_time"].startswith("2025-01-01")
+    assert result["end_time"].startswith("2025-03-01")
+
+
+def test_time_series_trend_rejects_invalid_non_missing_time_value():
+    with pytest.raises(ValueError, match="Invalid time value"):
+        execute_data_analysis(
+            operation="trend",
+            data=[
+                {"period": "2025-01-01", "sales": 100},
+                {"period": "not-a-date", "sales": 120},
+            ],
+            field="sales",
+            time_field="period",
+        )
+
+
+def test_time_series_trend_handles_zero_baseline_without_infinity():
+    result = execute_data_analysis(
+        operation="trend",
+        data=[
+            {"period": "2025-01-01", "sales": 0},
+            {"period": "2025-02-01", "sales": 20},
+        ],
+        field="sales",
+        time_field="period",
+    )
+    assert result["change"] == 20
+    assert result["percent_change"] is None
+
+
+
+def test_pearson_correlation_for_paired_numeric_fields():
+    result = execute_data_analysis(
+        operation="correlation",
+        data=[
+            {"advertising": 10, "sales": 20},
+            {"advertising": 20, "sales": 40},
+            {"advertising": 30, "sales": 60},
+        ],
+        field_x="advertising",
+        field_y="sales",
+    )
+    assert result["success"] is True
+    assert result["method"] == "pearson"
+    assert result["count"] == 3
+    assert result["pearson_correlation"] == pytest.approx(1.0)
+
+
+def test_correlation_rejects_constant_field():
+    with pytest.raises(ValueError, match="constant field"):
+        execute_data_analysis(
+            operation="correlation",
+            data=[
+                {"x": 5, "y": 1},
+                {"x": 5, "y": 2},
+            ],
+            field_x="x",
+            field_y="y",
+        )
+
+
+
+def test_simple_linear_regression_and_explicit_predictions():
+    result = execute_data_analysis(
+        operation="regression",
+        data=[
+            {"advertising": 1, "sales": 3},
+            {"advertising": 2, "sales": 5},
+            {"advertising": 3, "sales": 7},
+        ],
+        x_field="advertising",
+        y_field="sales",
+        predict_x=[4, 5],
+    )
+    assert result["success"] is True
+    assert result["slope"] == pytest.approx(2.0)
+    assert result["intercept"] == pytest.approx(1.0)
+    assert result["r_squared"] == pytest.approx(1.0)
+    assert result["predictions"] == [
+        {"x": 4.0, "predicted_y": 9.0},
+        {"x": 5.0, "predicted_y": 11.0},
+    ]
+
+
+def test_regression_rejects_constant_predictor():
+    with pytest.raises(ValueError, match="constant predictor"):
+        execute_data_analysis(
+            operation="regression",
+            data=[{"x": 1, "y": 2}, {"x": 1, "y": 3}],
+            x_field="x",
+            y_field="y",
+        )

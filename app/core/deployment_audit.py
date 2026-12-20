@@ -28,6 +28,15 @@ class DeploymentAuditRecord:
     message: str = ""
     error: Optional[str] = None
     steps: List[Dict[str, Any]] = field(default_factory=list)
+    target: Optional[Dict[str, Any]] = None
+    provider: Optional[str] = None
+    provider_project_id: Optional[str] = None
+    environment_id: Optional[str] = None
+    deployment_id: Optional[str] = None
+    rollback_deployment_id: Optional[str] = None
+    triggered_at: Optional[str] = None
+    provider_status: Optional[str] = None
+    health_verified: Optional[bool] = None
 
 
 class DeploymentAudit:
@@ -81,6 +90,15 @@ class DeploymentAudit:
             message=deployment_result.message,
             error=deployment_result.error,
             steps=steps,
+            target=deployment_result.target,
+            provider=deployment_result.provider,
+            provider_project_id=deployment_result.provider_project_id,
+            environment_id=deployment_result.environment_id,
+            deployment_id=deployment_result.deployment_id,
+            rollback_deployment_id=deployment_result.rollback_deployment_id,
+            triggered_at=deployment_result.triggered_at,
+            provider_status=deployment_result.provider_status,
+            health_verified=deployment_result.health_verified,
         )
 
         self.project_memory.record_event(

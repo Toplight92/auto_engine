@@ -3,7 +3,8 @@
 .env.*
 !.env.example
 
-# Runtime client data and logs
+# Runtime client data, upgrade artifacts, and logs
+runtime/
 projects/*
 !projects/.gitkeep
 logs/*

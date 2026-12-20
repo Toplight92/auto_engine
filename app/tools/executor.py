@@ -6,6 +6,11 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Optional
 
 from app.tools.registry import ToolRegistry, tool_registry
+from app.upgrade.approval_manager import (
+    ApprovalManager,
+    approval_manager as default_approval_manager,
+)
+from app.upgrade.sandboxed_implementation import SandboxedArtifactImplementation
 
 
 @dataclass(frozen=True)
@@ -31,22 +36,28 @@ class ToolApproval:
 
 @dataclass(frozen=True)
 class ImplementationApproval:
-    """Structured authorization for replacing a protected tool implementation."""
+    """Structured authorization for one digest-bound implementation change."""
 
     tool_name: str
     status: str
     approved_by: str
     scope: str = "register"
     reason: str = ""
+    approval_request_id: str = ""
+    version: str = ""
+    artifact_digest: str = ""
 
     def is_valid_for(self, tool_name: str) -> bool:
-        """Return True only when authorization is explicitly bound to this tool."""
+        """Check local claims; the approval ledger verifies the recorded decision."""
 
         return (
             self.tool_name == tool_name
             and self.status.strip().lower() == "approved"
             and bool(self.approved_by.strip())
             and self.scope.strip().lower() == "register"
+            and bool(self.approval_request_id.strip())
+            and bool(self.version.strip())
+            and bool(self.artifact_digest.strip())
         )
 
 
@@ -69,8 +80,10 @@ class ToolExecutor:
     def __init__(
         self,
         registry: Optional[ToolRegistry] = None,
+        approval_manager: Optional[ApprovalManager] = None,
     ) -> None:
         self.registry = registry or tool_registry
+        self.approval_manager = approval_manager or default_approval_manager
         self._implementations: Dict[str, Callable[..., Any]] = {}
 
     def register_implementation(
@@ -106,11 +119,60 @@ class ToolExecutor:
                 "Use replace=True for an intentional replacement."
             )
 
-        if existing is not None and tool.protected:
-            if approval is None or not approval.is_valid_for(tool_name):
+        requires_lifecycle_approval = (
+            tool.metadata.get("implementation_status") == "not_registered"
+            or tool.metadata.get("activation_status") == "pending_human_approval"
+        )
+        requires_protected_replacement_approval = (
+            existing is not None and tool.protected
+        )
+
+        if requires_lifecycle_approval and not isinstance(
+            implementation,
+            SandboxedArtifactImplementation,
+        ):
+            raise TypeError(
+                "Generated capabilities must use SandboxedArtifactImplementation; "
+                "host-process callables are not accepted."
+            )
+
+        if requires_lifecycle_approval:
+            expected_wrapper_values = {
+                "tool_name": tool_name,
+                "capability": tool.metadata.get("artifact_capability"),
+                "version": tool.metadata.get("artifact_version"),
+                "artifact_digest": tool.metadata.get("artifact_digest"),
+                "approval_request_id": tool.metadata.get("approval_request_id"),
+            }
+            if any(
+                getattr(implementation, field) != expected
+                for field, expected in expected_wrapper_values.items()
+            ):
                 raise PermissionError(
-                    "Valid implementation authorization is required before "
-                    f"replacing a protected tool implementation: {tool_name}"
+                    "Sandboxed implementation does not match the registered artifact metadata."
+                )
+
+        if requires_lifecycle_approval or requires_protected_replacement_approval:
+            expected_action = (
+                "replace_implementation"
+                if existing is not None
+                else "register_implementation"
+            )
+            if (
+                approval is None
+                or not approval.is_valid_for(tool_name)
+                or not self.approval_manager.is_approved_for(
+                    approval.approval_request_id,
+                    action=expected_action,
+                    target=tool_name,
+                    version=approval.version,
+                    artifact_digest=approval.artifact_digest,
+                    approved_by=approval.approved_by,
+                )
+            ):
+                raise PermissionError(
+                    "A matching, durable human approval decision is required "
+                    f"before registering or replacing this implementation: {tool_name}"
                 )
 
         self._implementations[tool_name] = implementation
@@ -167,16 +229,29 @@ class ToolExecutor:
             )
 
         try:
-            output = implementation(**kwargs)
+            if isinstance(implementation, SandboxedArtifactImplementation):
+                output = implementation(
+                    execution_approval=approval,
+                    **kwargs,
+                )
+            else:
+                output = implementation(**kwargs)
 
             approval_valid = bool(
                 approval and approval.is_valid_for(tool_name)
             )
+            declared_failure = (
+                isinstance(output, dict) and output.get("success") is False
+            )
 
             return ToolExecutionResult(
-                success=True,
+                success=not declared_failure,
                 tool_name=tool_name,
                 output=output,
+                error=(
+                    str(output.get("error") or output.get("message") or "Tool reported an unsuccessful result.")
+                    if declared_failure else None
+                ),
                 requires_approval=tool.requires_approval,
                 approval_granted=approval_valid,
                 metadata={
