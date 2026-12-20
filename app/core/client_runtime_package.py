@@ -203,6 +203,18 @@ def execution_authorized(contract_path, authorization_path, contract, key):
             or manifest.get("task_contract_execution_enabled") is not True
         ):
             return False
+        auth_entries = [
+            item for item in manifest.get("files", [])
+            if isinstance(item, dict) and item.get("filename") == "execution-authorization.json"
+        ]
+        if len(auth_entries) != 1:
+            return False
+        authorization_bytes = authorization_file.read_bytes()
+        if (
+            len(authorization_bytes) != auth_entries[0].get("size_bytes")
+            or hashlib.sha256(authorization_bytes).hexdigest() != auth_entries[0].get("sha256")
+        ):
+            return False
         package_digest = _runtime_package_digest(Path(contract_path).parent)
     except (OSError, UnicodeError, json.JSONDecodeError):
         return False
