@@ -81,6 +81,8 @@ class ClientRuntimeMultiProviderValidationTests(unittest.TestCase):
             root = Path(temporary)
             for filename, source in package["files"].items():
                 (root / filename).write_text(source, encoding="utf-8")
+            module_names = ("integrations", "twilio_adapter", "postgres_adapter", "email_adapter")
+            previous_modules = {name: sys.modules.pop(name, None) for name in module_names}
             sys.path.insert(0, str(root))
             try:
                 spec = importlib.util.spec_from_file_location(
@@ -106,6 +108,10 @@ class ClientRuntimeMultiProviderValidationTests(unittest.TestCase):
                         self.assertFalse(result["provider_contacted"])
             finally:
                 sys.path.remove(str(root))
+                for name in module_names:
+                    sys.modules.pop(name, None)
+                    if previous_modules[name] is not None:
+                        sys.modules[name] = previous_modules[name]
 
     def test_external_provider_tasks_cannot_be_packaged_without_human_approval(self):
         providers = [
