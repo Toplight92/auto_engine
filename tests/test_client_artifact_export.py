@@ -10,6 +10,7 @@ from app.core.storage_write_coordination import StorageWriteCoordinator
 from app.core.client_artifact_export import (
     build_client_artifact_package,
     write_client_artifact_package,
+    verify_client_artifact_package,
 )
 
 
@@ -64,6 +65,8 @@ class ClientArtifactExportTests(unittest.TestCase):
             )
             self.assertEqual(result["status"], "exported")
             self.assertEqual(result["artifact_count"], 1)
+            self.assertEqual(result["integrity_verification"]["status"], "verified")
+            self.assertEqual(verify_client_artifact_package(destination)["status"], "verified")
             manifest = json.loads((destination / "manifest.json").read_text())
             artifact = destination / "qa-plan.json"
             self.assertEqual(
