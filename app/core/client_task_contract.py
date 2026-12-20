@@ -68,6 +68,17 @@ RUNTIME_TASK_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "additionalProperties": False,
     },
+    "twilio_messaging": {
+        "type": "object",
+        "required": ["operation"],
+        "properties": {
+            "operation": {"type": "string", "minLength": 1},
+            "channel": {"type": "string", "minLength": 1},
+            "recipient": {"type": "string", "minLength": 1},
+            "message": {"type": "string", "minLength": 1},
+        },
+        "additionalProperties": False,
+    },
 }
 
 
