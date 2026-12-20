@@ -98,6 +98,7 @@ class WorkflowEngineerAgent:
                 name="Validate Input",
                 action="Validate incoming data before processing.",
                 step_type="validation",
+                runtime_task="validate_required_fields",
                 on_error="Record validation failure and route to exception handling.",
                 depends_on=["Receive Trigger"],
             ),
