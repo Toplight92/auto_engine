@@ -1,0 +1,136 @@
+import unittest
+
+from app.core.provider_connections import (
+    ProviderAdapterProfile,
+    ProviderConnection,
+    ProviderConnectionRegistry,
+)
+
+
+class ProviderConnectionRegistryTests(unittest.TestCase):
+    def setUp(self):
+        self.registry = ProviderConnectionRegistry()
+        self.registry.register_adapter(
+            ProviderAdapterProfile(
+                provider="figma",
+                adapter_id="figma_api_v1",
+                implementation_ref="app.integrations.figma.FigmaAdapter",
+                capabilities=["ui_ux_design"],
+                operations=["create_design", "update_design"],
+                execution_methods=["api"],
+                required_scopes=["file_content:write", "file_content:read"],
+                production_ready=False,
+            )
+        )
+
+    def _connection(self, *, owner="engine_owner", scopes=None, connection_id="figma-owner"):
+        return ProviderConnection(
+            connection_id=connection_id,
+            provider="figma",
+            owner=owner,
+            account_ref="account-reference",
+            workspace_ref="workspace-reference",
+            auth_method="oauth2",
+            execution_method="api",
+            granted_scopes=scopes or ["file_content:read", "file_content:write"],
+            secret_ref="secret-manager://figma/token-reference",
+        )
+
+    def test_owner_connection_is_selected_when_owner_is_explicit(self):
+        self.registry.register_connection(self._connection())
+        result = self.registry.resolve(
+            provider="figma", capability="ui_ux_design", operation="create_design",
+            account_owner="engine_owner", purpose="Create the approved client design",
+        )
+        self.assertEqual(result.status, "ready")
+        self.assertEqual(result.account_owner, "engine_owner")
+        self.assertEqual(result.connection_id, "figma-owner")
+        self.assertEqual(result.execution_method, "api")
+
+    def test_client_connection_is_selected_without_falling_back_to_owner(self):
+        self.registry.register_connection(self._connection(owner="client", connection_id="figma-client"))
+        result = self.registry.resolve(
+            provider="figma", capability="ui_ux_design", operation="create_design",
+            account_owner="client", requested_by="client", purpose="Use the client's workspace",
+        )
+        self.assertEqual(result.status, "ready")
+        self.assertEqual(result.account_owner, "client")
+        self.assertEqual(result.connection_id, "figma-client")
+
+    def test_missing_account_requests_authorization_from_selected_owner(self):
+        result = self.registry.resolve(
+            provider="figma", capability="ui_ux_design", operation="create_design",
+            account_owner="client", requested_by="client", purpose="Create client workspace design",
+        )
+        self.assertEqual(result.status, "authorization_required")
+        self.assertEqual(result.authorization_request.account_owner, "client")
+        self.assertEqual(result.authorization_request.requested_by, "client")
+        self.assertEqual(result.authorization_request.missing_scopes, ["file_content:read", "file_content:write"])
+
+    def test_missing_scope_requests_only_missing_permission(self):
+        self.registry.register_connection(
+            self._connection(scopes=["file_content:read"])
+        )
+        result = self.registry.resolve(
+            provider="figma", capability="ui_ux_design", operation="update_design",
+            account_owner="engine_owner", purpose="Update design",
+        )
+        self.assertEqual(result.status, "authorization_required")
+        self.assertEqual(result.authorization_request.missing_scopes, ["file_content:write"])
+
+    def test_unknown_provider_is_not_claimed_as_connected(self):
+        result = self.registry.resolve(
+            provider="coohom", capability="interior_design", operation="render",
+            account_owner="engine_owner", purpose="Render interior design",
+        )
+        self.assertEqual(result.status, "provider_unavailable")
+        self.assertIn("No real provider adapter", result.reason)
+
+    def test_unsupported_operation_is_rejected(self):
+        result = self.registry.resolve(
+            provider="figma", capability="ui_ux_design", operation="delete_entire_workspace",
+            account_owner="engine_owner", purpose="Not an implemented operation",
+        )
+        self.assertEqual(result.status, "provider_unavailable")
+
+    def test_connection_method_must_be_supported_by_adapter(self):
+        with self.assertRaises(ValueError):
+            self.registry.register_connection(
+                ProviderConnection(
+                    connection_id="browser-connection", provider="figma",
+                    owner="engine_owner", account_ref="account-reference",
+                    auth_method="oauth2", execution_method="browser",
+                    granted_scopes=[], secret_ref="secret-manager://figma/token",
+                )
+            )
+
+    def test_raw_credentials_are_not_part_of_connection_record(self):
+        connection = self._connection()
+        record = connection.__dict__
+        self.assertNotIn("access_token", record)
+        self.assertNotIn("password", record)
+        self.assertEqual(record["secret_ref"], "secret-manager://figma/token-reference")
+        self.assertNotIn("secret-manager://", str(
+            self.registry.resolve(
+                provider="figma", capability="ui_ux_design", operation="create_design",
+                account_owner="engine_owner", purpose="Test no secret leakage",
+            ).to_record()
+        ))
+
+    def test_duplicate_adapter_and_connection_are_rejected(self):
+        with self.assertRaises(ValueError):
+            self.registry.register_adapter(
+                ProviderAdapterProfile(
+                    provider="figma", adapter_id="duplicate",
+                    implementation_ref="app.integrations.figma.Other",
+                    capabilities=["ui_ux_design"], operations=["create_design"],
+                    execution_methods=["api"],
+                )
+            )
+        self.registry.register_connection(self._connection())
+        with self.assertRaises(ValueError):
+            self.registry.register_connection(self._connection())
+
+
+if __name__ == "__main__":
+    unittest.main()
