@@ -51,6 +51,8 @@ def initialize():
 """,
         """  d.execute("BEGIN IMMEDIATE")
   recover_interrupted_jobs(d)
+  d.commit()
+  d.execute("BEGIN IMMEDIATE")
   row=d.execute("SELECT id,task,payload FROM jobs WHERE status='queued' AND COALESCE(attempt_count,0)<? ORDER BY id LIMIT 1",(MAX_JOB_ATTEMPTS,)).fetchone()
 """,
         1,
