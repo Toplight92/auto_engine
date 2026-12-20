@@ -144,6 +144,41 @@ import json
 from pathlib import Path
 
 
+def _runtime_package_digest(root):
+    root = Path(root)
+    try:
+        manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+        entries = manifest.get("files")
+        if not isinstance(entries, list):
+            return None
+        expected = set()
+        hashed = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                return None
+            filename = entry.get("filename")
+            if not isinstance(filename, str) or filename in ("", ".", "..", "manifest.json") or "/" in filename or "\\" in filename:
+                return None
+            if filename == "execution-authorization.json":
+                continue
+            path = root / filename
+            if path.is_symlink() or not path.is_file() or filename in expected:
+                return None
+            data = path.read_bytes()
+            digest = hashlib.sha256(data).hexdigest()
+            if len(data) != entry.get("size_bytes") or digest != entry.get("sha256"):
+                return None
+            expected.add(filename)
+            hashed.append({"filename": filename, "sha256": digest})
+        actual = {item.name for item in root.iterdir() if item.name not in ("manifest.json", "execution-authorization.json")}
+        if actual != expected:
+            return None
+        canonical = json.dumps(sorted(hashed, key=lambda item: item["filename"]), sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(canonical).hexdigest()
+    except (OSError, UnicodeError, json.JSONDecodeError, TypeError):
+        return None
+
+
 def execution_authorized(contract_path, authorization_path, contract, key):
     if not isinstance(key, str) or len(key) < 32 or key.lower().startswith("replace-with"):
         return False
@@ -152,6 +187,7 @@ def execution_authorized(contract_path, authorization_path, contract, key):
     try:
         authorization = json.loads(Path(authorization_path).read_text(encoding="utf-8"))
         contract_digest = hashlib.sha256(Path(contract_path).read_bytes()).hexdigest()
+        package_digest = _runtime_package_digest(Path(contract_path).parent)
     except (OSError, UnicodeError, json.JSONDecodeError):
         return False
     required = {
@@ -159,6 +195,8 @@ def execution_authorized(contract_path, authorization_path, contract, key):
         "project_id",
         "project_code",
         "task_contract_sha256",
+        "runtime_package_sha256",
+        "execution_enabled",
         "authorized_by",
         "approval_reference",
         "deployment_validation_reference",
@@ -167,13 +205,15 @@ def execution_authorized(contract_path, authorization_path, contract, key):
     }
     if not isinstance(authorization, dict) or set(authorization) != required:
         return False
-    if authorization.get("schema_version") != "1.0":
+    if authorization.get("schema_version") != "1.0" or authorization.get("execution_enabled") is not True:
         return False
     if authorization.get("project_id") != contract.get("project_id"):
         return False
     if authorization.get("project_code") != contract.get("project_code"):
         return False
     if authorization.get("task_contract_sha256") != contract_digest:
+        return False
+    if authorization.get("runtime_package_sha256") != package_digest or package_digest is None:
         return False
     for field, limit in (
         ("authorized_by", 120),
@@ -201,6 +241,43 @@ import os
 from pathlib import Path
 
 
+def _key_from_environment_or_dotenv():
+    key = os.environ.get("CLIENT_EXECUTION_AUTHORIZATION_KEY", "")
+    if key:
+        return key
+    env_path = Path(".env")
+    if env_path.is_file():
+        for line in env_path.read_text(encoding="utf-8").splitlines():
+            if line.strip().startswith("CLIENT_EXECUTION_AUTHORIZATION_KEY="):
+                return line.split("=", 1)[1].strip().strip('"').strip("'")
+    return ""
+
+
+def _package_digest(root, entries):
+    hashed = []
+    expected = set()
+    for entry in entries:
+        filename = entry.get("filename")
+        if filename == "execution-authorization.json":
+            continue
+        if not isinstance(filename, str) or filename in ("", ".", "..", "manifest.json") or "/" in filename or "\\" in filename:
+            raise SystemExit("The package manifest contains an unsafe file entry.")
+        path = root / filename
+        if path.is_symlink() or not path.is_file() or filename in expected:
+            raise SystemExit("The package contains a missing, unsafe, or duplicate file.")
+        data = path.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        if len(data) != entry.get("size_bytes") or digest != entry.get("sha256"):
+            raise SystemExit("The package must pass its existing integrity manifest before authorization.")
+        expected.add(filename)
+        hashed.append({"filename": filename, "sha256": digest})
+    actual = {item.name for item in root.iterdir() if item.name not in ("manifest.json", "execution-authorization.json")}
+    if actual != expected:
+        raise SystemExit("The package contains unlisted or missing files.")
+    canonical = json.dumps(sorted(hashed, key=lambda item: item["filename"]), sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
 def main():
     parser = argparse.ArgumentParser(description="Authorize a client runtime after client approval and deployment validation.")
     parser.add_argument("--approved-by", required=True)
@@ -208,11 +285,12 @@ def main():
     parser.add_argument("--deployment-validation-reference", required=True)
     args = parser.parse_args()
 
-    key = os.environ.get("CLIENT_EXECUTION_AUTHORIZATION_KEY", "")
+    key = _key_from_environment_or_dotenv()
     if len(key) < 32 or key.lower().startswith("replace-with"):
         raise SystemExit("CLIENT_EXECUTION_AUTHORIZATION_KEY must be a real random secret of at least 32 characters, not the example placeholder.")
-    contract_path = Path("task-contract.json")
-    manifest_path = Path("manifest.json")
+    root = Path(".")
+    contract_path = root / "task-contract.json"
+    manifest_path = root / "manifest.json"
     if not contract_path.is_file() or not manifest_path.is_file():
         raise SystemExit("task-contract.json and manifest.json are required.")
     contract = json.loads(contract_path.read_text(encoding="utf-8"))
@@ -232,11 +310,25 @@ def main():
     contract["execution_enabled"] = True
     contract_bytes = (json.dumps(contract, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
     contract_path.write_bytes(contract_bytes)
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    entries = {item["filename"]: item for item in manifest.get("files", [])}
+    contract_entries = []
+    for filename, path in (("task-contract.json", contract_path),):
+        data = path.read_bytes()
+        entries[filename] = {
+            "filename": filename,
+            "size_bytes": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+    package_digest = _package_digest(root, list(entries.values()))
     payload = {
         "schema_version": "1.0",
         "project_id": contract["project_id"],
         "project_code": contract["project_code"],
         "task_contract_sha256": hashlib.sha256(contract_bytes).hexdigest(),
+        "runtime_package_sha256": package_digest,
+        "execution_enabled": True,
         "authorized_by": args.approved_by.strip(),
         "approval_reference": args.approval_reference.strip(),
         "deployment_validation_reference": args.deployment_validation_reference.strip(),
@@ -245,28 +337,25 @@ def main():
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     authorization = dict(payload)
     authorization["signature"] = hmac.new(key.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
-    authorization_path = Path("execution-authorization.json")
+    authorization_path = root / "execution-authorization.json"
     authorization_path.write_text(
         json.dumps(authorization, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
 
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    entries = {item["filename"]: item for item in manifest.get("files", [])}
-    for path in (contract_path, authorization_path):
-        data = path.read_bytes()
-        entries[path.name] = {
-            "filename": path.name,
-            "size_bytes": len(data),
-            "sha256": hashlib.sha256(data).hexdigest(),
-        }
+    auth_data = authorization_path.read_bytes()
+    entries["execution-authorization.json"] = {
+        "filename": "execution-authorization.json",
+        "size_bytes": len(auth_data),
+        "sha256": hashlib.sha256(auth_data).hexdigest(),
+    }
     manifest["files"] = sorted(entries.values(), key=lambda item: item["filename"])
     manifest["task_contract_execution_enabled"] = True
     manifest_path.write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
-    print("Client execution authorization recorded. Keep the authorization key secret.")
+    print("Client execution authorization recorded. Rebuild/restart the client runtime to apply it. Keep the authorization key secret.")
 
 
 if __name__ == "__main__":
