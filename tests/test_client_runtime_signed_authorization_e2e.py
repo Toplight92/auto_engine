@@ -11,7 +11,11 @@ from http.server import ThreadingHTTPServer
 from urllib.request import Request, urlopen
 
 from app.core.client_runtime import build_client_runtime_manifest
-from app.core.client_runtime_package import build_client_runtime_package
+from app.core.client_runtime_package import (
+    build_client_runtime_package,
+    write_client_runtime_package,
+)
+from app.memory.project_memory import ProjectMemory
 from app.core.client_task_contract import compile_client_task_contract
 
 
@@ -19,7 +23,6 @@ class ClientRuntimeSignedAuthorizationE2ETests(unittest.TestCase):
     def test_signed_authorization_api_worker_and_restart_work_as_one_client_runtime(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "runtime"
-            root.mkdir()
             database = Path(temporary) / "client.sqlite3"
             token = "client-api-token-with-at-least-thirty-two-random-characters"
             key = "client-controlled-execution-key-0123456789abcdef"
@@ -46,13 +49,11 @@ class ClientRuntimeSignedAuthorizationE2ETests(unittest.TestCase):
                 required_capabilities=["workflow_engine"],
             )
             package = build_client_runtime_package(manifest, task_contract=contract)
-            for filename, source in package["files"].items():
-                (root / filename).write_text(source, encoding="utf-8")
-            package_manifest = {
-                name: value for name, value in package.items() if name != "files"
-            }
-            (root / "manifest.json").write_text(
-                json.dumps(package_manifest, sort_keys=True), encoding="utf-8"
+            memory = ProjectMemory(base_dir=Path(temporary) / "store")
+            write_client_runtime_package(
+                package,
+                root,
+                write_coordinator=memory.write_coordinator,
             )
 
             validation = {
