@@ -50,8 +50,12 @@ class ClientRuntimeExecutionAuthorizationTests(unittest.TestCase):
                 write_coordinator=memory.write_coordinator,
             )
             key = "client-controlled-execution-key-0123456789abcdef"
+            (destination / ".env").write_text(
+                "CLIENT_EXECUTION_AUTHORIZATION_KEY=" + key + "\n",
+                encoding="utf-8",
+            )
             env = dict(os.environ)
-            env["CLIENT_EXECUTION_AUTHORIZATION_KEY"] = key
+            env.pop("CLIENT_EXECUTION_AUTHORIZATION_KEY", None)
             result = subprocess.run(
                 [
                     sys.executable,
@@ -73,6 +77,7 @@ class ClientRuntimeExecutionAuthorizationTests(unittest.TestCase):
             verification = verify_client_runtime_package(destination)
             self.assertEqual(verification["status"], "verified")
             self.assertTrue(verification["execution_authorization_present"])
+            self.assertNotIn(".env", [item["filename"] for item in json.loads((destination / "manifest.json").read_text(encoding="utf-8"))["files"]])
 
             contract_path = destination / "task-contract.json"
             contract = json.loads(contract_path.read_text(encoding="utf-8"))
@@ -124,8 +129,12 @@ class ClientRuntimeExecutionAuthorizationTests(unittest.TestCase):
                 write_coordinator=memory.write_coordinator,
             )
             key = "client-controlled-execution-key-0123456789abcdef"
+            (destination / ".env").write_text(
+                "CLIENT_EXECUTION_AUTHORIZATION_KEY=" + key + "\n",
+                encoding="utf-8",
+            )
             env = dict(os.environ)
-            env["CLIENT_EXECUTION_AUTHORIZATION_KEY"] = key
+            env.pop("CLIENT_EXECUTION_AUTHORIZATION_KEY", None)
             subprocess.run(
                 [
                     sys.executable,
