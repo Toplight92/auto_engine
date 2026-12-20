@@ -188,9 +188,14 @@ def execution_authorized(contract_path, authorization_path, contract, key):
     if not isinstance(contract, dict) or contract.get("execution_enabled") is not True:
         return False
     try:
-        authorization = json.loads(Path(authorization_path).read_text(encoding="utf-8"))
-        contract_digest = hashlib.sha256(Path(contract_path).read_bytes()).hexdigest()
-        manifest = json.loads((Path(contract_path).parent / "manifest.json").read_text(encoding="utf-8"))
+        contract_file = Path(contract_path)
+        authorization_file = Path(authorization_path)
+        manifest_file = contract_file.parent / "manifest.json"
+        if contract_file.is_symlink() or authorization_file.is_symlink() or manifest_file.is_symlink():
+            return False
+        authorization = json.loads(authorization_file.read_text(encoding="utf-8"))
+        contract_digest = hashlib.sha256(contract_file.read_bytes()).hexdigest()
+        manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
         if (
             manifest.get("package_status") != "generated_scaffold"
             or manifest.get("project_id") != contract.get("project_id")
@@ -305,8 +310,13 @@ def main():
     root = Path(".")
     contract_path = root / "task-contract.json"
     manifest_path = root / "manifest.json"
-    if not contract_path.is_file() or not manifest_path.is_file():
-        raise SystemExit("task-contract.json and manifest.json are required.")
+    if (
+        not contract_path.is_file()
+        or not manifest_path.is_file()
+        or contract_path.is_symlink()
+        or manifest_path.is_symlink()
+    ):
+        raise SystemExit("task-contract.json and manifest.json must be regular files.")
     contract = json.loads(contract_path.read_text(encoding="utf-8"))
     if (
         contract.get("workflow_approved") is not True
