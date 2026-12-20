@@ -72,6 +72,29 @@ class RequirementsAgent:
                 if question not in assessment.questions_for_client:
                     assessment.questions_for_client.append(question)
 
+        provider_backed_categories = {
+            "ui_ux_design", "figma_automation", "interior_design",
+            "coohom_automation", "3d_visualization", "cad_design",
+            "graphic_design", "digital_marketing", "web_design",
+        }
+        if provider_backed_categories.intersection(categories):
+            requirement_label = "provider_account_owner"
+            if provider_account_owner in {"engine_owner", "client"}:
+                assessment.known_requirements.append(
+                    f"Provider account owner selected: {provider_account_owner}."
+                )
+                if requirement_label in assessment.missing_information:
+                    assessment.missing_information.remove(requirement_label)
+            else:
+                if requirement_label not in assessment.missing_information:
+                    assessment.missing_information.append(requirement_label)
+                question = (
+                    "Which account should be used for the required external provider work: "
+                    "the Auto Engine owner's account, or the client's own account?"
+                )
+                if question not in assessment.questions_for_client:
+                    assessment.questions_for_client.append(question)
+
         assessment.requires_human_input = bool(
             assessment.missing_information
         )
