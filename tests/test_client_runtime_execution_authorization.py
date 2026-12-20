@@ -137,6 +137,20 @@ class ClientRuntimeExecutionAuthorizationTests(unittest.TestCase):
                 )
             )
 
+            validation_path = destination / "deployment-validation.json"
+            validation_path.write_text(
+                validation_path.read_text(encoding="utf-8") + " ",
+                encoding="utf-8",
+            )
+            self.assertFalse(
+                authorize(
+                    contract_path,
+                    destination / "execution-authorization.json",
+                    contract,
+                    key,
+                )
+            )
+
             contract["project_code"] = "AE-2026-999999"
             self.assertFalse(
                 authorize(
