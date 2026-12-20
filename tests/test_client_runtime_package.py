@@ -107,4 +107,63 @@ class PackageTests(unittest.TestCase):
     rows=d.execute("SELECT status,attempt_count FROM jobs ORDER BY id").fetchall()
    self.assertEqual(rows,[("queued",0),("queued",0)])
 
+ def test_generated_job_status_api_authentication_and_results(self):
+  package=build_client_runtime_package(self.make())
+  with tempfile.TemporaryDirectory() as root:
+   root=Path(root)
+   app_path=root/"app.py"
+   app_path.write_text(package["files"]["app.py"])
+   db_path=str(root/"client.sqlite3")
+   previous_token=os.environ.get("CLIENT_API_TOKEN")
+   previous_db=os.environ.get("CLIENT_DATABASE_PATH")
+   os.environ["CLIENT_API_TOKEN"]="test-client-runtime-token"
+   os.environ["CLIENT_DATABASE_PATH"]=db_path
+   try:
+    spec=importlib.util.spec_from_file_location("generated_client_api_status",app_path)
+    module=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    with sqlite3.connect(db_path) as d:
+     d.execute(
+      "INSERT INTO jobs(task,payload,status,attempt_count,result_json) VALUES (?,?,?,?,?)",
+      ("count_records",'{"records":[1,2]}',"completed",1,'{"count":2}')
+     )
+    from http.server import ThreadingHTTPServer
+    from threading import Thread
+    server=ThreadingHTTPServer(("127.0.0.1",0),module.API)
+    thread=Thread(target=server.serve_forever,daemon=True)
+    thread.start()
+    base=f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+     import urllib.error
+     import urllib.request
+     request=urllib.request.Request(base+"/jobs/1")
+     with self.assertRaises(urllib.error.HTTPError) as unauthorized:
+      urllib.request.urlopen(request,timeout=3)
+     self.assertEqual(unauthorized.exception.code,401)
+     authorized=urllib.request.Request(
+      base+"/jobs/1",headers={"Authorization":"Bearer test-client-runtime-token"}
+     )
+     with urllib.request.urlopen(authorized,timeout=3) as response:
+      self.assertEqual(response.status,200)
+      body=json.loads(response.read().decode())
+     self.assertEqual(body,{
+      "job_id":1,"task_name":"count_records","status":"completed",
+      "attempt_count":1,"result":{"count":2},"error":None
+     })
+     missing=urllib.request.Request(
+      base+"/jobs/999",headers={"Authorization":"Bearer test-client-runtime-token"}
+     )
+     with self.assertRaises(urllib.error.HTTPError) as not_found:
+      urllib.request.urlopen(missing,timeout=3)
+     self.assertEqual(not_found.exception.code,404)
+    finally:
+     server.shutdown()
+     thread.join(timeout=3)
+     server.server_close()
+   finally:
+    if previous_token is None: os.environ.pop("CLIENT_API_TOKEN",None)
+    else: os.environ["CLIENT_API_TOKEN"]=previous_token
+    if previous_db is None: os.environ.pop("CLIENT_DATABASE_PATH",None)
+    else: os.environ["CLIENT_DATABASE_PATH"]=previous_db
+
 if __name__=="__main__": unittest.main()
