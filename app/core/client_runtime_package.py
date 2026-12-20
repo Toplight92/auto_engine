@@ -237,6 +237,10 @@ if __name__=="__main__": dbopen().close(); ThreadingHTTPServer(("0.0.0.0",8080),
 '''
     worker = r'''import json, os, sqlite3, time
 from tasks import handle
+try:
+ from workflow_runner import execute_workflow
+except ImportError:
+ execute_workflow=None
 DB=os.environ.get("CLIENT_DATABASE_PATH","/data/client.sqlite3")
 CONTRACT=os.path.join(os.path.dirname(__file__),"task-contract.json")
 CONTRACT_REQUIRED=False
@@ -274,7 +278,13 @@ def run_once():
  except Exception:
   d.rollback(); d.close(); raise
  try:
-  result=handle(task,json.loads(payload))
+  task_payload=json.loads(payload)
+  if task=="__workflow__":
+   if execute_workflow is None: raise ValueError("This runtime package has no approved workflow contract.")
+   with open(CONTRACT,encoding="utf-8") as contract_file: contract=json.load(contract_file)
+   result=execute_workflow(contract,task_payload.get("step_payloads"),task_payload.get("approvals",{}))
+  else:
+   result=handle(task,task_payload)
   result_json=json.dumps(result,ensure_ascii=False,separators=(",",":"),allow_nan=False)
   status="completed"; error_message=None
  except Exception as exc:
@@ -290,6 +300,113 @@ def run():
  while True:
   if not run_once(): time.sleep(2)
 if __name__=="__main__": run()
+'''
+    workflow_runner = r'''"""Execute a complete approved client workflow in dependency order."""
+from tasks import handle
+
+
+class WorkflowExecutionError(RuntimeError):
+    def __init__(self, step_id, message):
+        self.step_id = step_id
+        super().__init__(f"Workflow step {step_id} failed: {message}")
+
+
+def _matches(value, schema):
+    if not isinstance(schema, dict):
+        return False
+    kind = schema.get("type")
+    if kind == "object":
+        if not isinstance(value, dict):
+            return False
+        if any(key not in value for key in schema.get("required", [])):
+            return False
+        properties = schema.get("properties", {})
+        extra = schema.get("additionalProperties", True)
+        if extra is False and any(key not in properties for key in value):
+            return False
+        for key, item in value.items():
+            if key in properties and not _matches(item, properties[key]):
+                return False
+            if key not in properties and isinstance(extra, dict) and not _matches(item, extra):
+                return False
+        return True
+    if kind == "array":
+        if not isinstance(value, list):
+            return False
+        item_schema = schema.get("items")
+        return item_schema is None or all(_matches(item, item_schema) for item in value)
+    if kind == "string":
+        return isinstance(value, str) and len(value) >= schema.get("minLength", 0)
+    return True
+
+
+def execute_workflow(contract, step_payloads, approvals=None):
+    """Execute only the exact steps in a ready, separately enabled contract."""
+    if not isinstance(contract, dict) or contract.get("schema_version") != "1.0":
+        raise ValueError("A supported client task contract is required.")
+    if contract.get("workflow_approved") is not True or contract.get("contract_status") != "ready":
+        raise PermissionError("The client workflow contract is not approved and ready.")
+    if contract.get("unmapped_workflow_steps") != []:
+        raise ValueError("The client workflow contract still contains unmapped steps.")
+    if contract.get("execution_enabled") is not True:
+        raise PermissionError("Client workflow execution is disabled pending separate authorization.")
+
+    definitions = contract.get("task_definitions")
+    if not isinstance(definitions, list) or not definitions:
+        raise ValueError("The client workflow contract contains no task definitions.")
+    if not isinstance(step_payloads, dict):
+        raise ValueError("Workflow step_payloads must be an object.")
+    if approvals is None:
+        approvals = {}
+    elif not isinstance(approvals, dict):
+        raise ValueError("Workflow approvals must be an object.")
+
+    step_ids = []
+    required_approvals = set()
+    for definition in definitions:
+        if not isinstance(definition, dict):
+            raise ValueError("The client workflow contract contains an invalid step.")
+        step_id = definition.get("step_id")
+        if not isinstance(step_id, str) or not step_id or step_id in step_ids:
+            raise ValueError("The client workflow contract contains a missing or duplicate step id.")
+        dependencies = definition.get("depends_on", [])
+        if not isinstance(dependencies, list) or any(item not in step_ids for item in dependencies):
+            raise ValueError(f"Workflow step {step_id} has an invalid dependency order.")
+        if definition.get("requires_human_approval") is True:
+            required_approvals.add(step_id)
+        step_ids.append(step_id)
+
+    if set(step_payloads) != set(step_ids):
+        raise ValueError("Workflow payloads must be supplied for every declared step and no others.")
+    if set(approvals) - required_approvals:
+        raise ValueError("Workflow approvals contain an undeclared approval step.")
+    for step_id in required_approvals:
+        record = approvals.get(step_id)
+        if (
+            not isinstance(record, dict)
+            or not isinstance(record.get("approved_by"), str)
+            or not record["approved_by"].strip()
+            or not isinstance(record.get("approval_reference"), str)
+            or not record["approval_reference"].strip()
+        ):
+            raise PermissionError(f"Workflow step {step_id} requires recorded human approval.")
+
+    results = {}
+    for definition in definitions:
+        step_id = definition["step_id"]
+        task_name = definition.get("task_name")
+        dependencies = definition.get("depends_on", [])
+        if any(dependency not in results for dependency in dependencies):
+            raise ValueError(f"Workflow step {step_id} cannot run before its dependencies.")
+        payload = step_payloads[step_id]
+        if not _matches(payload, definition.get("payload_schema", {})):
+            raise ValueError(f"Workflow step {step_id} payload does not match its contract schema.")
+        try:
+            results[step_id] = handle(task_name, payload)
+        except Exception as exc:
+            raise WorkflowExecutionError(step_id, f"{type(exc).__name__}: {exc}") from exc
+
+    return {"workflow_status": "completed", "step_results": results}
 '''
     scheduler = r'''import os, sqlite3, time
 DB=os.environ.get("CLIENT_DATABASE_PATH","/data/client.sqlite3")
@@ -372,6 +489,7 @@ No hosting has been provisioned and no independent deployment test has run.
     if scheduled: files["scheduler.py"]=scheduler
     if validated_contract is not None:
       files["task-contract.json"] = json.dumps(validated_contract, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+      files["workflow_runner.py"] = workflow_runner
     return {"schema_version":"1.0","project_id":manifest.get("project_id"),
       "project_code":manifest.get("project_code"),"project_namespace":namespace,
       "package_status":"generated_scaffold","production_ready":False,
