@@ -57,6 +57,8 @@ class ClientRuntimeTaskContractTests(unittest.TestCase):
         self.assertIn("count_records", package["files"]["tasks.py"])
         self.assertIn("task-contract.json", package["files"]["worker.py"])
         self.assertIn("execution is disabled", package["files"]["worker.py"])
+        self.assertIn("CONTRACT_REQUIRED=True", package["files"]["worker.py"])
+        self.assertIn("EXECUTION_AUTHORIZED=False", package["files"]["worker.py"])
         self.assertFalse(package["production_ready"])
         self.assertFalse(package["task_contract_execution_enabled"])
 
