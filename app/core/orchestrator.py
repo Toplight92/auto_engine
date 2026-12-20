@@ -742,23 +742,6 @@ class Orchestrator:
                 )
 
             if "data_analysis" in classification.categories and request.data is None:
-                if service_execution_pending:
-                    project.agent_outputs["service_execution"] = {
-                        "status": "awaiting_external_execution",
-                        "route": "external_platform",
-                        "required_evidence": [
-                            "authorised platform/workspace reference",
-                            "client pre-execution approval reference",
-                            "actual execution reference",
-                            "verification reference",
-                            "client acceptance reference",
-                        ],
-                        "note": (
-                            "Specifications and handoff preparation are not proof "
-                            "that work was executed in the external platform."
-                        ),
-                    }
-
                 project.agent_outputs.update({
                     "classification": classification,
                     "capability_audit": capability_audit,
@@ -1317,6 +1300,23 @@ class Orchestrator:
                         item for item in delivery_package.outstanding_items
                         if "Export the actual client deliverables" not in item
                     ]
+
+                if service_execution_pending:
+                    project.agent_outputs["service_execution"] = {
+                        "status": "awaiting_external_execution",
+                        "route": "external_platform",
+                        "required_evidence": [
+                            "authorised platform/workspace reference",
+                            "client pre-execution approval reference",
+                            "actual execution reference",
+                            "verification reference",
+                            "client acceptance reference",
+                        ],
+                        "note": (
+                            "Specifications and handoff preparation are not proof "
+                            "that work was executed in the external platform."
+                        ),
+                    }
 
                 project.agent_outputs.update({
                     "classification": classification,
