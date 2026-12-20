@@ -183,6 +183,48 @@ def contract_rejection(step_id,task,payload):
     if contract.get("execution_enabled") is not True:
         return (403,"task_execution_disabled")
     return None
+def workflow_rejection(request_data):
+    if not CONTRACT_REQUIRED: return (403,"workflow_contract_required")
+    if not os.path.isfile(CONTRACT): return (503,"task_contract_missing")
+    try:
+        with open(CONTRACT,encoding="utf-8") as contract_file: contract=json.load(contract_file)
+    except Exception:
+        return (503,"task_contract_invalid")
+    if contract.get("workflow_approved") is not True or contract.get("contract_status")!="ready" or contract.get("unmapped_workflow_steps")!=[]:
+        return (403,"task_contract_not_ready")
+    if contract.get("execution_enabled") is not True:
+        return (403,"task_execution_disabled")
+    definitions=contract.get("task_definitions",[])
+    if not isinstance(definitions,list) or not definitions:
+        return (403,"task_contract_not_ready")
+    step_ids=[item.get("step_id") for item in definitions if isinstance(item,dict)]
+    if len(step_ids)!=len(definitions) or any(not isinstance(item,str) or not item for item in step_ids) or len(set(step_ids))!=len(step_ids):
+        return (503,"task_contract_invalid")
+    step_payloads=request_data.get("step_payloads")
+    if not isinstance(step_payloads,dict) or set(step_payloads)!=set(step_ids):
+        return (400,"invalid_workflow_payloads")
+    for definition in definitions:
+        step_id=definition["step_id"]
+        payload=step_payloads.get(step_id)
+        if not isinstance(payload,dict) or not schema_matches(payload,definition.get("payload_schema",{})):
+            return (400,"invalid_workflow_payload")
+    required_approvals={item["step_id"] for item in definitions if item.get("requires_human_approval") is True}
+    approvals=request_data.get("approvals",{})
+    if not isinstance(approvals,dict) or set(approvals)!=required_approvals:
+        return (400,"invalid_workflow_approvals")
+    for step_id in required_approvals:
+        record=approvals.get(step_id)
+        if (
+            not isinstance(record,dict)
+            or not isinstance(record.get("approved_by"),str)
+            or not record["approved_by"].strip()
+            or len(record["approved_by"].strip())>120
+            or not isinstance(record.get("approval_reference"),str)
+            or not record["approval_reference"].strip()
+            or len(record["approval_reference"].strip())>256
+        ):
+            return (400,"invalid_workflow_approval")
+    return None
 def dbopen():
     os.makedirs(os.path.dirname(DB),exist_ok=True)
     d=sqlite3.connect(DB,timeout=10)
@@ -213,11 +255,20 @@ class API(BaseHTTPRequestHandler):
         self.reply(200,{"job_id":jid,"task_name":task,"status":status,"attempt_count":attempts,"result":json.loads(result) if result else None,"error":error})
     def do_POST(self):
         if not TOKEN or self.headers.get("Authorization")!="Bearer "+TOKEN: return self.reply(401,{"error":"unauthorized"})
-        if self.path not in ("/jobs","/schedules"): return self.reply(404,{"error":"not_found"})
+        if self.path not in ("/jobs","/schedules","/workflows"): return self.reply(404,{"error":"not_found"})
         try:
             n=int(self.headers.get("Content-Length","0"))
             if n<2 or n>65536: return self.reply(400,{"error":"invalid_size"})
-            x=json.loads(self.rfile.read(n)); task=x.get("task_name"); payload=x.get("payload",{}); step_id=x.get("step_id")
+            x=json.loads(self.rfile.read(n))
+            if self.path=="/workflows":
+                rejection=workflow_rejection(x)
+                if rejection is not None: return self.reply(rejection[0],{"error":rejection[1]})
+                workflow_payload={"step_payloads":x["step_payloads"],"approvals":x.get("approvals",{})}
+                d=dbopen()
+                c=d.execute("INSERT INTO jobs(task,payload) VALUES (?,?)",("__workflow__",json.dumps(workflow_payload)))
+                d.commit(); d.close()
+                return self.reply(202,{"job_id":c.lastrowid,"status":"queued","workflow":True})
+            task=x.get("task_name"); payload=x.get("payload",{}); step_id=x.get("step_id")
             if not isinstance(task,str) or not task.strip() or len(task)>120 or not isinstance(payload,dict): return self.reply(400,{"error":"invalid_fields"})
             rejection=contract_rejection(step_id,task,payload)
             if rejection is not None: return self.reply(rejection[0],{"error":rejection[1]})
