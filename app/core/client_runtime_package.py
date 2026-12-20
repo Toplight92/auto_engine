@@ -16,6 +16,7 @@ from app.core.client_runtime_lifecycle_controls import apply_client_runtime_life
 from app.core.client_runtime_integrations import apply_client_runtime_integrations
 from app.core.client_runtime_twilio import apply_client_runtime_twilio
 from app.core.client_runtime_postgres import apply_client_runtime_postgres
+from app.core.client_runtime_email import apply_client_runtime_email
 
 
 def _validate_task_contract(manifest: dict[str, Any], contract: Any) -> dict[str, Any]:
@@ -70,6 +71,11 @@ def _validate_task_contract(manifest: dict[str, Any], contract: Any) -> dict[str
             if isinstance(item, str)
         }.intersection({"postgres", "postgresql"}):
             raise ValueError("PostgreSQL task requires an explicit PostgreSQL integration in the runtime manifest.")
+        if task_name == "email_message" and "email" not in {
+            item.strip().casefold() for item in manifest.get("integrations", [])
+            if isinstance(item, str)
+        }:
+            raise ValueError("Email task requires an explicit email integration in the runtime manifest.")
         if definition.get("payload_schema") != RUNTIME_TASK_SCHEMAS[task_name]:
             raise ValueError("Client task payload schema does not match the trusted runtime schema.")
         if not isinstance(dependencies, list) or any(
@@ -78,6 +84,8 @@ def _validate_task_contract(manifest: dict[str, Any], contract: Any) -> dict[str
             raise ValueError("Client task dependencies must refer only to earlier task definitions.")
         if not isinstance(definition.get("requires_human_approval", False), bool):
             raise ValueError("Client task approval flag must be boolean.")
+        if task_name in {"hubspot_crm", "twilio_messaging", "postgres_database", "email_message"} and definition.get("requires_human_approval") is not True:
+            raise ValueError("External provider integration tasks require explicit human approval.")
         on_error = definition.get("on_error", "Stop dependent actions and escalate.")
         if not isinstance(on_error, str):
             raise ValueError("Client task on_error guidance must be text.")
@@ -117,7 +125,7 @@ def build_client_runtime_package(
     tasks = r'''"""Small, explicit and safe built-in client task handlers."""
 from string import Formatter
 
-ALLOWED_TASKS = frozenset({"validate_required_fields", "count_records", "filter_records", "map_fields", "render_template", "hubspot_crm", "twilio_messaging", "postgres_database"})
+ALLOWED_TASKS = frozenset({"validate_required_fields", "count_records", "filter_records", "map_fields", "render_template", "hubspot_crm", "twilio_messaging", "postgres_database", "email_message"})
 
 def handle(task_name, payload):
     if task_name not in ALLOWED_TASKS:
@@ -176,6 +184,12 @@ def handle(task_name, payload):
         except ImportError as exc:
             raise ValueError("PostgreSQL integration is not included in this client runtime.") from exc
         return execute_postgres_database(**payload)
+    if task_name == "email_message":
+        try:
+            from email_adapter import execute_client_email
+        except ImportError as exc:
+            raise ValueError("Email integration is not included in this client runtime.") from exc
+        return execute_client_email(**payload)
     raise ValueError(f"Unsupported client task: {task_name}")
 '''
     authorization = r'''"""Verify client-controlled signed execution authorization."""
@@ -1506,6 +1520,7 @@ successful scaffold check is not a production-readiness certification.
     apply_client_runtime_integrations(files, manifest.get("integrations", []))
     apply_client_runtime_twilio(files, manifest.get("integrations", []))
     apply_client_runtime_postgres(files, manifest.get("integrations", []))
+    apply_client_runtime_email(files, manifest.get("integrations", []))
     return {"schema_version":"1.0","project_id":manifest.get("project_id"),
       "project_code":manifest.get("project_code"),"project_namespace":namespace,
       "package_status":"generated_scaffold","production_ready":False,

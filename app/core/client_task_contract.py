@@ -94,6 +94,17 @@ RUNTIME_TASK_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "additionalProperties": False,
     },
+    "email_message": {
+        "type": "object",
+        "required": ["operation"],
+        "properties": {
+            "operation": {"type": "string", "minLength": 1},
+            "recipient": {"type": "string", "minLength": 1},
+            "subject": {"type": "string"},
+            "body": {"type": "string"},
+        },
+        "additionalProperties": False,
+    },
 }
 
 
