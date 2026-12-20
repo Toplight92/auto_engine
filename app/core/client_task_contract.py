@@ -79,6 +79,21 @@ RUNTIME_TASK_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "additionalProperties": False,
     },
+    "postgres_database": {
+        "type": "object",
+        "required": ["operation"],
+        "properties": {
+            "operation": {"type": "string", "minLength": 1},
+            "table": {"type": "string", "minLength": 1},
+            "columns": {"type": "array", "items": {"type": "string"}},
+            "filters": {"type": "object"},
+            "limit": {"type": "integer"},
+            "values": {"type": "object"},
+            "record_id": {},
+            "id_column": {"type": "string", "minLength": 1},
+        },
+        "additionalProperties": False,
+    },
 }
 
 
