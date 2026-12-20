@@ -130,7 +130,7 @@ def handle(task_name, payload):
         return {"records": [row for row in records if isinstance(row, dict) and row.get(field) == payload.get("equals")]}
     if task_name == "map_fields":
         record, mapping = payload.get("record"), payload.get("mapping")
-        if not isinstance(record, dict) or not isinstance(mapping, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in mapping.items()):
+        if not isinstance(record, dict) or not isinstance(mapping, dict) or not mapping or not all(isinstance(k, str) and isinstance(v, str) for k, v in mapping.items()):
             raise ValueError("Expected record object and string-to-string mapping.")
         return {"record": {target: record[source] for source, target in mapping.items() if source in record}}
     if task_name == "render_template":
