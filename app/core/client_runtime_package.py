@@ -883,7 +883,7 @@ def main():
             cwd=root, capture_output=True, text=True, timeout=30,
         )
         services = set(running.stdout.splitlines()) if running.returncode == 0 else set()
-         required = set(manifest.get("required_services", ["api", "worker"]))
+        required = set(manifest.get("required_services", ["api", "worker"]))
         missing = sorted(required - services)
         checks.append(_check("runtime_services", running.returncode == 0 and not missing, "Missing services: " + ", ".join(missing) if missing else "Required client services are running."))
     except Exception as exc:
