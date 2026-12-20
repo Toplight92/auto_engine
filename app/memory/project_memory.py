@@ -112,6 +112,8 @@ class ProjectMemory:
             "marketing_handoff_completed",
             "design_handoff_completed",
             "interior_handoff_completed",
+            "awaiting_service_execution",
+            "service_completed",
             "handed_over",
             "independence_verified",
         }
