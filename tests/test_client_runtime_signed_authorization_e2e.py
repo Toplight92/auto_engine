@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from http.server import ThreadingHTTPServer
 from urllib.request import Request, urlopen
 
@@ -229,6 +230,89 @@ class ClientRuntimeSignedAuthorizationE2ETests(unittest.TestCase):
                 )
                 self.assertEqual(status, 200)
                 self.assertEqual(persisted, completed)
+
+                workflow_input = Path(temporary) / "independent-workflow-input.json"
+                workflow_input.write_text(
+                    json.dumps({
+                        "step_payloads": {
+                            "count-records": {"records": ["alpha", "beta", "gamma"]}
+                        },
+                        "approvals": {},
+                    }),
+                    encoding="utf-8",
+                )
+                evidence_path = Path(temporary) / "independent-operation-evidence.json"
+                operation_spec = importlib.util.spec_from_file_location(
+                    "generated_independent_operation_validator",
+                    root / "verify_independent_operation.py",
+                )
+                operation = importlib.util.module_from_spec(operation_spec)
+                operation_spec.loader.exec_module(operation)
+
+                worker_holder = [restarted_worker]
+                worker_stop = threading.Event()
+
+                def process_client_jobs():
+                    while not worker_stop.is_set():
+                        worker_holder[0].run_once()
+                        worker_stop.wait(0.05)
+
+                worker_thread = threading.Thread(
+                    target=process_client_jobs, daemon=True
+                )
+                worker_thread.start()
+
+                def restart_client_services(command, **kwargs):
+                    nonlocal server
+                    self.assertEqual(command, ["docker", "compose", "restart"])
+                    old_server = server
+                    host, port = old_server.server_address
+                    old_server.shutdown()
+                    old_server.server_close()
+                    server = ThreadingHTTPServer((host, port), api.API)
+                    threading.Thread(
+                        target=server.serve_forever, daemon=True
+                    ).start()
+                    for name in module_names:
+                        sys.modules.pop(name, None)
+                    worker_holder[0] = load_worker()
+                    worker_holder[0].initialize()
+                    return subprocess.CompletedProcess(command, 0, "restarted", "")
+
+                try:
+                    with patch.object(sys, "argv", [
+                        "verify_independent_operation.py",
+                        "--base-url", base_url,
+                        "--confirm-auto-engine-disconnected",
+                        "--restart-services",
+                        "--workflow-input", str(workflow_input),
+                        "--timeout-seconds", "5",
+                        "--evidence", str(evidence_path),
+                    ]), patch.object(
+                        operation.subprocess,
+                        "run",
+                        side_effect=restart_client_services,
+                    ):
+                        with self.assertRaises(SystemExit) as verified:
+                            operation.main()
+                    self.assertEqual(verified.exception.code, 0)
+                finally:
+                    worker_stop.set()
+                    worker_thread.join(timeout=2)
+
+                independence = json.loads(
+                    evidence_path.read_text(encoding="utf-8")
+                )
+                self.assertEqual(
+                    independence["status"], "INDEPENDENT_OPERATION_VERIFIED"
+                )
+                self.assertTrue(independence["verified"])
+                self.assertEqual(
+                    independence["project_code"], "AE-2026-000798"
+                )
+                self.assertTrue(all(
+                    check["passed"] for check in independence["checks"]
+                ))
             finally:
                 if server is not None:
                     server.shutdown()
