@@ -743,7 +743,8 @@ class OrchestratorPipelineTests(unittest.TestCase):
 
         result = orchestrator.run_engineering_pipeline(request)
 
-        self.assertTrue(result.success)
+        self.assertFalse(result.success)
+        self.assertIn("external-platform execution", result.message)
         self.assertEqual(result.stage, "delivery")
         self.assertIsNotNone(result.project_id)
 
@@ -772,7 +773,11 @@ class OrchestratorPipelineTests(unittest.TestCase):
         self.assertEqual(project.current_stage, "delivery")
         self.assertEqual(
             project.status,
-            "marketing_handoff_completed",
+            "awaiting_service_execution",
+        )
+        self.assertEqual(
+            project.agent_outputs["service_execution"]["status"],
+            "awaiting_external_execution",
         )
         self.assertIn("classification", project.agent_outputs)
         self.assertTrue(project.architecture)
@@ -801,7 +806,8 @@ class OrchestratorPipelineTests(unittest.TestCase):
 
         result = orchestrator.run_engineering_pipeline(request)
 
-        self.assertTrue(result.success)
+        self.assertFalse(result.success)
+        self.assertIn("external-platform execution", result.message)
         self.assertEqual(result.stage, "delivery")
         self.assertIsNotNone(result.project_id)
 
@@ -830,7 +836,11 @@ class OrchestratorPipelineTests(unittest.TestCase):
         self.assertEqual(project.current_stage, "delivery")
         self.assertEqual(
             project.status,
-            "interior_handoff_completed",
+            "awaiting_service_execution",
+        )
+        self.assertEqual(
+            project.agent_outputs["service_execution"]["status"],
+            "awaiting_external_execution",
         )
 
         self.assertIn("classification", project.agent_outputs)

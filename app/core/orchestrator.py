@@ -51,6 +51,10 @@ from app.core.client_artifact_export import (
     build_client_artifact_package,
     write_client_artifact_package,
 )
+from app.core.service_execution import (
+    ClientDeliveryPreferences,
+    ServiceExecutionEvidence,
+)
 from app.client.copilot import ClientCopilot
 from app.upgrade.capability_audit import CapabilityAuditor
 from app.upgrade.coordinator import UpgradeCoordinator
@@ -578,6 +582,7 @@ class Orchestrator:
         if not initialized.success:
             return initialized
 
+        service_execution_pending = False
         try:
             if not is_resuming:
                 request = self.intake_agent.process(
@@ -1149,15 +1154,19 @@ class Orchestrator:
             deployment_result = None
             deployment_audit = None
 
+            service_execution_pending = False
             if "ui_ux_design" in classification.categories:
                 self.lifecycle.mark_ready_for_final_review(project)
-                self.lifecycle.mark_design_handoff_completed(project)
+                self.lifecycle.mark_awaiting_service_execution(project)
+                service_execution_pending = True
             elif "digital_marketing" in classification.categories:
                 self.lifecycle.mark_ready_for_final_review(project)
-                self.lifecycle.mark_marketing_handoff_completed(project)
+                self.lifecycle.mark_awaiting_service_execution(project)
+                service_execution_pending = True
             elif "interior_design" in classification.categories:
                 self.lifecycle.mark_ready_for_final_review(project)
-                self.lifecycle.mark_interior_handoff_completed(project)
+                self.lifecycle.mark_awaiting_service_execution(project)
+                service_execution_pending = True
             else:
                 self.lifecycle.mark_ready_for_final_review(project)
 
@@ -1292,6 +1301,23 @@ class Orchestrator:
                         if "Export the actual client deliverables" not in item
                     ]
 
+                if service_execution_pending:
+                    project.agent_outputs["service_execution"] = {
+                        "status": "awaiting_external_execution",
+                        "route": "external_platform",
+                        "required_evidence": [
+                            "authorised platform/workspace reference",
+                            "client pre-execution approval reference",
+                            "actual execution reference",
+                            "verification reference",
+                            "client acceptance reference",
+                        ],
+                        "note": (
+                            "Specifications and handoff preparation are not proof "
+                            "that work was executed in the external platform."
+                        ),
+                    }
+
                 project.agent_outputs.update({
                     "classification": classification,
                     "capability_audit": capability_audit,
@@ -1306,6 +1332,7 @@ class Orchestrator:
                     "documentation": documentation,
                     "client_copilot": copilot_report,
                     "delivery": delivery_package,
+                    "service_execution": project.agent_outputs.get("service_execution"),
                     "client_runtime_manifest": client_runtime_manifest,
                     "client_runtime_package": client_runtime_package,
                     "client_artifact_export": client_artifact_export,
@@ -1355,10 +1382,16 @@ class Orchestrator:
                     and execution_validation.passed
                 )
 
+            if service_execution_pending:
+                execution_completed = False
+
             return PipelineResult(
                 success=execution_completed,
                 stage="delivery",
                 message=(
+                    "Specialist planning and QA preparation are complete, but actual external-platform execution and verification are still pending."
+                    if service_execution_pending
+                    else (
                     "Engineering preparation reached delivery, but workflow "
                     "execution remains pending or failed; production deployment "
                     "must remain blocked."
@@ -1369,7 +1402,7 @@ class Orchestrator:
                         if production_readiness is not None
                         and not production_readiness.ready
                         else "Engineering pipeline completed successfully."
-                    )
+                    ))
                 ),
                 project_id=project_id,
                 data={
@@ -1404,6 +1437,7 @@ class Orchestrator:
                     "client_copilot": copilot_report,
                     "delivery": delivery_package,
                     "client_artifact_export": project.agent_outputs.get("client_artifact_export"),
+                    "service_execution": project.agent_outputs.get("service_execution"),
                     "production_readiness": production_readiness,
                     "deployment_authorization": deployment_authorization,
                     "deployment_result": deployment_result,
@@ -1550,6 +1584,115 @@ class Orchestrator:
         if project is None:
             raise ValueError(f"Project not found: {project_id}")
         return self.client_handover_manager.hand_over(project, evidence)
+
+    def set_client_delivery_preferences(
+        self,
+        project_id: str,
+        preferences: ClientDeliveryPreferences,
+    ) -> Dict[str, Any]:
+        """Persist the client's selected delivery destinations for this project."""
+        if not isinstance(preferences, ClientDeliveryPreferences):
+            raise TypeError("preferences must be ClientDeliveryPreferences.")
+        record = preferences.to_record()
+        project = self.recover_project(project_id)
+        if project is None:
+            raise ValueError(f"Project not found: {project_id}")
+        project.agent_outputs["client_delivery_preferences"] = record
+        self.project_memory.record_event(
+            project.project_id,
+            event_type="client_delivery_preferences_recorded",
+            details={
+                "channels": [
+                    {
+                        "channel": item["channel"],
+                        "platform": item.get("platform", ""),
+                    }
+                    for item in record["channels"]
+                ]
+            },
+        )
+        self.project_memory.save_project(project)
+        return record
+
+    def record_service_execution(
+        self,
+        project_id: str,
+        evidence: ServiceExecutionEvidence,
+        *,
+        evidence_verifier,
+    ) -> Dict[str, Any]:
+        """Record service execution only after an independent evidence verifier accepts it."""
+        if not isinstance(evidence, ServiceExecutionEvidence):
+            raise TypeError("evidence must be ServiceExecutionEvidence.")
+        record = evidence.to_record()
+        if not callable(evidence_verifier):
+            raise TypeError("An independent evidence_verifier callback is required.")
+        if evidence_verifier(evidence) is not True:
+            raise PermissionError("External service execution evidence was not verified.")
+        project = self.recover_project(project_id)
+        if project is None:
+            raise ValueError(f"Project not found: {project_id}")
+
+        classification = project.agent_outputs.get("classification")
+        categories = (
+            classification.get("categories", [])
+            if isinstance(classification, dict)
+            else getattr(classification, "categories", [])
+        )
+
+        if not project.agent_outputs.get("client_delivery_preferences"):
+            raise RuntimeError(
+                "Record the client's delivery preferences before completing service work."
+            )
+        if project.status not in {
+            ProjectLifecycle.AWAITING_SERVICE_EXECUTION,
+            ProjectLifecycle.READY_FOR_FINAL_REVIEW,
+        }:
+            raise RuntimeError(
+                "Service execution can only be recorded for a project awaiting execution or final review."
+            )
+
+        if evidence.route == "external_platform":
+            if project.status != ProjectLifecycle.AWAITING_SERVICE_EXECUTION:
+                raise RuntimeError(
+                    "External-platform specialist work must be awaiting service execution."
+                )
+            completion_by_category = {
+                "ui_ux_design": self.lifecycle.mark_design_handoff_completed,
+                "digital_marketing": self.lifecycle.mark_marketing_handoff_completed,
+                "interior_design": self.lifecycle.mark_interior_handoff_completed,
+            }
+            completion = next(
+                (completion_by_category[item] for item in categories
+                 if item in completion_by_category),
+                None,
+            )
+            if completion is None:
+                raise RuntimeError(
+                    "This project is not classified for an external-platform specialist service."
+                )
+            completion(project)
+        else:
+            self.lifecycle.mark_service_completed(project)
+
+        record["status"] = "verified_execution_recorded"
+
+        project.agent_outputs["service_execution"] = record
+        project.agent_outputs["service_execution_recorded_at"] = datetime.now(
+            timezone.utc
+        ).isoformat()
+        self.project_memory.record_event(
+            project.project_id,
+            event_type="service_execution_evidence_recorded",
+            details={
+                "route": evidence.route,
+                "provider": evidence.provider,
+                "execution_reference": evidence.execution_reference,
+                "verification_reference": evidence.verification_reference,
+            },
+        )
+        self.project_memory.save_project(project)
+        return record
 
     def verify_client_independence(
         self,
