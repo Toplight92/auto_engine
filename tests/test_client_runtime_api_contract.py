@@ -119,6 +119,8 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
         self.previous_db = os.environ.get("CLIENT_DATABASE_PATH")
         self.previous_auth_key = os.environ.get("CLIENT_EXECUTION_AUTHORIZATION_KEY")
         self.previous_path = list(sys.path)
+        self.previous_dont_write_bytecode = sys.dont_write_bytecode
+        sys.dont_write_bytecode = True
         self.root_path = str(root_path)
         os.environ["CLIENT_API_TOKEN"] = "test-contract-api-token"
         os.environ["CLIENT_DATABASE_PATH"] = str(root_path / "client.sqlite3")
@@ -155,6 +157,7 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
         else:
             os.environ["CLIENT_EXECUTION_AUTHORIZATION_KEY"] = self.previous_auth_key
         sys.path[:] = self.previous_path
+        sys.dont_write_bytecode = self.previous_dont_write_bytecode
 
     def post(self, path, body):
         request = Request(
