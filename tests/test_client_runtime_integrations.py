@@ -92,7 +92,7 @@ class ClientRuntimeIntegrationAdapterTests(unittest.TestCase):
                 response.status = 200
                 response.read.return_value = b'{"results":[]}'
                 response.__enter__.return_value = response
-                with patch.object(module, "urlopen", return_value=response) as request:
+                with patch.object(module._OPENER, "open", return_value=response) as request:
                     result = module.execute_hubspot_crm(operation="test_connection")
                 self.assertTrue(result["success"])
                 self.assertEqual(result["status"], "verified")
