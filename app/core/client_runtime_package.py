@@ -9,6 +9,7 @@ from typing import Any
 
 from app.core.client_task_contract import PROJECT_CODE_PATTERN, RUNTIME_TASK_SCHEMAS
 from app.core.client_runtime_health import apply_client_runtime_health
+from app.core.client_runtime_resilience import apply_client_runtime_resilience
 
 
 def _validate_task_contract(manifest: dict[str, Any], contract: Any) -> dict[str, Any]:
@@ -1452,6 +1453,7 @@ successful scaffold check is not a production-readiness certification.
       files["authorization.py"] = authorization
       files["authorize_execution.py"] = authorize_execution
     apply_client_runtime_health(files)
+    apply_client_runtime_resilience(files)
     return {"schema_version":"1.0","project_id":manifest.get("project_id"),
       "project_code":manifest.get("project_code"),"project_namespace":namespace,
       "package_status":"generated_scaffold","production_ready":False,
