@@ -43,6 +43,11 @@ class ServiceExecutionEvidenceTests(unittest.TestCase):
         evidence = ServiceExecutionEvidence(
             route="external_platform",
             provider="Figma",
+            provider_operation="create_file",
+            provider_capability="ui_ux_design",
+            provider_account_owner="client",
+            provider_connection_id="figma-client-1",
+            provider_adapter_id="figma-adapter-v1",
             authorization_reference="client-auth-42",
             execution_reference="figma-file-123",
             verification_reference="review-approval-17",
