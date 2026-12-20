@@ -145,7 +145,7 @@ from pathlib import Path
 
 
 def execution_authorized(contract_path, authorization_path, contract, key):
-    if not isinstance(key, str) or len(key) < 32:
+    if not isinstance(key, str) or len(key) < 32 or key.lower().startswith("replace-with"):
         return False
     if not isinstance(contract, dict) or contract.get("execution_enabled") is not True:
         return False
@@ -209,8 +209,8 @@ def main():
     args = parser.parse_args()
 
     key = os.environ.get("CLIENT_EXECUTION_AUTHORIZATION_KEY", "")
-    if len(key) < 32:
-        raise SystemExit("CLIENT_EXECUTION_AUTHORIZATION_KEY must contain at least 32 random characters.")
+    if len(key) < 32 or key.lower().startswith("replace-with"):
+        raise SystemExit("CLIENT_EXECUTION_AUTHORIZATION_KEY must be a real random secret of at least 32 characters, not the example placeholder.")
     contract_path = Path("task-contract.json")
     manifest_path = Path("manifest.json")
     if not contract_path.is_file() or not manifest_path.is_file():
