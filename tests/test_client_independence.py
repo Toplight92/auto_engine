@@ -43,11 +43,12 @@ class ClientIndependenceTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.memory = ProjectMemory(base_dir=Path(self.temp.name))
-        self.project = Project(project_id="CLIENT-42", client_name="Example Client")
+        self.project = Project(project_id="CLIENT-42", client_name="Example Client", project_code="AE-2026-000042")
         evidence = ClientHandoverEvidence(
             artifact_export={
                 "status": "exported",
                 "project_id": "CLIENT-42",
+                "project_code": "AE-2026-000042",
                 "artifact_count": 1,
                 "manifest": "manifest.json",
             },
