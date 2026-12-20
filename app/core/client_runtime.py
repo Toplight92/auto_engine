@@ -29,6 +29,11 @@ def build_client_runtime_manifest(
 ) -> dict[str, Any]:
     """Describe an isolated, client-owned runtime without claiming deployment."""
     namespace = _safe_namespace(project_id)
+    if project_code is not None and (
+        not isinstance(project_code, str)
+        or not re.fullmatch(r"AE-[0-9]{4}-[0-9]{6}", project_code)
+    ):
+        raise ValueError("A valid permanent project_code is required.")
     capabilities = sorted({
         str(item).strip() for item in required_capabilities
         if isinstance(item, str) and item.strip()
