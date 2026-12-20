@@ -16,8 +16,13 @@ FOUNDATIONAL_TOOLS = [
     ToolDefinition(
         name="prompt_engineering",
         description="Create, optimize, evaluate, and manage AI prompts.",
-        category="ai",
-        capabilities=["prompt_engineering"],
+        category="automation",
+        capabilities=[
+            "prompt_engineering",
+            "prompt_design",
+            "prompt_optimization",
+            "prompt_evaluation",
+        ],
         protected=True,
     ),
     ToolDefinition(
