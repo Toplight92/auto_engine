@@ -444,26 +444,7 @@ def schema_matches(value,schema):
     return True
 def contract_rejection(step_id,task,payload):
     if not CONTRACT_REQUIRED: return None
-    if not os.path.isfile(CONTRACT): return (503,"task_contract_missing")
-    try:
-        with open(CONTRACT,encoding="utf-8") as contract_file: contract=json.load(contract_file)
-    except Exception:
-        return (503,"task_contract_invalid")
-    if contract.get("workflow_approved") is not True or contract.get("contract_status")!="ready":
-        return (403,"task_contract_not_ready")
-    definitions=contract.get("task_definitions",[])
-    definition=next((item for item in definitions if item.get("step_id")==step_id),None)
-    if definition is None or definition.get("task_name")!=task:
-        return (400,"task_not_in_contract")
-    if not schema_matches(payload,definition.get("payload_schema",{})):
-        return (400,"invalid_task_payload")
-    if definition.get("depends_on") or definition.get("requires_human_approval"):
-        return (409,"workflow_control_required")
-    if contract.get("execution_enabled") is not True:
-        return (403,"task_execution_disabled")
-    if not execution_authorized(CONTRACT,AUTHORIZATION,contract,EXECUTION_KEY):
-        return (403,"execution_authorization_missing")
-    return None
+    return (409,"workflow_submission_required")
 def workflow_rejection(request_data):
     if not CONTRACT_REQUIRED: return (403,"workflow_contract_required")
     if not os.path.isfile(CONTRACT): return (503,"task_contract_missing")
@@ -618,11 +599,15 @@ def run_once():
   d.rollback(); d.close(); raise
  try:
   task_payload=json.loads(payload)
-  if task=="__workflow__":
-   if execute_workflow is None: raise ValueError("This runtime package has no approved workflow contract.")
+  if CONTRACT_REQUIRED:
+   if task!="__workflow__": raise ValueError("Contract-enabled runtimes accept only complete workflow jobs.")
+   if execute_workflow is None: raise ValueError("This runtime package has no approved workflow runner.")
    with open(CONTRACT,encoding="utf-8") as contract_file: contract=json.load(contract_file)
+   if not execution_authorized(CONTRACT,AUTHORIZATION,contract,EXECUTION_KEY):
+    raise RuntimeError("Client execution authorization is no longer valid.")
    result=execute_workflow(contract,task_payload.get("step_payloads"),task_payload.get("approvals",{}))
   else:
+   if task=="__workflow__": raise ValueError("Workflow jobs require an approved client task contract.")
    result=handle(task,task_payload)
   result_json=json.dumps(result,ensure_ascii=False,separators=(",",":"),allow_nan=False)
   status="completed"; error_message=None
