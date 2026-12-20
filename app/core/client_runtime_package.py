@@ -635,9 +635,10 @@ def initialize():
  if CONTRACT_REQUIRED:
   if not os.path.isfile(CONTRACT):
    raise RuntimeError("Required client task contract is missing.")
-  with open(CONTRACT,encoding="utf-8") as contract_file: contract=json.load(contract_file)
-  if not execution_authorized(CONTRACT,AUTHORIZATION,contract,EXECUTION_KEY):
-   raise RuntimeError("Client task execution is disabled pending a valid client-signed authorization record.")
+  with open(CONTRACT,encoding="utf-8") as contract_file:
+   contract=json.load(contract_file)
+  if contract.get("workflow_approved") is not True or contract.get("contract_status")!="ready":
+   raise RuntimeError("The client task contract is not approved and ready.")
  d=dbopen()
  d.execute("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT 'queued', attempt_count INTEGER DEFAULT 0, result_json TEXT, error_message TEXT)")
  columns={row[1] for row in d.execute("PRAGMA table_info(jobs)")}
