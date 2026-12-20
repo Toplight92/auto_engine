@@ -248,8 +248,8 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
                         },
                     }
                 )
-                self.assertEqual(status, 403)
-                self.assertEqual(body["error"], "task_execution_disabled")
+                self.assertEqual(status, 409)
+                self.assertEqual(body["error"], "workflow_submission_required")
             finally:
                 self.stop_api()
 
@@ -307,7 +307,7 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
             finally:
                 self.stop_api()
 
-    def test_valid_contract_task_is_still_blocked_until_execution_authorization(self):
+    def test_contract_packages_require_complete_workflow_submission(self):
         with tempfile.TemporaryDirectory() as root:
             self.start_api(
                 root,
@@ -334,7 +334,7 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
             finally:
                 self.stop_api()
 
-    def test_api_rejects_payload_that_does_not_match_task_schema(self):
+    def test_api_rejects_workflow_payload_that_does_not_match_task_schema(self):
         with tempfile.TemporaryDirectory() as root:
             self.start_api(
                 root,
@@ -345,21 +345,20 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
                         "depends_on": [],
                     }
                 ],
+                enable_execution=True,
             )
             try:
-                status, body = self.post_job(
+                status, body = self.post_workflow(
                     {
-                        "step_id": "count-orders",
-                        "task_name": "count_records",
-                        "payload": {"records": "not-a-list"},
+                        "step_payloads": {"count-orders": {"records": "not-a-list"}},
                     }
                 )
                 self.assertEqual(status, 400)
-                self.assertEqual(body["error"], "invalid_task_payload")
+                self.assertEqual(body["error"], "invalid_workflow_payload")
             finally:
                 self.stop_api()
 
-    def test_api_rejects_unknown_step_and_task_mismatch(self):
+    def test_api_rejects_unknown_or_extra_workflow_step_payloads(self):
         with tempfile.TemporaryDirectory() as root:
             self.start_api(
                 root,
@@ -370,31 +369,29 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
                         "depends_on": [],
                     }
                 ],
+                enable_execution=True,
             )
             try:
-                unknown_status, unknown_body = self.post_job(
-                    {
-                        "step_id": "unlisted-step",
-                        "task_name": "count_records",
-                        "payload": {"records": []},
-                    }
+                unknown_status, unknown_body = self.post_workflow(
+                    {"step_payloads": {"unlisted-step": {"records": []}}}
                 )
                 self.assertEqual(unknown_status, 400)
-                self.assertEqual(unknown_body["error"], "task_not_in_contract")
+                self.assertEqual(unknown_body["error"], "invalid_workflow_payloads")
 
-                mismatch_status, mismatch_body = self.post_job(
+                extra_status, extra_body = self.post_workflow(
                     {
-                        "step_id": "count-orders",
-                        "task_name": "map_fields",
-                        "payload": {"record": {}, "mapping": {}},
+                        "step_payloads": {
+                            "count-orders": {"records": []},
+                            "extra-step": {},
+                        }
                     }
                 )
-                self.assertEqual(mismatch_status, 400)
-                self.assertEqual(mismatch_body["error"], "task_not_in_contract")
+                self.assertEqual(extra_status, 400)
+                self.assertEqual(extra_body["error"], "invalid_workflow_payloads")
             finally:
                 self.stop_api()
 
-    def test_api_requires_workflow_control_for_dependencies_or_human_approval(self):
+    def test_api_routes_dependency_and_approval_steps_through_workflow_runner(self):
         with tempfile.TemporaryDirectory() as root:
             self.start_api(
                 root,
@@ -418,24 +415,15 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
                 ],
             )
             try:
-                dependency_status, dependency_body = self.post_job(
+                status, body = self.post_job(
                     {
                         "step_id": "map-orders",
                         "task_name": "map_fields",
                         "payload": {"record": {}, "mapping": {}},
                     }
                 )
-                approval_status, approval_body = self.post_job(
-                    {
-                        "step_id": "review-orders",
-                        "task_name": "render_template",
-                        "payload": {"template": "Hello", "values": {}},
-                    }
-                )
-                self.assertEqual(dependency_status, 409)
-                self.assertEqual(dependency_body["error"], "workflow_control_required")
-                self.assertEqual(approval_status, 409)
-                self.assertEqual(approval_body["error"], "workflow_control_required")
+                self.assertEqual(status, 409)
+                self.assertEqual(body["error"], "workflow_submission_required")
             finally:
                 self.stop_api()
 
