@@ -4,6 +4,7 @@ import importlib.util
 import os
 import sys
 import sqlite3
+import json
 from pathlib import Path
 from app.core.client_runtime import build_client_runtime_manifest
 from app.core.client_runtime_package import build_client_runtime_package, write_client_runtime_package
@@ -16,8 +17,46 @@ class PackageTests(unittest.TestCase):
   p=build_client_runtime_package(self.make(True)); self.assertIn("scheduler.py",p["files"]); self.assertIn("scheduler:",p["files"]["docker-compose.yml"])
  def test_token_and_localhost_defaults(self):
   p=build_client_runtime_package(self.make()); self.assertIn("CLIENT_API_TOKEN",p["files"]["app.py"]); self.assertIn("127.0.0.1:8080:8080",p["files"]["docker-compose.yml"])
- def test_unimplemented_handlers_do_not_fake_success(self):
-  p=build_client_runtime_package(self.make()); self.assertIn("NotImplementedError",p["files"]["tasks.py"]); self.assertIn('status="failed"',p["files"]["worker.py"])
+ def test_allowlisted_client_tasks_and_unknown_task_failure(self):
+  p=build_client_runtime_package(self.make())
+  scope={}
+  exec(compile(p["files"]["tasks.py"],"tasks.py","exec"),scope)
+  self.assertEqual(scope["handle"]("count_records",{"records":[{"id":1},{"id":2}]}),{"count":2})
+  self.assertEqual(scope["handle"]("validate_required_fields",{"data":{"email":"a"},"required_fields":["email","name"]}),{"valid":False,"missing_fields":["name"]})
+  self.assertEqual(scope["handle"]("map_fields",{"record":{"first":"Ada"},"mapping":{"first":"name"}}),{"record":{"name":"Ada"}})
+  with self.assertRaises(ValueError): scope["handle"]("unknown_task",{})
+  with self.assertRaises(ValueError): scope["handle"]("render_template",{"template":"{user.__class__}","values":{"user":"x"}})
+
+ def test_worker_persists_success_and_failure_results(self):
+  p=build_client_runtime_package(self.make())
+  with tempfile.TemporaryDirectory() as root:
+   root=Path(root)
+   (root/"tasks.py").write_text(p["files"]["tasks.py"])
+   worker_path=root/"worker.py"; worker_path.write_text(p["files"]["worker.py"])
+   db_path=str(root/"client.sqlite3")
+   with sqlite3.connect(db_path) as d:
+    d.execute("CREATE TABLE jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT 'queued')")
+    d.execute("INSERT INTO jobs(task,payload) VALUES (?,?)",("count_records",json.dumps({"records":[1,2,3]})))
+    d.execute("INSERT INTO jobs(task,payload) VALUES (?,?)",("not_supported","{}"))
+   previous=os.environ.get("CLIENT_DATABASE_PATH"); os.environ["CLIENT_DATABASE_PATH"]=db_path
+   sys.path.insert(0,root.as_posix())
+   try:
+    spec=importlib.util.spec_from_file_location("generated_client_worker_results",worker_path)
+    module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    module.initialize()
+    self.assertTrue(module.run_once()); self.assertTrue(module.run_once())
+   finally:
+    sys.path.remove(root.as_posix())
+    if previous is None: os.environ.pop("CLIENT_DATABASE_PATH",None)
+    else: os.environ["CLIENT_DATABASE_PATH"]=previous
+   with sqlite3.connect(db_path) as d:
+    rows=d.execute("SELECT status,result_json,error_message,attempt_count FROM jobs ORDER BY id").fetchall()
+   self.assertEqual(rows[0][0],"completed")
+   self.assertEqual(json.loads(rows[0][1]),{"count":3})
+   self.assertIsNone(rows[0][2]); self.assertEqual(rows[0][3],1)
+   self.assertEqual(rows[1][0],"failed")
+   self.assertIn("Unsupported client task",rows[1][2])
+   self.assertIsNone(rows[1][1])
  def test_rejects_wrong_manifest_and_unsafe_namespace(self):
   with self.assertRaises(ValueError): build_client_runtime_package({"deployment":{"mode":"shared"}})
   m=self.make(); m["tenant_namespace"]="../../"; 
