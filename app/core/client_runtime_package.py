@@ -41,8 +41,13 @@ def handle(task_name, payload):
         template, values = payload.get("template"), payload.get("values")
         if not isinstance(template, str) or not isinstance(values, dict) or not all(isinstance(k, str) for k in values):
             raise ValueError("Expected template string and values object.")
-        fields = {name for _, name, _, _ in Formatter().parse(template) if name}
-        if not fields.issubset(values):
+        parsed = list(Formatter().parse(template))
+        fields = [name for _, name, _, _ in parsed if name]
+        if any(not name.isidentifier() for name in fields):
+            raise ValueError("Template fields must be simple identifiers.")
+        if any(conversion or format_spec for _, name, format_spec, conversion in parsed if name):
+            raise ValueError("Template conversions and format specifications are not supported.")
+        if not set(fields).issubset(values):
             raise ValueError("Template contains values that were not supplied.")
         return {"text": template.format_map(values)}
     raise ValueError(f"Unsupported client task: {task_name}")
