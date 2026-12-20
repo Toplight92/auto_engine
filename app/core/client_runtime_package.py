@@ -1,19 +1,99 @@
 """Build a standalone, per-client runtime scaffold."""
+import json
 import re
 from pathlib import Path
 from typing import Any
 
-def build_client_runtime_package(manifest: dict[str, Any]) -> dict[str, Any]:
+from app.core.client_task_contract import PROJECT_CODE_PATTERN, RUNTIME_TASK_SCHEMAS
+
+
+def _validate_task_contract(manifest: dict[str, Any], contract: Any) -> dict[str, Any]:
+    """Validate and normalize an approved declarative task contract."""
+    if not isinstance(contract, dict):
+        raise ValueError("A client task contract must be an object.")
+    project_id = manifest.get("project_id")
+    project_code = manifest.get("project_code")
+    if not isinstance(project_id, str) or not project_id.strip():
+        raise ValueError("A task contract requires a manifest project_id.")
+    if not isinstance(project_code, str) or not PROJECT_CODE_PATTERN.fullmatch(project_code):
+        raise ValueError("A task contract requires a valid manifest project_code.")
+    if contract.get("schema_version") != "1.0":
+        raise ValueError("Unsupported client task contract schema version.")
+    if contract.get("project_id") != project_id or contract.get("project_code") != project_code:
+        raise ValueError("Client task contract project identity does not match the runtime manifest.")
+    if contract.get("workflow_approved") is not True:
+        raise PermissionError("Client runtime packages require an explicitly approved workflow.")
+    if contract.get("contract_status") != "ready":
+        raise ValueError("An incomplete client task contract cannot be packaged as runnable.")
+    if contract.get("execution_enabled") is not False:
+        raise ValueError("Task contract execution must remain disabled until separate authorization.")
+    if contract.get("unmapped_workflow_steps") != []:
+        raise ValueError("Client task contracts cannot contain unmapped workflow steps.")
+    definitions = contract.get("task_definitions")
+    if not isinstance(definitions, list) or not definitions:
+        raise ValueError("A ready client task contract must contain at least one task definition.")
+    normalized = []
+    seen: set[str] = set()
+    for definition in definitions:
+        if not isinstance(definition, dict):
+            raise ValueError("Client task contract contains an invalid task definition.")
+        step_id = definition.get("step_id")
+        task_name = definition.get("task_name")
+        dependencies = definition.get("depends_on", [])
+        if not isinstance(step_id, str) or not step_id.strip() or step_id in seen:
+            raise ValueError("Client task contract contains a missing or duplicate step_id.")
+        if task_name not in RUNTIME_TASK_SCHEMAS:
+            raise ValueError("Client task contract contains a task outside the runtime allowlist.")
+        if definition.get("payload_schema") != RUNTIME_TASK_SCHEMAS[task_name]:
+            raise ValueError("Client task payload schema does not match the trusted runtime schema.")
+        if not isinstance(dependencies, list) or any(item not in seen for item in dependencies):
+            raise ValueError("Client task dependencies must refer only to earlier task definitions.")
+        if not isinstance(definition.get("requires_human_approval", False), bool):
+            raise ValueError("Client task approval flag must be boolean.")
+        on_error = definition.get("on_error", "Stop dependent actions and escalate.")
+        if not isinstance(on_error, str):
+            raise ValueError("Client task on_error guidance must be text.")
+        normalized.append({
+            "step_id": step_id,
+            "name": str(definition.get("name", step_id)),
+            "task_name": task_name,
+            "payload_schema": RUNTIME_TASK_SCHEMAS[task_name],
+            "depends_on": list(dependencies),
+            "requires_human_approval": definition.get("requires_human_approval", False),
+            "on_error": on_error,
+        })
+        seen.add(step_id)
+    return {
+        "schema_version": "1.0",
+        "project_id": project_id,
+        "project_code": project_code,
+        "workflow_approved": True,
+        "contract_status": "ready",
+        "task_definitions": normalized,
+        "unmapped_workflow_steps": [],
+        "execution_enabled": False,
+        "note": "Declarative contract only. Execution requires separate authorization and independent deployment validation.",
+    }
+
+
+def build_client_runtime_package(
+    manifest: dict[str, Any], *, task_contract: dict[str, Any] | None = None
+) -> dict[str, Any]:
     if not isinstance(manifest, dict) or manifest.get("deployment", {}).get("mode") != "independent_client_runtime":
         raise ValueError("An independent client runtime manifest is required.")
     namespace = manifest.get("tenant_namespace", "")
     if not isinstance(namespace, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", namespace):
         raise ValueError("Unsafe client namespace.")
+    validated_contract = _validate_task_contract(manifest, task_contract) if task_contract is not None else None
     scheduled = any(isinstance(x, dict) and x.get("name") == "client_scheduler" and x.get("required") for x in manifest.get("runtime_services", []))
     tasks = r'''"""Small, explicit and safe built-in client task handlers."""
 from string import Formatter
 
+ALLOWED_TASKS = frozenset({"validate_required_fields", "count_records", "filter_records", "map_fields", "render_template"})
+
 def handle(task_name, payload):
+    if task_name not in ALLOWED_TASKS:
+        raise ValueError(f"Unsupported client task: {task_name}")
     if not isinstance(payload, dict):
         raise ValueError("Task payload must be an object.")
     if task_name == "validate_required_fields":
@@ -109,9 +189,14 @@ if __name__=="__main__": dbopen().close(); ThreadingHTTPServer(("0.0.0.0",8080),
     worker = r'''import json, os, sqlite3, time
 from tasks import handle
 DB=os.environ.get("CLIENT_DATABASE_PATH","/data/client.sqlite3")
+CONTRACT=os.path.join(os.path.dirname(__file__),"task-contract.json")
 def dbopen():
  return sqlite3.connect(DB,timeout=10)
 def initialize():
+ if os.path.exists(CONTRACT):
+  with open(CONTRACT,encoding="utf-8") as contract_file: contract=json.load(contract_file)
+  if contract.get("execution_enabled") is not True:
+   raise RuntimeError("Client task execution is disabled pending separate authorization and deployment validation.")
  d=dbopen()
  d.execute("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT 'queued', attempt_count INTEGER DEFAULT 0, result_json TEXT, error_message TEXT)")
  columns={row[1] for row in d.execute("PRAGMA table_info(jobs)")}
@@ -196,6 +281,12 @@ while True:
     restart: unless-stopped
 """
     compose += "volumes:\n  client_data:\n"
+    if validated_contract is not None:
+      allowed = sorted({item["task_name"] for item in validated_contract["task_definitions"]})
+      tasks = tasks.replace(
+        'ALLOWED_TASKS = frozenset({"validate_required_fields", "count_records", "filter_records", "map_fields", "render_template"})',
+        "ALLOWED_TASKS = frozenset(" + repr(tuple(allowed)) + ")",
+      )
     files = {
       "app.py":app,"worker.py":worker,"tasks.py":tasks,
       "requirements.txt":"",
@@ -224,9 +315,14 @@ No hosting has been provisioned and no independent deployment test has run.
 """
     }
     if scheduled: files["scheduler.py"]=scheduler
+    if validated_contract is not None:
+      files["task-contract.json"] = json.dumps(validated_contract, ensure_ascii=False, indent=2, sort_keys=True) + "\\n"
     return {"schema_version":"1.0","project_namespace":namespace,
       "package_status":"generated_scaffold","production_ready":False,
-      "auto_engine_runtime_dependency":False,"files":files,
+      "auto_engine_runtime_dependency":False,
+      "task_contract_status":validated_contract["contract_status"] if validated_contract else None,
+      "task_contract_execution_enabled":False if validated_contract else None,
+      "files":files,
       "limitations":["Only allowlisted generic data utility tasks are implemented; client-specific business logic and external integration adapters still require implementation.","No hosting resources provisioned.","Authentication, TLS, monitoring and restore drills require review.","Independent deployment and acceptance tests have not run."]}
 
 
