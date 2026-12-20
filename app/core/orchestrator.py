@@ -1836,6 +1836,29 @@ class Orchestrator:
             raise RuntimeError(
                 "Record the client's delivery preferences before completing service work."
             )
+        if evidence.route == "external_platform":
+            provider_records = project.agent_outputs.get(
+                "provider_execution_results", []
+            )
+            matching_provider_execution = any(
+                isinstance(item, dict)
+                and item.get("status") == "executed"
+                and str(item.get("provider", "")).casefold()
+                    == evidence.provider.casefold()
+                and item.get("operation") == evidence.provider_operation
+                and item.get("capability") == evidence.provider_capability
+                and item.get("account_owner") == evidence.provider_account_owner
+                and item.get("connection_id") == evidence.provider_connection_id
+                and item.get("adapter_id") == evidence.provider_adapter_id
+                and item.get("execution_reference") == evidence.execution_reference
+                for item in provider_records
+            )
+            if not matching_provider_execution:
+                raise PermissionError(
+                    "External service completion requires a matching successful "
+                    "provider execution record for provider, operation, capability, "
+                    "account owner, connection, adapter, and execution reference."
+                )
         if project.status not in {
             ProjectLifecycle.AWAITING_SERVICE_EXECUTION,
             ProjectLifecycle.READY_FOR_FINAL_REVIEW,
