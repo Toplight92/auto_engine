@@ -288,8 +288,11 @@ def _package_digest(root, entries):
         expected.add(filename)
         hashed.append({"filename": filename, "sha256": digest})
     secret_env = root / ".env"
+    auth_file = root / "execution-authorization.json"
     if secret_env.exists() and (secret_env.is_symlink() or not secret_env.is_file()):
         raise SystemExit("The .env secret configuration must be a regular file.")
+    if auth_file.exists() and (auth_file.is_symlink() or not auth_file.is_file()):
+        raise SystemExit("The execution authorization file must be a regular file.")
     actual = {item.name for item in root.iterdir() if item.name not in ("manifest.json", "execution-authorization.json", ".env")}
     if actual != expected:
         raise SystemExit("The package contains unlisted or missing files.")
@@ -368,6 +371,8 @@ def main():
     authorization = dict(payload)
     authorization["signature"] = hmac.new(key.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
     authorization_path = root / "execution-authorization.json"
+    if authorization_path.is_symlink():
+        raise SystemExit("The execution authorization file cannot be a symlink.")
     authorization_path.write_text(
         json.dumps(authorization, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
