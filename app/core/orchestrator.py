@@ -1637,14 +1637,22 @@ class Orchestrator:
             else getattr(classification, "categories", [])
         )
 
+        if not project.agent_outputs.get("client_delivery_preferences"):
+            raise RuntimeError(
+                "Record the client's delivery preferences before completing service work."
+            )
+        if project.status not in {
+            ProjectLifecycle.AWAITING_SERVICE_EXECUTION,
+            ProjectLifecycle.READY_FOR_FINAL_REVIEW,
+        }:
+            raise RuntimeError(
+                "Service execution can only be recorded for a project awaiting execution or final review."
+            )
+
         if evidence.route == "external_platform":
             if project.status != ProjectLifecycle.AWAITING_SERVICE_EXECUTION:
                 raise RuntimeError(
-                    "External-platform execution can only be recorded for a project awaiting service execution."
-                )
-            if not project.agent_outputs.get("client_delivery_preferences"):
-                raise RuntimeError(
-                    "Record the client's delivery preferences before completing external-platform work."
+                    "External-platform specialist work must be awaiting service execution."
                 )
             completion_by_category = {
                 "ui_ux_design": self.lifecycle.mark_design_handoff_completed,
@@ -1660,10 +1668,11 @@ class Orchestrator:
                 raise RuntimeError(
                     "This project is not classified for an external-platform specialist service."
                 )
-            record["status"] = "verified_execution_recorded"
             completion(project)
         else:
-            record["status"] = "execution_evidence_recorded"
+            self.lifecycle.mark_service_completed(project)
+
+        record["status"] = "verified_execution_recorded"
 
         project.agent_outputs["service_execution"] = record
         project.agent_outputs["service_execution_recorded_at"] = datetime.now(
