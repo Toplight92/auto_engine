@@ -228,18 +228,20 @@ class OrchestratorProviderConnectionTests(unittest.TestCase):
 
     def test_project_provider_execution_invokes_only_the_resolved_connection(self):
         self.orchestrator.register_provider_connection(self._connection("client"))
-        resolution = self.orchestrator.resolve_project_provider_execution(
+        result = self.orchestrator.execute_project_provider_operation(
             self.project.project_id,
             provider="figma", capability="ui_ux_design", operation="create_design",
             account_owner="client", requested_by="client",
             purpose="Create approved design in client's workspace",
-        )
-        result = self.orchestrator.provider_connection_registry.execute(
-            resolution, arguments={"design_name": "Approved portal"},
+            arguments={"design_name": "Approved portal"},
         )
         self.assertEqual(result["status"], "executed")
         self.assertEqual(result["account_owner"], "client")
         self.assertEqual(result["connection_id"], "figma-client")
+        saved = self.memory.load_project_object(self.project.project_id)
+        self.assertEqual(saved.agent_outputs["provider_execution_results"][-1], result)
+        self.assertNotIn("design_name", str(saved.agent_outputs))
+        self.assertNotIn("secret-manager://", str(saved.agent_outputs))
 
 
 if __name__ == "__main__":
