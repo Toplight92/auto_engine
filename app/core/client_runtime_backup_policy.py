@@ -174,10 +174,10 @@ if __name__ == "__main__":
     files[".env.example"] = env_example
 
     readme = files["README.md"]
-    old_backup_intro = "Database backup: run docker compose exec api python backup_client_runtime.py --backup"
-    if old_backup_intro in readme:
+    if "Database backup: run" in readme:
         readme = readme.replace(
-            old_backup_intro,
-            "Automated database backups: the client-owned backup service creates a verified SQLite online backup every 24 hours and prunes old routine backups. Defaults retain the newest 14 backups and backups no older than 30 days; configure CLIENT_BACKUP_INTERVAL_SECONDS, CLIENT_BACKUP_KEEP_LAST, and CLIENT_BACKUP_RETENTION_DAYS in .env. The backup service and API share the persistent backup_data volume mounted at /backups. A failed backup is logged and retried on the next cycle. Manual backup remains available with docker compose exec api python backup_client_runtime.py --backup."
+            "Database backup: run",
+            "Automated database backups: the client-owned backup service creates a verified SQLite online backup every 24 hours and prunes old routine backups. Defaults retain the newest 14 backups and backups no older than 30 days; configure CLIENT_BACKUP_INTERVAL_SECONDS, CLIENT_BACKUP_KEEP_LAST, and CLIENT_BACKUP_RETENTION_DAYS in .env. The backup service and API share the persistent backup_data volume mounted at /backups. A failed backup is logged and retried on the next cycle. Manual backup: run",
+            1,
         )
     files["README.md"] = readme
