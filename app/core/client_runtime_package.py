@@ -1,6 +1,9 @@
 """Build a standalone, per-client runtime scaffold."""
+import hashlib
 import json
+import os
 import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -324,7 +327,8 @@ No hosting has been provisioned and no independent deployment test has run.
     if scheduled: files["scheduler.py"]=scheduler
     if validated_contract is not None:
       files["task-contract.json"] = json.dumps(validated_contract, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-    return {"schema_version":"1.0","project_namespace":namespace,
+    return {"schema_version":"1.0","project_id":manifest.get("project_id"),
+      "project_code":manifest.get("project_code"),"project_namespace":namespace,
       "package_status":"generated_scaffold","production_ready":False,
       "auto_engine_runtime_dependency":False,
       "task_contract_status":validated_contract["contract_status"] if validated_contract else None,
@@ -333,29 +337,158 @@ No hosting has been provisioned and no independent deployment test has run.
       "limitations":["Only allowlisted generic data utility tasks are implemented; client-specific business logic and external integration adapters still require implementation.","No hosting resources provisioned.","Authentication, TLS, monitoring and restore drills require review.","Independent deployment and acceptance tests have not run."]}
 
 
-def write_client_runtime_package(package: dict[str, Any], destination: str | Path) -> Path:
-    """Write package files into a new directory; never overwrite existing data."""
+_RUNTIME_FILENAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+_SHA256 = re.compile(r"[a-f0-9]{64}\Z")
+_HIDDEN_RUNTIME_FILES = {".env.example", ".dockerignore"}
+
+
+def _safe_runtime_filename(name: Any) -> bool:
+    return (
+        isinstance(name, str)
+        and name not in ("", ".", "..", "manifest.json")
+        and "/" not in name
+        and "\\" not in name
+        and (
+            name in _HIDDEN_RUNTIME_FILES
+            or (not name.startswith(".") and bool(_RUNTIME_FILENAME.fullmatch(name)))
+        )
+    )
+
+
+def verify_client_runtime_package(directory: str | Path) -> dict[str, Any]:
+    """Verify every exported runtime file against its package manifest."""
+    root = Path(directory).expanduser()
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("Client runtime package path must be a real directory.")
+    root = root.resolve()
+    manifest_path = root / "manifest.json"
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        raise ValueError("Client runtime package manifest is missing or unsafe.")
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError("Client runtime package manifest is not valid UTF-8 JSON.") from exc
+    if not isinstance(manifest, dict) or manifest.get("schema_version") != "1.0":
+        raise ValueError("Unsupported client runtime package manifest.")
+    if manifest.get("package_status") != "generated_scaffold":
+        raise ValueError("Client runtime package status is invalid.")
+    project_id = manifest.get("project_id")
+    if not isinstance(project_id, str) or not project_id.strip():
+        raise ValueError("Client runtime package project_id is invalid.")
+    project_code = manifest.get("project_code")
+    if project_code is not None and (
+        not isinstance(project_code, str) or not PROJECT_CODE_PATTERN.fullmatch(project_code)
+    ):
+        raise ValueError("Client runtime package permanent project_code is invalid.")
+    if manifest.get("task_contract_execution_enabled") not in (None, False):
+        raise ValueError("Client runtime package must not enable task execution.")
+    entries = manifest.get("files")
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("Client runtime package manifest contains no files.")
+    expected = {"manifest.json"}
+    verified = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ValueError("Client runtime package contains an invalid file entry.")
+        filename = entry.get("filename")
+        size = entry.get("size_bytes")
+        digest = entry.get("sha256")
+        if not _safe_runtime_filename(filename):
+            raise ValueError("Client runtime package contains an unsafe filename.")
+        if filename in expected:
+            raise ValueError("Client runtime package manifest contains duplicate filenames.")
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            raise ValueError(f"Client runtime package size is invalid for {filename}.")
+        if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
+            raise ValueError(f"Client runtime package checksum is invalid for {filename}.")
+        expected.add(filename)
+        path = root / filename
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Client runtime package file is missing or unsafe: {filename}")
+        data = path.read_bytes()
+        actual = hashlib.sha256(data).hexdigest()
+        if len(data) != size or actual != digest:
+            raise ValueError(f"Client runtime package integrity check failed: {filename}")
+        verified.append({"filename": filename, "size_bytes": size, "sha256": actual})
+    actual_names = {child.name for child in root.iterdir()}
+    if actual_names != expected:
+        raise ValueError("Client runtime package contains missing or unexpected entries.")
+    return {
+        "status": "verified",
+        "project_id": project_id,
+        "project_code": project_code,
+        "file_count": len(verified),
+        "files": verified,
+    }
+
+
+def write_client_runtime_package(
+    package: dict[str, Any],
+    destination: str | Path,
+    *,
+    write_coordinator,
+) -> dict[str, Any]:
+    """Atomically export a standalone runtime scaffold with a verifiable manifest."""
+    if write_coordinator is None:
+        raise RuntimeError("Client runtime package writes require the shared storage write coordinator.")
     if not isinstance(package, dict) or package.get("package_status") != "generated_scaffold":
         raise ValueError("A generated client runtime package is required.")
+    project_id = package.get("project_id")
+    if not isinstance(project_id, str) or not project_id.strip():
+        raise ValueError("Client runtime package requires a project_id.")
+    if package.get("task_contract_execution_enabled") not in (None, False):
+        raise ValueError("Client runtime task execution must remain disabled.")
     files = package.get("files")
     if not isinstance(files, dict) or not files:
         raise ValueError("Package contains no files.")
-    for name, content in files.items():
-        if (not isinstance(name, str) or not name or name in (".", "..")
-                or "/" in name or "\\" in name or not isinstance(content, str)):
-            raise ValueError("Package contains an unsafe file entry.")
-    target = Path(destination).expanduser()
-    if target.exists():
-        raise FileExistsError(f"Refusing to overwrite existing client directory: {target}")
-    target.mkdir(parents=True, exist_ok=False)
-    try:
-        for name, content in files.items():
-            with (target / name).open("x", encoding="utf-8", newline="") as handle:
-                handle.write(content)
-    except Exception:
-        for child in target.iterdir():
-            if child.is_file():
-                child.unlink()
-        target.rmdir()
-        raise
-    return target
+
+    with write_coordinator.writer():
+        target = Path(destination).expanduser()
+        if target.exists() or target.is_symlink():
+            raise FileExistsError(f"Refusing to overwrite existing client runtime directory: {target}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target = target.resolve()
+        staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.", dir=str(target.parent)))
+        entries = []
+        try:
+            for filename, content in sorted(files.items()):
+                if not _safe_runtime_filename(filename) or not isinstance(content, str):
+                    raise ValueError("Package contains an unsafe runtime file entry.")
+                data = content.encode("utf-8")
+                path = staging / filename
+                with path.open("xb") as handle:
+                    handle.write(data)
+                entries.append({
+                    "filename": filename,
+                    "size_bytes": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                })
+            manifest = {
+                key: value for key, value in package.items() if key != "files"
+            }
+            manifest["files"] = entries
+            with (staging / "manifest.json").open("x", encoding="utf-8") as handle:
+                json.dump(manifest, handle, ensure_ascii=False, indent=2, sort_keys=True)
+                handle.write("\n")
+            verify_client_runtime_package(staging)
+            os.replace(staging, target)
+            verification = verify_client_runtime_package(target)
+        except Exception:
+            if staging.exists():
+                for child in staging.iterdir():
+                    if child.is_file() or child.is_symlink():
+                        child.unlink()
+                staging.rmdir()
+            raise
+
+    return {
+        "status": "exported",
+        "project_id": project_id,
+        "project_code": package.get("project_code"),
+        "directory": str(target),
+        "manifest": str(target / "manifest.json"),
+        "file_count": len(entries),
+        "files": entries,
+        "integrity_verification": verification,
+        "production_ready": False,
+    }
