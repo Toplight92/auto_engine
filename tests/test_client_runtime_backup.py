@@ -23,6 +23,8 @@ class ClientRuntimeBackupTests(unittest.TestCase):
         )
         package = build_client_runtime_package(manifest)
         self.assertIn("backup_client_runtime.py", package["files"])
+        self.assertIn("backup_data:/backups", package["files"]["docker-compose.yml"])
+        self.assertIn("backup_data:", package["files"]["docker-compose.yml"])
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             runtime = root / "runtime"
