@@ -582,6 +582,7 @@ class Orchestrator:
         if not initialized.success:
             return initialized
 
+        service_execution_pending = False
         try:
             if not is_resuming:
                 request = self.intake_agent.process(
@@ -747,9 +748,10 @@ class Orchestrator:
                         "route": "external_platform",
                         "required_evidence": [
                             "authorised platform/workspace reference",
-                            "client approval reference",
+                            "client pre-execution approval reference",
                             "actual execution reference",
-                            "verification/review reference",
+                            "verification reference",
+                            "client acceptance reference",
                         ],
                         "note": (
                             "Specifications and handoff preparation are not proof "
@@ -1041,9 +1043,6 @@ class Orchestrator:
                     workflow=workflow,
                     integration_plan=integration_plan,
                 )
-
-            if service_execution_pending:
-                execution_completed = False
 
             if implementation is not None and any(
                 isinstance(item, dict)
@@ -1382,6 +1381,9 @@ class Orchestrator:
                     and execution_validation is not None
                     and execution_validation.passed
                 )
+
+            if service_execution_pending:
+                execution_completed = False
 
             return PipelineResult(
                 success=execution_completed,
