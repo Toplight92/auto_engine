@@ -37,6 +37,7 @@ class RequirementsAgent:
         assessment: RequirementsAssessment,
         categories: List[str],
         design_intents: Optional[List[str]] = None,
+        provider_account_owner: Optional[str] = None,
     ) -> RequirementsAssessment:
         """Add domain-specific requirements after classification.
 
