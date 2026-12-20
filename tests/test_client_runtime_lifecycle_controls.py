@@ -40,7 +40,7 @@ class ClientRuntimeLifecycleControlsTests(unittest.TestCase):
         self.temp.cleanup()
 
     def test_status_reports_project_services_and_api_health(self):
-        with patch.object(self.module, "_run", return_value="api\nworker\nbackup"), as run, patch.object(
+        with patch.object(self.module, "_run", return_value="api\nworker\nbackup") as run, patch.object(
             self.module, "_health", return_value=True
         ), patch("builtins.print") as output:
             with patch("sys.argv", ["manage_client_runtime.py", "status"]):
