@@ -198,6 +198,13 @@ class ProviderConnectionRegistry:
                 reason="The registered adapter does not implement this capability and operation.",
             )
 
+        if not adapter.production_ready:
+            return ProviderExecutionResolution(
+                status="provider_unavailable", provider=provider, capability=capability,
+                operation=operation, account_owner=account_owner, adapter_id=adapter.adapter_id,
+                reason="The provider adapter is not marked production-ready.",
+            )
+
         if provider.casefold() not in self._executors:
             return ProviderExecutionResolution(
                 status="provider_unavailable", provider=provider, capability=capability,
