@@ -529,7 +529,9 @@ def main():
 if __name__ == "__main__":
     main()
 '''
-    app = r'''import json, os, re, sqlite3
+    app = r'''import sys
+sys.dont_write_bytecode = True
+import json, os, re, sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 DB=os.environ.get("CLIENT_DATABASE_PATH","/data/client.sqlite3")
 TOKEN=os.environ.get("CLIENT_API_TOKEN","")
@@ -675,7 +677,9 @@ class API(BaseHTTPRequestHandler):
 if not TOKEN or TOKEN=="replace-with-a-long-random-client-secret": raise RuntimeError("Set a unique CLIENT_API_TOKEN in .env")
 if __name__=="__main__": dbopen().close(); ThreadingHTTPServer(("0.0.0.0",8080),API).serve_forever()
 '''
-    worker = r'''import json, os, sqlite3, time
+    worker = r'''import sys
+sys.dont_write_bytecode = True
+import json, os, sqlite3, time
 from tasks import handle
 try:
  from workflow_runner import execute_workflow
