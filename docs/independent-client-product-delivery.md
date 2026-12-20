@@ -198,6 +198,7 @@ service, host, SSH identity, and generated handover reference:
 ```json
 {
   "project_id": "CLIENT-PROJECT-ID",
+  "project_code": "AE-2026-000001",
   "handover_reference": "GENERATED-HANDOVER-REFERENCE",
   "runtime_id": "CLIENT-RUNTIME-ID",
   "delivery_mode": "hosted_application",
@@ -266,6 +267,8 @@ Run from the checked-out repository on the verifier machine:
 python -m pip install -r requirements.txt
 python -m app.core.client_independence_runner --config /secure/config/client-verification.json --output /secure/reports/client-independence.json
 ```
+
+The runner configuration must include the project's immutable `project_code` (`AE-YYYY-NNNNNN`) alongside the internal `project_id`. The signed report carries both values; the importer requires the report code to match the saved project, its handover record, and the exported artifact evidence. The code is the project's permanent Custodian-facing identity, while SHA-256 remains a per-file integrity fingerprint.
 
 The report is signed with Ed25519. After the verifier has completed and the
 operator has deliberately restarted Auto Engine, import the report using
