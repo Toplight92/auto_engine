@@ -56,6 +56,7 @@ class ServiceExecutionEvidenceTests(unittest.TestCase):
             provider="Client CRM",
             authorization_reference="scope-auth-1",
             approval_reference="change-approval-1",
+            client_acceptance_reference="client-accepted-1",
             execution_reference="change-set-1",
             verification_reference="test-run-1",
         )
@@ -95,12 +96,14 @@ class ServiceExecutionEvidenceTests(unittest.TestCase):
                 provider="Coohom",
                 authorization_reference="workspace-access-approval",
                 approval_reference="client-design-approval",
+                client_acceptance_reference="client-approved-final-design",
                 execution_reference="coohom-project-778",
                 verification_reference="client-review-approved-778",
             )
             record = orchestrator.record_service_execution(
                 project.project_id,
                 evidence,
+                evidence_verifier=lambda _: True,
             )
             saved = memory.load_project_object(project.project_id)
             self.assertEqual(record["status"], "verified_execution_recorded")
@@ -136,6 +139,7 @@ class ServiceExecutionEvidenceTests(unittest.TestCase):
                 orchestrator.record_service_execution(
                     project.project_id,
                     evidence,
+                    evidence_verifier=lambda _: True,
                 )
             saved = memory.load_project_object(project.project_id)
             self.assertEqual(saved.status, "awaiting_service_execution")
