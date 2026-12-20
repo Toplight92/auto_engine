@@ -132,5 +132,54 @@ class ClientArtifactExportTests(unittest.TestCase):
             )
 
 
+    def test_verifier_rejects_modified_artifact_bytes(self):
+        package = build_client_artifact_package(
+            project_id="CLIENT-42",
+            client_name=None,
+            outputs={"qa_plan": {"passed": True}},
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            destination = Path(temp) / "client-package"
+            coordinator = StorageWriteCoordinator(Path(temp) / "storage.lock")
+            write_client_artifact_package(
+                package, destination, write_coordinator=coordinator
+            )
+            (destination / "qa-plan.json").write_text('{"passed": false}\\n')
+            with self.assertRaisesRegex(ValueError, "size mismatch|checksum mismatch"):
+                verify_client_artifact_package(destination)
+
+    def test_verifier_rejects_unexpected_files(self):
+        package = build_client_artifact_package(
+            project_id="CLIENT-42",
+            client_name=None,
+            outputs={"qa_plan": {"passed": True}},
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            destination = Path(temp) / "client-package"
+            coordinator = StorageWriteCoordinator(Path(temp) / "storage.lock")
+            write_client_artifact_package(
+                package, destination, write_coordinator=coordinator
+            )
+            (destination / "unlisted.txt").write_text("unexpected")
+            with self.assertRaisesRegex(ValueError, "unexpected directory entries"):
+                verify_client_artifact_package(destination)
+
+    def test_writer_rejects_manifest_as_an_artifact_name(self):
+        package = build_client_artifact_package(
+            project_id="CLIENT-42",
+            client_name=None,
+            outputs={"qa_plan": {"passed": True}},
+        )
+        package["files"]["manifest.json"] = "{}\\n"
+        with tempfile.TemporaryDirectory() as temp:
+            destination = Path(temp) / "client-package"
+            coordinator = StorageWriteCoordinator(Path(temp) / "storage.lock")
+            with self.assertRaisesRegex(ValueError, "unsafe artifact entry"):
+                write_client_artifact_package(
+                    package, destination, write_coordinator=coordinator
+                )
+            self.assertFalse(destination.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
