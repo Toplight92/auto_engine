@@ -1582,6 +1582,100 @@ class Orchestrator:
             raise ValueError(f"Project not found: {project_id}")
         return self.client_handover_manager.hand_over(project, evidence)
 
+    def set_client_delivery_preferences(
+        self,
+        project_id: str,
+        preferences: ClientDeliveryPreferences,
+    ) -> Dict[str, Any]:
+        """Persist the client's selected delivery destinations for this project."""
+        if not isinstance(preferences, ClientDeliveryPreferences):
+            raise TypeError("preferences must be ClientDeliveryPreferences.")
+        record = preferences.to_record()
+        project = self.recover_project(project_id)
+        if project is None:
+            raise ValueError(f"Project not found: {project_id}")
+        project.agent_outputs["client_delivery_preferences"] = record
+        self.project_memory.record_event(
+            project.project_id,
+            event_type="client_delivery_preferences_recorded",
+            details={
+                "channels": [
+                    {
+                        "channel": item["channel"],
+                        "platform": item.get("platform", ""),
+                    }
+                    for item in record["channels"]
+                ]
+            },
+        )
+        self.project_memory.save_project(project)
+        return record
+
+    def record_service_execution(
+        self,
+        project_id: str,
+        evidence: ServiceExecutionEvidence,
+    ) -> Dict[str, Any]:
+        """Record verified service execution; never infer it from planning output."""
+        if not isinstance(evidence, ServiceExecutionEvidence):
+            raise TypeError("evidence must be ServiceExecutionEvidence.")
+        record = evidence.to_record()
+        project = self.recover_project(project_id)
+        if project is None:
+            raise ValueError(f"Project not found: {project_id}")
+
+        classification = project.agent_outputs.get("classification")
+        categories = (
+            classification.get("categories", [])
+            if isinstance(classification, dict)
+            else getattr(classification, "categories", [])
+        )
+
+        if evidence.route == "external_platform":
+            if project.status != ProjectLifecycle.AWAITING_SERVICE_EXECUTION:
+                raise RuntimeError(
+                    "External-platform execution can only be recorded for a project awaiting service execution."
+                )
+            if not project.agent_outputs.get("client_delivery_preferences"):
+                raise RuntimeError(
+                    "Record the client's delivery preferences before completing external-platform work."
+                )
+            completion_by_category = {
+                "ui_ux_design": self.lifecycle.mark_design_handoff_completed,
+                "digital_marketing": self.lifecycle.mark_marketing_handoff_completed,
+                "interior_design": self.lifecycle.mark_interior_handoff_completed,
+            }
+            completion = next(
+                (completion_by_category[item] for item in categories
+                 if item in completion_by_category),
+                None,
+            )
+            if completion is None:
+                raise RuntimeError(
+                    "This project is not classified for an external-platform specialist service."
+                )
+            record["status"] = "verified_execution_recorded"
+            completion(project)
+        else:
+            record["status"] = "execution_evidence_recorded"
+
+        project.agent_outputs["service_execution"] = record
+        project.agent_outputs["service_execution_recorded_at"] = datetime.now(
+            timezone.utc
+        ).isoformat()
+        self.project_memory.record_event(
+            project.project_id,
+            event_type="service_execution_evidence_recorded",
+            details={
+                "route": evidence.route,
+                "provider": evidence.provider,
+                "execution_reference": evidence.execution_reference,
+                "verification_reference": evidence.verification_reference,
+            },
+        )
+        self.project_memory.save_project(project)
+        return record
+
     def verify_client_independence(
         self,
         project_id: str,
