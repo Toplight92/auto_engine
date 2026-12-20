@@ -37,33 +37,53 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
             manifest,
             task_contract=contract,
         )
-        app_path = Path(root) / "app.py"
-        app_path.write_text(package["files"]["app.py"], encoding="utf-8")
-        contract_file = json.loads(package["files"]["task-contract.json"])
+        root_path = Path(root)
+        for filename, file_content in package["files"].items():
+            (root_path / filename).write_text(file_content, encoding="utf-8")
+
+        contract_file = json.loads((root_path / "task-contract.json").read_text(encoding="utf-8"))
         if enable_execution:
             contract_file["execution_enabled"] = True
-        contract_path = Path(root) / "task-contract.json"
-        contract_path.write_text(json.dumps(contract_file), encoding="utf-8")
-        (Path(root) / "authorization.py").write_text(
-            package["files"]["authorization.py"], encoding="utf-8"
+        contract_path = root_path / "task-contract.json"
+        contract_path.write_text(
+            json.dumps(contract_file, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
         )
 
-        self.previous_token = os.environ.get("CLIENT_API_TOKEN")
-        self.previous_db = os.environ.get("CLIENT_DATABASE_PATH")
-        self.previous_auth_key = os.environ.get("CLIENT_EXECUTION_AUTHORIZATION_KEY")
-        self.previous_path = list(sys.path)
-        self.root_path = str(Path(root))
-        os.environ["CLIENT_API_TOKEN"] = "test-contract-api-token"
-        os.environ["CLIENT_DATABASE_PATH"] = str(Path(root) / "client.sqlite3")
-        auth_key = "test-client-execution-authorization-key-123456789"
-        os.environ["CLIENT_EXECUTION_AUTHORIZATION_KEY"] = auth_key
-        if enable_execution and include_authorization:
+        package_manifest = {
+            key: value for key, value in package.items() if key != "files"
+        }
+        file_entries = []
+        for filename in package["files"]:
+            data = (root_path / filename).read_bytes()
+            file_entries.append(
+                {
+                    "filename": filename,
+                    "size_bytes": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                }
+            )
+        entries = {item["filename"]: item for item in file_entries}
+        if enable_execution:
+            hashed = sorted(
+                [
+                    {"filename": item["filename"], "sha256": item["sha256"]}
+                    for item in file_entries
+                ],
+                key=lambda item: item["filename"],
+            )
+            runtime_package_sha256 = hashlib.sha256(
+                json.dumps(hashed, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            ).hexdigest()
             contract_bytes = contract_path.read_bytes()
+            auth_key = "test-client-execution-authorization-key-123456789"
             authorization = {
                 "schema_version": "1.0",
                 "project_id": project_id,
                 "project_code": project_code,
                 "task_contract_sha256": hashlib.sha256(contract_bytes).hexdigest(),
+                "runtime_package_sha256": runtime_package_sha256,
+                "execution_enabled": True,
                 "authorized_by": "Client Representative",
                 "approval_reference": "client-approval-api",
                 "deployment_validation_reference": "deployment-test-api",
@@ -75,12 +95,39 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
             authorization["signature"] = hmac.new(
                 auth_key.encode("utf-8"), canonical, hashlib.sha256
             ).hexdigest()
-            (Path(root) / "execution-authorization.json").write_text(
-                json.dumps(authorization), encoding="utf-8"
+            authorization_path = root_path / "execution-authorization.json"
+            authorization_path.write_text(
+                json.dumps(authorization, ensure_ascii=False, indent=2, sort_keys=True),
+                encoding="utf-8",
             )
-        sys.path.insert(0, str(Path(root)))
+            auth_bytes = authorization_path.read_bytes()
+            entries["execution-authorization.json"] = {
+                "filename": "execution-authorization.json",
+                "size_bytes": len(auth_bytes),
+                "sha256": hashlib.sha256(auth_bytes).hexdigest(),
+            }
+            package_manifest["task_contract_execution_enabled"] = True
+        package_manifest["files"] = sorted(
+            entries.values(), key=lambda item: item["filename"]
+        )
+        (root_path / "manifest.json").write_text(
+            json.dumps(package_manifest, ensure_ascii=False, indent=2, sort_keys=True),
+            encoding="utf-8",
+        )
+
+        self.previous_token = os.environ.get("CLIENT_API_TOKEN")
+        self.previous_db = os.environ.get("CLIENT_DATABASE_PATH")
+        self.previous_auth_key = os.environ.get("CLIENT_EXECUTION_AUTHORIZATION_KEY")
+        self.previous_path = list(sys.path)
+        self.root_path = str(root_path)
+        os.environ["CLIENT_API_TOKEN"] = "test-contract-api-token"
+        os.environ["CLIENT_DATABASE_PATH"] = str(root_path / "client.sqlite3")
+        os.environ["CLIENT_EXECUTION_AUTHORIZATION_KEY"] = (
+            "test-client-execution-authorization-key-123456789"
+        )
+        sys.path.insert(0, str(root_path))
         spec = importlib.util.spec_from_file_location(
-            "generated_contract_api_" + str(id(self)), app_path
+            "generated_contract_api_" + str(id(self)), root_path / "app.py"
         )
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
