@@ -19,11 +19,12 @@ class ExternalIndependenceReportTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.memory = ProjectMemory(base_dir=Path(self.temp.name))
-        self.project = Project(project_id="EXT-42", client_name="Example Client")
+        self.project = Project(project_id="EXT-42", client_name="Example Client", project_code="AE-2026-000042")
         evidence = ClientHandoverEvidence(
             artifact_export={
                 "status": "exported",
                 "project_id": "EXT-42",
+                "project_code": "AE-2026-000042",
                 "artifact_count": 1,
                 "manifest": "manifest.json",
             },
@@ -55,6 +56,7 @@ class ExternalIndependenceReportTests(unittest.TestCase):
     def report(self):
         return {
             "project_id": "EXT-42",
+            "project_code": "AE-2026-000042",
             "handover_reference": self.project.agent_outputs["client_handover"]["handover_reference"],
             "runtime_id": "client-runtime-abc",
             "auto_engine_state": "stopped",
@@ -81,6 +83,17 @@ class ExternalIndependenceReportTests(unittest.TestCase):
         self.assertEqual(self.project.status, "independence_verified")
         saved = self.memory.load_project("EXT-42")
         self.assertTrue(saved["agent_outputs"]["independence_verification"]["external_report_imported"])
+
+    def test_report_must_match_permanent_project_code(self):
+        report = self.report()
+        report["project_code"] = "AE-2026-999999"
+        signed_report = sign_report(report, self.private_key_pem)
+        with self.assertRaises(ExternalIndependenceReportError):
+            self.importer.import_report(
+                self.project,
+                signed_report,
+                lambda item: verify_report_signature(item, self.public_key_pem),
+            )
 
     def test_invalid_signature_is_rejected(self):
         with self.assertRaises(ExternalIndependenceReportError):
