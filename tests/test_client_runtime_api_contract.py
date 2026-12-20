@@ -15,7 +15,7 @@ from app.core.client_task_contract import compile_client_task_contract
 
 
 class ClientRuntimeApiContractTests(unittest.TestCase):
-    def start_api(self, root, steps):
+    def start_api(self, root, steps, enable_execution=False):
         project_id = "api-contract-project"
         project_code = "AE-2026-000123"
         workflow = {"steps": steps}
@@ -36,8 +36,11 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
         )
         app_path = Path(root) / "app.py"
         app_path.write_text(package["files"]["app.py"], encoding="utf-8")
+        contract_file = json.loads(package["files"]["task-contract.json"])
+        if enable_execution:
+            contract_file["execution_enabled"] = True
         (Path(root) / "task-contract.json").write_text(
-            package["files"]["task-contract.json"], encoding="utf-8"
+            json.dumps(contract_file), encoding="utf-8"
         )
 
         self.previous_token = os.environ.get("CLIENT_API_TOKEN")
@@ -69,9 +72,9 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
         else:
             os.environ["CLIENT_DATABASE_PATH"] = self.previous_db
 
-    def post_job(self, body):
+    def post(self, path, body):
         request = Request(
-            self.base + "/jobs",
+            self.base + path,
             data=json.dumps(body).encode("utf-8"),
             headers={
                 "Authorization": "Bearer test-contract-api-token",
@@ -84,6 +87,112 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
                 return response.status, json.loads(response.read().decode("utf-8"))
         except HTTPError as error:
             return error.code, json.loads(error.read().decode("utf-8"))
+
+    def post_job(self, body):
+        return self.post("/jobs", body)
+
+    def post_workflow(self, body):
+        return self.post("/workflows", body)
+
+    def get_job(self, job_id):
+        request = Request(
+            self.base + f"/jobs/{job_id}",
+            headers={"Authorization": "Bearer test-contract-api-token"},
+            method="GET",
+        )
+        with urlopen(request, timeout=3) as response:
+            return response.status, json.loads(response.read().decode("utf-8"))
+
+
+    def test_workflow_submission_requires_enabled_contract_and_approval_records(self):
+        steps = [
+            {
+                "step_id": "count-orders",
+                "runtime_task": "count_records",
+                "depends_on": [],
+            },
+            {
+                "step_id": "review-summary",
+                "runtime_task": "render_template",
+                "depends_on": ["count-orders"],
+                "requires_human_approval": True,
+            },
+        ]
+        with tempfile.TemporaryDirectory() as root:
+            self.start_api(root, steps, enable_execution=False)
+            try:
+                status, body = self.post_workflow(
+                    {
+                        "step_payloads": {
+                            "count-orders": {"records": [1, 2]},
+                            "review-summary": {"template": "Reviewed", "values": {}},
+                        },
+                        "approvals": {
+                            "review-summary": {
+                                "approved_by": "Client Reviewer",
+                                "approval_reference": "approval-api-1",
+                            }
+                        },
+                    }
+                )
+                self.assertEqual(status, 403)
+                self.assertEqual(body["error"], "task_execution_disabled")
+            finally:
+                self.stop_api()
+
+        with tempfile.TemporaryDirectory() as root:
+            self.start_api(root, steps, enable_execution=True)
+            try:
+                missing_approval_status, missing_approval_body = self.post_workflow(
+                    {
+                        "step_payloads": {
+                            "count-orders": {"records": [1, 2]},
+                            "review-summary": {"template": "Reviewed", "values": {}},
+                        }
+                    }
+                )
+                self.assertEqual(missing_approval_status, 400)
+                self.assertEqual(missing_approval_body["error"], "invalid_workflow_approvals")
+
+                invalid_payload_status, invalid_payload_body = self.post_workflow(
+                    {
+                        "step_payloads": {
+                            "count-orders": {"records": "not-a-list"},
+                            "review-summary": {"template": "Reviewed", "values": {}},
+                        },
+                        "approvals": {
+                            "review-summary": {
+                                "approved_by": "Client Reviewer",
+                                "approval_reference": "approval-api-1",
+                            }
+                        },
+                    }
+                )
+                self.assertEqual(invalid_payload_status, 400)
+                self.assertEqual(invalid_payload_body["error"], "invalid_workflow_payload")
+
+                status, body = self.post_workflow(
+                    {
+                        "step_payloads": {
+                            "count-orders": {"records": [1, 2]},
+                            "review-summary": {"template": "Reviewed", "values": {}},
+                        },
+                        "approvals": {
+                            "review-summary": {
+                                "approved_by": "Client Reviewer",
+                                "approval_reference": "approval-api-1",
+                            }
+                        },
+                    }
+                )
+                self.assertEqual(status, 202)
+                self.assertTrue(body["workflow"])
+                job_status, job = self.get_job(body["job_id"])
+                self.assertEqual(job_status, 200)
+                self.assertEqual(job["task_name"], "__workflow__")
+                self.assertEqual(job["status"], "queued")
+            finally:
+                self.stop_api()
 
     def test_valid_contract_task_is_still_blocked_until_execution_authorization(self):
         with tempfile.TemporaryDirectory() as root:
