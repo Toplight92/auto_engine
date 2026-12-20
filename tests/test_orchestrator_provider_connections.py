@@ -35,7 +35,13 @@ class OrchestratorProviderConnectionTests(unittest.TestCase):
                 operations=["create_design"],
                 execution_methods=["api"],
                 required_scopes=["file_content:write"],
-            )
+            ),
+            executor=lambda connection, operation, arguments: {
+                "success": True,
+                "provider": connection.provider,
+                "operation": operation,
+                "execution_reference": "figma-job-456",
+            },
         )
 
     def _connection(self, owner):
@@ -219,6 +225,21 @@ class OrchestratorProviderConnectionTests(unittest.TestCase):
             saved.agent_outputs["provider_execution_resolutions"][-1]["status"],
             "provider_unavailable",
         )
+
+    def test_project_provider_execution_invokes_only_the_resolved_connection(self):
+        self.orchestrator.register_provider_connection(self._connection("client"))
+        resolution = self.orchestrator.resolve_project_provider_execution(
+            self.project.project_id,
+            provider="figma", capability="ui_ux_design", operation="create_design",
+            account_owner="client", requested_by="client",
+            purpose="Create approved design in client's workspace",
+        )
+        result = self.orchestrator.provider_connection_registry.execute(
+            resolution, arguments={"design_name": "Approved portal"},
+        )
+        self.assertEqual(result["status"], "executed")
+        self.assertEqual(result["account_owner"], "client")
+        self.assertEqual(result["connection_id"], "figma-client")
 
 
 if __name__ == "__main__":
