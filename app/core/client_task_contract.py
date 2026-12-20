@@ -92,6 +92,8 @@ def compile_client_task_contract(
     definitions: list[dict[str, Any]] = []
     unmapped_steps: list[str] = []
     seen_ids: set[str] = set()
+    if not raw_steps:
+        unmapped_steps.append("workflow_has_no_steps")
 
     for index, step in enumerate(raw_steps):
         step_id = _read(step, "step_id") or _read(step, "id") or _read(step, "name")

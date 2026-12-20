@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import hashlib
+import json
 import os
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -41,6 +43,7 @@ from app.core.client_maintenance import (
     MaintenanceClosureEvidence,
 )
 from app.core.client_runtime_package import build_client_runtime_package
+from app.core.client_task_contract import compile_client_task_contract
 from app.core.client_artifact_export import (
     build_client_artifact_package,
     write_client_artifact_package,
@@ -230,7 +233,111 @@ class Orchestrator:
 
         return project
 
+    def approve_client_workflow(
+        self,
+        project_id: str,
+        *,
+        approved_by: str,
+        approval_reference: str,
+    ) -> PipelineResult:
+        """Record a custodian-attested client workflow approval and compile its task contract.
 
+        approval_reference must identify the client's approval evidence held
+        outside Auto Engine. This method records the reference; it does not
+        cryptographically verify an external signature.
+        """
+        if not isinstance(approved_by, str) or not approved_by.strip() or len(approved_by.strip()) > 120:
+            raise ValueError("A valid workflow approver identity is required.")
+        if not isinstance(approval_reference, str) or not approval_reference.strip() or len(approval_reference.strip()) > 256:
+            raise ValueError("A client workflow approval reference is required.")
+
+        project = self.recover_project(project_id)
+        if project is None:
+            raise ValueError(f"Project not found: {project_id}")
+        if not project.project_code:
+            raise ValueError("A permanent project code is required before workflow approval.")
+
+        workflow = project.workflow
+        workflow_json = json.dumps(
+            workflow,
+            ensure_ascii=False,
+            sort_keys=True,
+            default=lambda value: vars(value) if hasattr(value, "__dict__") else str(value),
+        )
+        workflow_sha256 = hashlib.sha256(workflow_json.encode("utf-8")).hexdigest()
+        contract = compile_client_task_contract(
+            project_id=project.project_id,
+            project_code=project.project_code,
+            workflow=workflow,
+            approved=True,
+        )
+
+        approval_record = {
+            "type": "client_workflow_approval",
+            "approved_by": approved_by.strip(),
+            "approval_reference": approval_reference.strip(),
+            "project_code": project.project_code,
+            "workflow_sha256": workflow_sha256,
+            "approved_at": datetime.now(timezone.utc).isoformat(),
+        }
+        project.approvals.append(approval_record)
+        project.agent_outputs["client_workflow_approval"] = approval_record
+        project.agent_outputs["client_task_contract"] = contract
+
+        classification = project.agent_outputs.get("classification")
+        if isinstance(classification, dict):
+            required_capabilities = classification.get("required_capabilities", [])
+        else:
+            required_capabilities = getattr(classification, "required_capabilities", [])
+        workflow_trigger = (
+            workflow.get("trigger", "")
+            if isinstance(workflow, dict)
+            else getattr(workflow, "trigger", "")
+        )
+        runtime_manifest = build_client_runtime_manifest(
+            project_id=project.project_id,
+            project_code=project.project_code,
+            client_name=project.client_name,
+            required_capabilities=required_capabilities or [],
+            integrations=project.integrations,
+            workflow_trigger=workflow_trigger,
+        )
+        project.agent_outputs["client_runtime_manifest"] = runtime_manifest
+
+        if contract["contract_status"] == "ready":
+            runtime_package = build_client_runtime_package(
+                runtime_manifest,
+                task_contract=contract,
+            )
+            package_status = "generated_scaffold_execution_disabled"
+        else:
+            runtime_package = None
+            package_status = "blocked_incomplete_task_contract"
+        project.agent_outputs["client_runtime_package"] = runtime_package
+        project.agent_outputs["client_runtime_package_status"] = package_status
+
+        self.project_memory.save_project(project)
+        self.state.set_project(project)
+        task_count = len(contract["task_definitions"])
+        message = (
+            "Client workflow approval recorded and the declarative runtime task contract is ready."
+            if contract["contract_status"] == "ready"
+            else "Client workflow approval recorded, but the task contract is incomplete; unmapped steps must be explicitly mapped before a runtime package can be generated."
+        )
+        return PipelineResult(
+            success=True,
+            stage=project.current_stage,
+            message=message,
+            project_id=project.project_id,
+            project_code=project.project_code,
+            data={
+                "contract_status": contract["contract_status"],
+                "task_count": task_count,
+                "unmapped_workflow_steps": list(contract["unmapped_workflow_steps"]),
+                "runtime_package_status": package_status,
+                "workflow_sha256": workflow_sha256,
+            },
+        )
 
     def list_project_versions(
         self,
@@ -1090,6 +1197,12 @@ class Orchestrator:
                 )
 
             if project is not None:
+                # A newly engineered workflow invalidates any prior client
+                # approval and compiled contract. Approval must be renewed.
+                project.agent_outputs.pop("client_workflow_approval", None)
+                project.agent_outputs.pop("client_task_contract", None)
+                project.agent_outputs.pop("client_runtime_package", None)
+                project.agent_outputs.pop("client_runtime_package_status", None)
                 project.requirements = assessment.known_requirements
                 project.architecture = architecture
                 project.workflow = workflow
@@ -1100,6 +1213,7 @@ class Orchestrator:
                 )
                 client_runtime_manifest = build_client_runtime_manifest(
                     project_id=project.project_id,
+                    project_code=project.project_code,
                     client_name=project.client_name,
                     required_capabilities=classification.required_capabilities,
                     integrations=project.integrations,
