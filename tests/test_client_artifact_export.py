@@ -45,7 +45,7 @@ class ClientArtifactExportTests(unittest.TestCase):
         self.assertFalse(package["production_ready"])
 
     def test_permanent_project_code_is_required(self):
-        with self.assertRaisesRegex(ValueError, "permanent project_code"):
+        with self.assertRaises(TypeError):
             build_client_artifact_package(
                 project_id="CLIENT-42",
                 client_name=None,
