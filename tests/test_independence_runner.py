@@ -78,6 +78,7 @@ class IndependenceSignatureTests(unittest.TestCase):
             key_path.chmod(0o600)
             config = {
                 "project_id": "P-1",
+                "project_code": "AE-2026-000001",
                 "handover_reference": "ownership-ref",
                 "runtime_id": "runtime-1",
                 "delivery_mode": "hosted_application",
