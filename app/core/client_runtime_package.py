@@ -54,7 +54,11 @@ TOKEN=os.environ.get("CLIENT_API_TOKEN","")
 def dbopen():
     os.makedirs(os.path.dirname(DB),exist_ok=True)
     d=sqlite3.connect(DB,timeout=10)
-    d.execute("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT 'queued', attempt_count INTEGER DEFAULT 0)")
+    d.execute("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT 'queued', attempt_count INTEGER DEFAULT 0, result_json TEXT, error_message TEXT)")
+    columns={row[1] for row in d.execute("PRAGMA table_info(jobs)")}
+    if "attempt_count" not in columns: d.execute("ALTER TABLE jobs ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 0")
+    if "result_json" not in columns: d.execute("ALTER TABLE jobs ADD COLUMN result_json TEXT")
+    if "error_message" not in columns: d.execute("ALTER TABLE jobs ADD COLUMN error_message TEXT")
     d.execute("CREATE TABLE IF NOT EXISTS schedules(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, interval INTEGER, due REAL, enabled INTEGER DEFAULT 1)")
     d.commit()
     return d
@@ -62,9 +66,19 @@ class API(BaseHTTPRequestHandler):
     def reply(self,status,obj):
         b=json.dumps(obj).encode(); self.send_response(status); self.send_header("Content-Type","application/json"); self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_GET(self):
-        if self.path!="/health": return self.reply(404,{"error":"not_found"})
-        try: d=dbopen(); d.execute("SELECT 1"); d.close(); self.reply(200,{"status":"healthy"})
-        except Exception: self.reply(503,{"status":"unhealthy"})
+        if self.path=="/health":
+            try: d=dbopen(); d.execute("SELECT 1"); d.close(); self.reply(200,{"status":"healthy"})
+            except Exception: self.reply(503,{"status":"unhealthy"})
+            return
+        if not TOKEN or self.headers.get("Authorization")!="Bearer "+TOKEN: return self.reply(401,{"error":"unauthorized"})
+        match=re.fullmatch(r"/jobs/([1-9][0-9]*)",self.path)
+        if not match: return self.reply(404,{"error":"not_found"})
+        d=dbopen()
+        row=d.execute("SELECT id,task,status,attempt_count,result_json,error_message FROM jobs WHERE id=?",(int(match.group(1)),)).fetchone()
+        d.close()
+        if row is None: return self.reply(404,{"error":"job_not_found"})
+        jid,task,status,attempts,result,error=row
+        self.reply(200,{"job_id":jid,"task_name":task,"status":status,"attempt_count":attempts,"result":json.loads(result) if result else None,"error":error})
     def do_POST(self):
         if not TOKEN or self.headers.get("Authorization")!="Bearer "+TOKEN: return self.reply(401,{"error":"unauthorized"})
         if self.path not in ("/jobs","/schedules"): return self.reply(404,{"error":"not_found"})
@@ -94,10 +108,14 @@ def dbopen():
  return sqlite3.connect(DB,timeout=10)
 def initialize():
  d=dbopen()
- d.execute("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT 'queued', attempt_count INTEGER DEFAULT 0)")
+ d.execute("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT 'queued', attempt_count INTEGER DEFAULT 0, result_json TEXT, error_message TEXT)")
  columns={row[1] for row in d.execute("PRAGMA table_info(jobs)")}
  if "attempt_count" not in columns:
   d.execute("ALTER TABLE jobs ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 0")
+ if "result_json" not in columns:
+  d.execute("ALTER TABLE jobs ADD COLUMN result_json TEXT")
+ if "error_message" not in columns:
+  d.execute("ALTER TABLE jobs ADD COLUMN error_message TEXT")
  d.execute("UPDATE jobs SET status='queued' WHERE status='running'")
  d.commit(); d.close()
 def run_once():
@@ -113,10 +131,16 @@ def run_once():
  except Exception:
   d.rollback(); d.close(); raise
  try:
-  handle(task,json.loads(payload)); status="completed"
+  result=handle(task,json.loads(payload))
+  result_json=json.dumps(result,ensure_ascii=False,separators=(",",":"),allow_nan=False)
+  status="completed"; error_message=None
  except Exception as exc:
-  status="failed"; print(f"Job {jid} failed: {type(exc).__name__}: {exc}",flush=True)
- d=dbopen(); d.execute("UPDATE jobs SET status=? WHERE id=? AND status='running'",(status,jid)); d.commit(); d.close()
+  result_json=None; status="failed"
+  error_message=f"{type(exc).__name__}: {exc}"[:1000]
+  print(f"Job {jid} failed: {error_message}",flush=True)
+ d=dbopen()
+ d.execute("UPDATE jobs SET status=?,result_json=?,error_message=? WHERE id=? AND status='running'",(status,result_json,error_message,jid))
+ d.commit(); d.close()
  return True
 def run():
  initialize()
@@ -168,8 +192,7 @@ while True:
 """
     compose += "volumes:\n  client_data:\n"
     files = {
-      "app.py":app,"worker.py":worker,
-      "tasks.py":'def handle(task_name, payload):\n    raise NotImplementedError(f"No client handler implemented for: {task_name}")\n',
+      "app.py":app,"worker.py":worker,"tasks.py":tasks,
       "requirements.txt":"",
       ".env.example":"CLIENT_API_TOKEN=replace-with-a-long-random-client-secret\nCLIENT_DATABASE_PATH=/data/client.sqlite3\n",
       ".dockerignore":".env\n.git\n__pycache__\n*.pyc\n",
@@ -181,9 +204,11 @@ Independent client-owned runtime scaffold. It has its own API, persistent SQLite
 volume, background worker, and {"recurring scheduler" if scheduled else "no scheduler"}.
 It does not import or require Auto Engine.
 
-This is NOT a finished client product. tasks.py intentionally raises
-NotImplementedError until the client's actual business handlers are implemented.
-Unimplemented jobs are marked failed, never reported as successful.
+This is NOT a finished client product. The runtime includes a small allowlisted
+set of generic data utility tasks; client-specific business logic and external
+integration adapters still require implementation. Unsupported jobs are marked
+failed, never reported as successful. Authenticated GET /jobs/{id} returns job
+status, result, and bounded error details.
 
 Copy .env.example to .env and set a unique long random CLIENT_API_TOKEN.
 Never reuse Auto Engine credentials or commit .env. Run docker compose up --build -d.
@@ -197,7 +222,7 @@ No hosting has been provisioned and no independent deployment test has run.
     return {"schema_version":"1.0","project_namespace":namespace,
       "package_status":"generated_scaffold","production_ready":False,
       "auto_engine_runtime_dependency":False,"files":files,
-      "limitations":["Business task handlers are not implemented.","No hosting resources provisioned.","Authentication, TLS, monitoring and restore drills require review.","Independent deployment and acceptance tests have not run."]}
+      "limitations":["Only allowlisted generic data utility tasks are implemented; client-specific business logic and external integration adapters still require implementation.","No hosting resources provisioned.","Authentication, TLS, monitoring and restore drills require review.","Independent deployment and acceptance tests have not run."]}
 
 
 def write_client_runtime_package(package: dict[str, Any], destination: str | Path) -> Path:
