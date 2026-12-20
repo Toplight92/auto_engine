@@ -65,6 +65,36 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
             )
         entries = {item["filename"]: item for item in file_entries}
         if enable_execution and include_authorization:
+            validation_reference = "DEPLOY-AE-2026-000123-20261220T080000Z"
+            validation = {
+                "schema_version": "1.0",
+                "project_id": project_id,
+                "project_code": project_code,
+                "validation_reference": validation_reference,
+                "status": "DEPLOYMENT_VALIDATED",
+                "verified": True,
+                "auto_engine_disconnected": {"operator_confirmed": True},
+                "checks": [
+                    {"name": name, "passed": True, "detail": "test"}
+                    for name in (
+                        "project_identity", "client_api_secret",
+                        "compose_configuration", "runtime_services",
+                        "api_health", "api_authentication",
+                    )
+                ],
+                "validated_at": "2026-12-20T08:00:00+00:00",
+            }
+            validation_path = root_path / "deployment-validation.json"
+            validation_path.write_text(
+                json.dumps(validation, ensure_ascii=False, indent=2, sort_keys=True),
+                encoding="utf-8",
+            )
+            validation_bytes = validation_path.read_bytes()
+            entries["deployment-validation.json"] = {
+                "filename": "deployment-validation.json",
+                "size_bytes": len(validation_bytes),
+                "sha256": hashlib.sha256(validation_bytes).hexdigest(),
+            }
             hashed = sorted(
                 [
                     {"filename": item["filename"], "sha256": item["sha256"]}
@@ -83,10 +113,11 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
                 "project_code": project_code,
                 "task_contract_sha256": hashlib.sha256(contract_bytes).hexdigest(),
                 "runtime_package_sha256": runtime_package_sha256,
+                "deployment_validation_sha256": hashlib.sha256(validation_bytes).hexdigest(),
                 "execution_enabled": True,
                 "authorized_by": "Client Representative",
                 "approval_reference": "client-approval-api",
-                "deployment_validation_reference": "deployment-test-api",
+                "deployment_validation_reference": validation_reference,
                 "authorized_at": "2026-12-20T08:00:00+00:00",
             }
             canonical = json.dumps(
