@@ -192,12 +192,16 @@ if __name__=="__main__": dbopen().close(); ThreadingHTTPServer(("0.0.0.0",8080),
 from tasks import handle
 DB=os.environ.get("CLIENT_DATABASE_PATH","/data/client.sqlite3")
 CONTRACT=os.path.join(os.path.dirname(__file__),"task-contract.json")
+CONTRACT_REQUIRED=False
+EXECUTION_AUTHORIZED=False
 def dbopen():
  return sqlite3.connect(DB,timeout=10)
 def initialize():
- if os.path.exists(CONTRACT):
+ if CONTRACT_REQUIRED:
+  if not os.path.isfile(CONTRACT):
+   raise RuntimeError("Required client task contract is missing.")
   with open(CONTRACT,encoding="utf-8") as contract_file: contract=json.load(contract_file)
-  if contract.get("execution_enabled") is not True:
+  if contract.get("execution_enabled") is not True or not EXECUTION_AUTHORIZED:
    raise RuntimeError("Client task execution is disabled pending separate authorization and deployment validation.")
  d=dbopen()
  d.execute("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT 'queued', attempt_count INTEGER DEFAULT 0, result_json TEXT, error_message TEXT)")
@@ -284,6 +288,7 @@ while True:
 """
     compose += "volumes:\n  client_data:\n"
     if validated_contract is not None:
+      worker = worker.replace("CONTRACT_REQUIRED=False", "CONTRACT_REQUIRED=True")
       allowed = sorted({item["task_name"] for item in validated_contract["task_definitions"]})
       tasks = tasks.replace(
         'ALLOWED_TASKS = frozenset({"validate_required_fields", "count_records", "filter_records", "map_fields", "render_template"})',
