@@ -113,6 +113,47 @@ class ServiceExecutionEvidenceTests(unittest.TestCase):
                 "Coohom",
             )
 
+    def test_existing_system_repair_completes_without_handover_package(self):
+        with TemporaryDirectory() as temp_dir:
+            memory = ProjectMemory(base_dir=temp_dir)
+            orchestrator = Orchestrator(
+                state=EngineState(),
+                project_memory=memory,
+            )
+            project = Project(
+                project_id="AE-TEST-EXISTING-SYSTEM",
+                current_stage="delivery",
+                status="ready_for_final_review",
+                agent_outputs={},
+            )
+            memory.save_project(project)
+            orchestrator.set_client_delivery_preferences(
+                project.project_id,
+                ClientDeliveryPreferences(channels=[
+                    ClientDeliveryChannel(channel="custodian"),
+                ]),
+            )
+            evidence = ServiceExecutionEvidence(
+                route="existing_system",
+                provider="Client CRM",
+                authorization_reference="scoped-admin-access-approval",
+                approval_reference="approved-change-42",
+                client_acceptance_reference="client-accepted-change-42",
+                execution_reference="change-set-42",
+                verification_reference="integration-tests-42",
+                backup_reference="backup-snapshot-42",
+                rollback_reference="rollback-plan-42",
+            )
+            record = orchestrator.record_service_execution(
+                project.project_id,
+                evidence,
+                evidence_verifier=lambda _: True,
+            )
+            saved = memory.load_project_object(project.project_id)
+            self.assertEqual(record["status"], "verified_execution_recorded")
+            self.assertEqual(saved.status, "service_completed")
+            self.assertNotIn("client_handover_package", saved.agent_outputs)
+
     def test_external_execution_rejects_unverified_evidence(self):
         with TemporaryDirectory() as temp_dir:
             memory = ProjectMemory(base_dir=temp_dir)
