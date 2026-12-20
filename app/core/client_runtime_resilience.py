@@ -6,14 +6,18 @@ from __future__ import annotations
 def apply_client_runtime_resilience(files: dict[str, str]) -> None:
     """Give generated workers bounded crash recovery and transient DB retries."""
     worker = files["worker.py"]
-    worker = worker.replace(
-        "CONTRACT_REQUIRED=False\n",
-        """CONTRACT_REQUIRED=False
-MAX_JOB_ATTEMPTS=max(1,min(10,int(os.environ.get("CLIENT_MAX_JOB_ATTEMPTS","3"))))
+    recovery_settings = """MAX_JOB_ATTEMPTS=max(1,min(10,int(os.environ.get("CLIENT_MAX_JOB_ATTEMPTS","3"))))
 STALE_JOB_SECONDS=max(300,min(3600,int(os.environ.get("CLIENT_STALE_JOB_SECONDS","900"))))
-""",
-        1,
-    )
+"""
+    if "MAX_JOB_ATTEMPTS=" not in worker:
+        contract_anchor = "CONTRACT_REQUIRED=True\\n"
+        if contract_anchor in worker:
+            worker = worker.replace(contract_anchor, contract_anchor + recovery_settings, 1)
+        else:
+            contract_anchor = "CONTRACT_REQUIRED=False\\n"
+            if contract_anchor not in worker:
+                raise ValueError("Generated worker contract setting insertion point was not found.")
+            worker = worker.replace(contract_anchor, contract_anchor + recovery_settings, 1)
     worker = worker.replace(
         """def initialize():
 """,
@@ -91,7 +95,8 @@ if __name__=="__main__": run()
     )
     required = (
         "def recover_interrupted_jobs(d):",
-        "MAX_JOB_ATTEMPTS",
+        "MAX_JOB_ATTEMPTS=",
+        "STALE_JOB_SECONDS=",
         "worker_lease_expired",
         "Runtime database temporarily unavailable; retrying.",
     )
