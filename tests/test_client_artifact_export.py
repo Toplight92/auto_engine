@@ -24,6 +24,7 @@ class ClientArtifactExportTests(unittest.TestCase):
     def test_package_contains_only_real_supported_outputs(self):
         package = build_client_artifact_package(
             project_id="CLIENT-42",
+            project_code="AE-2026-000042",
             client_name="Example Client",
             outputs={
                 "architecture": SampleOutput("A real design", "do-not-export"),
@@ -47,6 +48,7 @@ class ClientArtifactExportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_client_artifact_package(
                 project_id="CLIENT-42",
+            project_code="AE-2026-000042",
                 client_name=None,
                 outputs={"architecture": None, "documentation": False},
             )
@@ -54,6 +56,7 @@ class ClientArtifactExportTests(unittest.TestCase):
     def test_export_writes_manifest_with_sizes_and_checksums(self):
         package = build_client_artifact_package(
             project_id="CLIENT-42",
+            project_code="AE-2026-000042",
             client_name="Example Client",
             outputs={"qa_plan": {"passed": True}},
         )
@@ -66,7 +69,12 @@ class ClientArtifactExportTests(unittest.TestCase):
             self.assertEqual(result["status"], "exported")
             self.assertEqual(result["artifact_count"], 1)
             self.assertEqual(result["integrity_verification"]["status"], "verified")
+            self.assertEqual(result["project_code"], "AE-2026-000042")
             self.assertEqual(verify_client_artifact_package(destination)["status"], "verified")
+            self.assertEqual(
+                verify_client_artifact_package(destination)["project_code"],
+                "AE-2026-000042",
+            )
             manifest = json.loads((destination / "manifest.json").read_text())
             artifact = destination / "qa-plan.json"
             self.assertEqual(
@@ -81,6 +89,7 @@ class ClientArtifactExportTests(unittest.TestCase):
     def test_existing_destination_is_never_overwritten(self):
         package = build_client_artifact_package(
             project_id="CLIENT-42",
+            project_code="AE-2026-000042",
             client_name=None,
             outputs={"qa_plan": {"passed": True}},
         )
@@ -108,6 +117,7 @@ class ClientArtifactExportTests(unittest.TestCase):
     def test_cleaned_records_are_exported_as_formula_safe_csv(self):
         package = build_client_artifact_package(
             project_id="CLIENT-42",
+            project_code="AE-2026-000042",
             client_name="Example Client",
             outputs={
                 "qa_plan": {"passed": True},
@@ -124,6 +134,7 @@ class ClientArtifactExportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_client_artifact_package(
                 project_id="CLIENT-42",
+            project_code="AE-2026-000042",
                 client_name=None,
                 outputs={
                     "qa_plan": {"passed": True},
@@ -135,6 +146,7 @@ class ClientArtifactExportTests(unittest.TestCase):
     def test_verifier_rejects_modified_artifact_bytes(self):
         package = build_client_artifact_package(
             project_id="CLIENT-42",
+            project_code="AE-2026-000042",
             client_name=None,
             outputs={"qa_plan": {"passed": True}},
         )
@@ -151,6 +163,7 @@ class ClientArtifactExportTests(unittest.TestCase):
     def test_verifier_rejects_unexpected_files(self):
         package = build_client_artifact_package(
             project_id="CLIENT-42",
+            project_code="AE-2026-000042",
             client_name=None,
             outputs={"qa_plan": {"passed": True}},
         )
@@ -167,6 +180,7 @@ class ClientArtifactExportTests(unittest.TestCase):
     def test_writer_rejects_manifest_as_an_artifact_name(self):
         package = build_client_artifact_package(
             project_id="CLIENT-42",
+            project_code="AE-2026-000042",
             client_name=None,
             outputs={"qa_plan": {"passed": True}},
         )
