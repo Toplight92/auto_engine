@@ -21,12 +21,14 @@ class ProjectLifecycle:
     MARKETING_HANDOFF_COMPLETED = "marketing_handoff_completed"
     INTERIOR_HANDOFF_COMPLETED = "interior_handoff_completed"
     AWAITING_SERVICE_EXECUTION = "awaiting_service_execution"
+    SERVICE_COMPLETED = "service_completed"
     DEPLOYED = "deployed"
 
     TERMINAL_STATES = {
         DESIGN_HANDOFF_COMPLETED,
         MARKETING_HANDOFF_COMPLETED,
         INTERIOR_HANDOFF_COMPLETED,
+        SERVICE_COMPLETED,
         DEPLOYED,
     }
 
@@ -43,12 +45,14 @@ class ProjectLifecycle:
             MARKETING_HANDOFF_COMPLETED,
             INTERIOR_HANDOFF_COMPLETED,
             AWAITING_SERVICE_EXECUTION,
+            SERVICE_COMPLETED,
         },
         AWAITING_SERVICE_EXECUTION: {
             AWAITING_SERVICE_EXECUTION,
             DESIGN_HANDOFF_COMPLETED,
             MARKETING_HANDOFF_COMPLETED,
             INTERIOR_HANDOFF_COMPLETED,
+            SERVICE_COMPLETED,
             READY_FOR_FINAL_REVIEW,
         },
         BLOCKED_FOR_DEPLOYMENT: {
@@ -95,6 +99,7 @@ class ProjectLifecycle:
             self.MARKETING_HANDOFF_COMPLETED,
             self.INTERIOR_HANDOFF_COMPLETED,
             self.AWAITING_SERVICE_EXECUTION,
+            self.SERVICE_COMPLETED,
             self.DEPLOYED,
         }
 
@@ -168,6 +173,13 @@ class ProjectLifecycle:
         return self.transition(
             project,
             self.AUTHORIZED_FOR_DEPLOYMENT,
+        )
+
+    def mark_service_completed(self, project: Project) -> Project:
+        """Mark a non-deployment service complete after verified execution and acceptance."""
+        return self.transition(
+            project,
+            self.SERVICE_COMPLETED,
         )
 
     def mark_awaiting_service_execution(self, project: Project) -> Project:
