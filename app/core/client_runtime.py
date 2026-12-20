@@ -22,6 +22,7 @@ def build_client_runtime_manifest(
     *,
     project_id: str,
     client_name: str | None,
+    project_code: str | None = None,
     required_capabilities: Iterable[str] = (),
     integrations: Iterable[Any] = (),
     workflow_trigger: str = "",
@@ -56,6 +57,7 @@ def build_client_runtime_manifest(
     return {
         "schema_version": "1.0",
         "project_id": project_id,
+        "project_code": project_code,
         "client_name": client_name or "Client",
         "tenant_namespace": namespace,
         "ownership": {
