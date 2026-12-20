@@ -17,6 +17,8 @@ class ClientRequest:
     # Raw upload content is transient; only parsed records enter analysis.
     data_content: Optional[str | bytes] = None
     data_format: Optional[str] = None
+    # Explicit owner selection for external provider accounts; never inferred.
+    provider_account_owner: Optional[str] = None
 
 
 @dataclass
