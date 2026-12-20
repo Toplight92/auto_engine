@@ -7,18 +7,18 @@ def apply_client_runtime_idempotency(files: dict[str, str]) -> None:
     """Make keyed job/workflow retries return the original job instead of duplicating it."""
     app = files["app.py"]
     app = app.replace(
-        "import json, os, re, sqlite3\\n",
-        "import hashlib, json, os, re, sqlite3\\n",
+        "import json, os, re, sqlite3\n",
+        "import hashlib, json, os, re, sqlite3\n",
         1,
     )
     app = app.replace(
-        '    d.execute("CREATE TABLE IF NOT EXISTS schedules(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, interval INTEGER, due REAL, enabled INTEGER DEFAULT 1)")\\n',
-        '    d.execute("CREATE TABLE IF NOT EXISTS schedules(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, interval INTEGER, due REAL, enabled INTEGER DEFAULT 1)")\\n'
-        '    d.execute("CREATE TABLE IF NOT EXISTS idempotency_records(request_key TEXT PRIMARY KEY, request_hash TEXT NOT NULL, job_id INTEGER NOT NULL)")\\n',
+        '    d.execute("CREATE TABLE IF NOT EXISTS schedules(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, interval INTEGER, due REAL, enabled INTEGER DEFAULT 1)")\n',
+        '    d.execute("CREATE TABLE IF NOT EXISTS schedules(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, interval INTEGER, due REAL, enabled INTEGER DEFAULT 1)")\n'
+        '    d.execute("CREATE TABLE IF NOT EXISTS idempotency_records(request_key TEXT PRIMARY KEY, request_hash TEXT NOT NULL, job_id INTEGER NOT NULL)")\n',
         1,
     )
     app = app.replace(
-        '            x=json.loads(self.rfile.read(n))\\n',
+        '            x=json.loads(self.rfile.read(n))\n',
         '''            raw=self.rfile.read(n)
             x=json.loads(raw)
             idempotency_key=self.headers.get("Idempotency-Key")
@@ -26,7 +26,7 @@ def apply_client_runtime_idempotency(files: dict[str, str]) -> None:
                 if self.path=="/schedules": return self.reply(400,{"error":"idempotency_not_supported_for_schedules"})
                 if not re.fullmatch(r"[A-Za-z0-9._:-]{8,128}",idempotency_key):
                     return self.reply(400,{"error":"invalid_idempotency_key"})
-            request_hash=hashlib.sha256(self.path.encode("utf-8")+b"\\\\0"+raw).hexdigest()
+            request_hash=hashlib.sha256(self.path.encode("utf-8")+b"\\0"+raw).hexdigest()
 ''',
         1,
     )
