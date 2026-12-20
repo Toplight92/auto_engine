@@ -1,0 +1,145 @@
+import unittest
+from tempfile import TemporaryDirectory
+
+from app.core.models import Project
+from app.core.orchestrator import Orchestrator
+from app.core.service_execution import (
+    ClientDeliveryChannel,
+    ClientDeliveryPreferences,
+    ServiceExecutionEvidence,
+)
+from app.core.state import EngineState
+from app.memory.project_memory import ProjectMemory
+
+
+class ServiceExecutionEvidenceTests(unittest.TestCase):
+    def test_delivery_preferences_allow_multiple_client_selected_channels(self):
+        preferences = ClientDeliveryPreferences(channels=[
+            ClientDeliveryChannel(channel="custodian"),
+            ClientDeliveryChannel(
+                channel="email",
+                destination="client@example.com",
+            ),
+            ClientDeliveryChannel(
+                channel="platform",
+                platform="Figma",
+                destination="client-workspace/team/project",
+            ),
+        ])
+        record = preferences.to_record()
+        self.assertEqual(
+            [item["channel"] for item in record["channels"]],
+            ["custodian", "email", "platform"],
+        )
+
+    def test_delivery_preferences_require_destination_for_email(self):
+        preferences = ClientDeliveryPreferences(channels=[
+            ClientDeliveryChannel(channel="email"),
+        ])
+        with self.assertRaisesRegex(ValueError, "destination is required"):
+            preferences.validate()
+
+    def test_external_platform_execution_requires_authorization_approval_and_verification(self):
+        evidence = ServiceExecutionEvidence(
+            route="external_platform",
+            provider="Figma",
+            authorization_reference="client-auth-42",
+            execution_reference="figma-file-123",
+            verification_reference="review-approval-17",
+        )
+        with self.assertRaisesRegex(ValueError, "approval evidence is required"):
+            evidence.validate()
+
+    def test_existing_system_execution_requires_backup_and_rollback(self):
+        evidence = ServiceExecutionEvidence(
+            route="existing_system",
+            provider="Client CRM",
+            authorization_reference="scope-auth-1",
+            approval_reference="change-approval-1",
+            execution_reference="change-set-1",
+            verification_reference="test-run-1",
+        )
+        with self.assertRaisesRegex(ValueError, "backup and rollback"):
+            evidence.validate()
+
+    def test_verified_external_execution_completes_specialist_project(self):
+        with TemporaryDirectory() as temp_dir:
+            state = EngineState()
+            memory = ProjectMemory(base_dir=temp_dir)
+            orchestrator = Orchestrator(
+                state=state,
+                project_memory=memory,
+            )
+            project = Project(
+                project_id="AE-TEST-EXECUTION",
+                current_stage="delivery",
+                status="awaiting_service_execution",
+                agent_outputs={
+                    "classification": {"categories": ["interior_design"]},
+                },
+            )
+            memory.save_project(project)
+
+            orchestrator.set_client_delivery_preferences(
+                project.project_id,
+                ClientDeliveryPreferences(channels=[
+                    ClientDeliveryChannel(channel="custodian"),
+                    ClientDeliveryChannel(
+                        channel="email",
+                        destination="client@example.com",
+                    ),
+                ]),
+            )
+            evidence = ServiceExecutionEvidence(
+                route="external_platform",
+                provider="Coohom",
+                authorization_reference="workspace-access-approval",
+                approval_reference="client-design-approval",
+                execution_reference="coohom-project-778",
+                verification_reference="client-review-approved-778",
+            )
+            record = orchestrator.record_service_execution(
+                project.project_id,
+                evidence,
+            )
+            saved = memory.load_project_object(project.project_id)
+            self.assertEqual(record["status"], "verified_execution_recorded")
+            self.assertEqual(saved.status, "interior_handoff_completed")
+            self.assertEqual(
+                saved.agent_outputs["service_execution"]["provider"],
+                "Coohom",
+            )
+
+    def test_external_execution_cannot_complete_without_delivery_preferences(self):
+        with TemporaryDirectory() as temp_dir:
+            state = EngineState()
+            memory = ProjectMemory(base_dir=temp_dir)
+            orchestrator = Orchestrator(state=state, project_memory=memory)
+            project = Project(
+                project_id="AE-TEST-NO-DELIVERY",
+                current_stage="delivery",
+                status="awaiting_service_execution",
+                agent_outputs={
+                    "classification": {"categories": ["ui_ux_design"]},
+                },
+            )
+            memory.save_project(project)
+            evidence = ServiceExecutionEvidence(
+                route="external_platform",
+                provider="Figma",
+                authorization_reference="workspace-access",
+                approval_reference="client-approval",
+                execution_reference="figma-file-999",
+                verification_reference="review-999",
+            )
+            with self.assertRaisesRegex(RuntimeError, "delivery preferences"):
+                orchestrator.record_service_execution(
+                    project.project_id,
+                    evidence,
+                )
+            saved = memory.load_project_object(project.project_id)
+            self.assertEqual(saved.status, "awaiting_service_execution")
+
+
+if __name__ == "__main__":
+    unittest.main()
