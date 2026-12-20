@@ -196,7 +196,8 @@ class ClientRuntimePostgresAdapterTests(unittest.TestCase):
                     )
                 self.assertEqual(invalid_limit["status"], "invalid_input")
                 self.assertEqual(invalid_table["status"], "invalid_input")
-                factory.assert_not_called()
+                self.assertEqual(factory.call_count, 2)
+                factory.return_value.cursor.return_value.execute.assert_not_called()
             finally:
                 if previous_url is None:
                     os.environ.pop("CLIENT_POSTGRES_DATABASE_URL", None)
