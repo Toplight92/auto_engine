@@ -248,8 +248,8 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
                         },
                     }
                 )
-                self.assertEqual(status, 409)
-                self.assertEqual(body["error"], "workflow_submission_required")
+                self.assertEqual(status, 403)
+                self.assertEqual(body["error"], "task_execution_disabled")
             finally:
                 self.stop_api()
 
@@ -328,8 +328,8 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
                         "payload": {"records": [1, 2, 3]},
                     }
                 )
-                self.assertEqual(status, 403)
-                self.assertEqual(body["error"], "task_execution_disabled")
+                self.assertEqual(status, 409)
+                self.assertEqual(body["error"], "workflow_submission_required")
                 self.assertFalse((Path(root) / "client.sqlite3").exists())
             finally:
                 self.stop_api()
