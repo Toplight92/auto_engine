@@ -141,6 +141,48 @@ def handle(task_name, payload):
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 DB=os.environ.get("CLIENT_DATABASE_PATH","/data/client.sqlite3")
 TOKEN=os.environ.get("CLIENT_API_TOKEN","")
+CONTRACT=os.path.join(os.path.dirname(__file__),"task-contract.json")
+CONTRACT_REQUIRED=False
+def schema_matches(value,schema):
+    if not isinstance(schema,dict): return False
+    kind=schema.get("type")
+    if kind=="object":
+        if not isinstance(value,dict): return False
+        if any(key not in value for key in schema.get("required",[])): return False
+        properties=schema.get("properties",{})
+        extra=schema.get("additionalProperties",True)
+        if extra is False and any(key not in properties for key in value): return False
+        for key,item in value.items():
+            if key in properties and not schema_matches(item,properties[key]): return False
+            if key not in properties and isinstance(extra,dict) and not schema_matches(item,extra): return False
+        return True
+    if kind=="array":
+        if not isinstance(value,list): return False
+        item_schema=schema.get("items")
+        return item_schema is None or all(schema_matches(item,item_schema) for item in value)
+    if kind=="string":
+        return isinstance(value,str) and len(value)>=schema.get("minLength",0)
+    return True
+def contract_rejection(step_id,task,payload):
+    if not CONTRACT_REQUIRED: return None
+    if not os.path.isfile(CONTRACT): return (503,"task_contract_missing")
+    try:
+        with open(CONTRACT,encoding="utf-8") as contract_file: contract=json.load(contract_file)
+    except Exception:
+        return (503,"task_contract_invalid")
+    if contract.get("workflow_approved") is not True or contract.get("contract_status")!="ready":
+        return (403,"task_contract_not_ready")
+    definitions=contract.get("task_definitions",[])
+    definition=next((item for item in definitions if item.get("step_id")==step_id),None)
+    if definition is None or definition.get("task_name")!=task:
+        return (400,"task_not_in_contract")
+    if not schema_matches(payload,definition.get("payload_schema",{})):
+        return (400,"invalid_task_payload")
+    if definition.get("depends_on") or definition.get("requires_human_approval"):
+        return (409,"workflow_control_required")
+    if contract.get("execution_enabled") is not True:
+        return (403,"task_execution_disabled")
+    return None
 def dbopen():
     os.makedirs(os.path.dirname(DB),exist_ok=True)
     d=sqlite3.connect(DB,timeout=10)
@@ -175,8 +217,10 @@ class API(BaseHTTPRequestHandler):
         try:
             n=int(self.headers.get("Content-Length","0"))
             if n<2 or n>65536: return self.reply(400,{"error":"invalid_size"})
-            x=json.loads(self.rfile.read(n)); task=x.get("task_name"); payload=x.get("payload",{})
+            x=json.loads(self.rfile.read(n)); task=x.get("task_name"); payload=x.get("payload",{}); step_id=x.get("step_id")
             if not isinstance(task,str) or not task.strip() or len(task)>120 or not isinstance(payload,dict): return self.reply(400,{"error":"invalid_fields"})
+            rejection=contract_rejection(step_id,task,payload)
+            if rejection is not None: return self.reply(rejection[0],{"error":rejection[1]})
             d=dbopen()
             if self.path=="/jobs":
                 c=d.execute("INSERT INTO jobs(task,payload) VALUES (?,?)",(task,json.dumps(payload))); result={"job_id":c.lastrowid,"status":"queued"}
@@ -291,6 +335,7 @@ while True:
 """
     compose += "volumes:\n  client_data:\n"
     if validated_contract is not None:
+      app = app.replace("CONTRACT_REQUIRED=False", "CONTRACT_REQUIRED=True")
       worker = worker.replace("CONTRACT_REQUIRED=False", "CONTRACT_REQUIRED=True")
       allowed = sorted({item["task_name"] for item in validated_contract["task_definitions"]})
       tasks = tasks.replace(
