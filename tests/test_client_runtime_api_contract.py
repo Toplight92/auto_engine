@@ -98,7 +98,7 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
             hashed = sorted(
                 [
                     {"filename": item["filename"], "sha256": item["sha256"]}
-                    for item in file_entries
+                    for item in entries.values()
                 ],
                 key=lambda item: item["filename"],
             )
