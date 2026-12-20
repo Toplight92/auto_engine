@@ -10,11 +10,11 @@ def apply_client_runtime_resilience(files: dict[str, str]) -> None:
 STALE_JOB_SECONDS=max(300,min(3600,int(os.environ.get("CLIENT_STALE_JOB_SECONDS","900"))))
 """
     if "MAX_JOB_ATTEMPTS=" not in worker:
-        contract_anchor = "CONTRACT_REQUIRED=True\\n"
+        contract_anchor = "CONTRACT_REQUIRED=True\n"
         if contract_anchor in worker:
             worker = worker.replace(contract_anchor, contract_anchor + recovery_settings, 1)
         else:
-            contract_anchor = "CONTRACT_REQUIRED=False\\n"
+            contract_anchor = "CONTRACT_REQUIRED=False\n"
             if contract_anchor not in worker:
                 raise ValueError("Generated worker contract setting insertion point was not found.")
             worker = worker.replace(contract_anchor, contract_anchor + recovery_settings, 1)
