@@ -7,7 +7,7 @@ which account principal must authorize an adapter and which scopes are required.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from typing import Dict, List, Literal, Optional
+from typing import Any, Callable, Dict, List, Literal, Optional
 
 
 ConnectionOwner = Literal["engine_owner", "client"]
@@ -128,13 +128,30 @@ class ProviderConnectionRegistry:
     def __init__(self) -> None:
         self._adapters: Dict[str, ProviderAdapterProfile] = {}
         self._connections: Dict[str, ProviderConnection] = {}
+        self._executors: Dict[str, Callable[..., Dict[str, Any]]] = {}
 
-    def register_adapter(self, adapter: ProviderAdapterProfile) -> None:
+    def register_adapter(
+        self,
+        adapter: ProviderAdapterProfile,
+        *,
+        executor: Optional[Callable[..., Dict[str, Any]]] = None,
+    ) -> None:
+        """Register a profile and, separately, its callable implementation.
+
+        The executor receives the selected non-secret connection metadata,
+        operation name, and operation arguments. It must resolve credentials
+        through its own secure runtime and return provider, operation, success,
+        and execution_reference fields. Secret values must never be returned.
+        """
         adapter.validate()
+        if executor is not None and not callable(executor):
+            raise TypeError("executor must be callable when supplied.")
         key = adapter.provider.casefold()
         if key in self._adapters:
             raise ValueError(f"Provider adapter already registered: {adapter.provider}")
         self._adapters[key] = adapter
+        if executor is not None:
+            self._executors[key] = executor
 
     def register_connection(self, connection: ProviderConnection) -> None:
         connection.validate()
@@ -181,6 +198,20 @@ class ProviderConnectionRegistry:
                 reason="The registered adapter does not implement this capability and operation.",
             )
 
+        if not adapter.production_ready:
+            return ProviderExecutionResolution(
+                status="provider_unavailable", provider=provider, capability=capability,
+                operation=operation, account_owner=account_owner, adapter_id=adapter.adapter_id,
+                reason="The provider adapter is not marked production-ready.",
+            )
+
+        if provider.casefold() not in self._executors:
+            return ProviderExecutionResolution(
+                status="provider_unavailable", provider=provider, capability=capability,
+                operation=operation, account_owner=account_owner, adapter_id=adapter.adapter_id,
+                reason="An adapter profile exists, but no callable execution implementation is registered.",
+            )
+
         candidates = [
             item for item in self._connections.values()
             if item.provider.casefold() == provider.casefold()
@@ -220,6 +251,65 @@ class ProviderConnectionRegistry:
             ),
             reason="The selected account owner must connect or authorize an account.",
         )
+
+    def execute(
+        self,
+        resolution: ProviderExecutionResolution,
+        *,
+        arguments: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Invoke the exact resolved adapter and return minimal execution evidence."""
+        if not isinstance(resolution, ProviderExecutionResolution):
+            raise TypeError("resolution must be ProviderExecutionResolution.")
+        if resolution.status != "ready":
+            raise RuntimeError("Provider execution requires a ready resolution.")
+        executor = self._executors.get(resolution.provider.casefold())
+        adapter = self._adapters.get(resolution.provider.casefold())
+        connection = self._connections.get(resolution.connection_id)
+        if executor is None or adapter is None:
+            raise RuntimeError("The resolved provider adapter is no longer executable.")
+        if connection is None or connection.status != "active":
+            raise RuntimeError("The resolved provider connection is no longer active.")
+        if (
+            connection.provider.casefold() != resolution.provider.casefold()
+            or connection.owner != resolution.account_owner
+            or connection.execution_method != resolution.execution_method
+            or adapter.adapter_id != resolution.adapter_id
+            or resolution.operation not in adapter.operations
+            or resolution.capability not in adapter.capabilities
+        ):
+            raise PermissionError("The provider resolution no longer matches its adapter and account.")
+        payload = arguments or {}
+        if not isinstance(payload, dict):
+            raise TypeError("Provider operation arguments must be a dictionary.")
+
+        result = executor(
+            connection=connection,
+            operation=resolution.operation,
+            arguments=dict(payload),
+        )
+        if not isinstance(result, dict):
+            raise TypeError("Provider adapter must return a result dictionary.")
+        if result.get("success") is not True:
+            raise RuntimeError("Provider adapter did not confirm successful execution.")
+        if str(result.get("provider", "")).casefold() != resolution.provider.casefold():
+            raise ValueError("Provider adapter result does not match the resolved provider.")
+        if result.get("operation") != resolution.operation:
+            raise ValueError("Provider adapter result does not match the resolved operation.")
+        execution_reference = result.get("execution_reference")
+        if not isinstance(execution_reference, str) or not execution_reference.strip():
+            raise ValueError("Provider adapter must return a non-empty execution_reference.")
+
+        return {
+            "status": "executed",
+            "provider": resolution.provider,
+            "operation": resolution.operation,
+            "capability": resolution.capability,
+            "account_owner": resolution.account_owner,
+            "connection_id": resolution.connection_id,
+            "adapter_id": resolution.adapter_id,
+            "execution_reference": execution_reference.strip(),
+        }
 
     def get_connection(self, connection_id: str) -> Optional[ProviderConnection]:
         return self._connections.get(connection_id)

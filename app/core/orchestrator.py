@@ -1500,9 +1500,14 @@ class Orchestrator:
                 project_id=project.project_id if project else None,
             )
 
-    def register_provider_adapter(self, adapter: ProviderAdapterProfile) -> None:
-        """Register a real provider adapter contract for orchestration."""
-        self.provider_connection_registry.register_adapter(adapter)
+    def register_provider_adapter(
+        self,
+        adapter: ProviderAdapterProfile,
+        *,
+        executor=None,
+    ) -> None:
+        """Register an adapter profile and its callable implementation."""
+        self.provider_connection_registry.register_adapter(adapter, executor=executor)
 
     def register_provider_connection(self, connection: ProviderConnection) -> None:
         """Register non-secret account metadata for an owner- or client-controlled provider."""
@@ -1585,6 +1590,64 @@ class Orchestrator:
         )
         self.project_memory.save_project(project)
         return resolution
+
+    def execute_project_provider_operation(
+        self,
+        project_id: str,
+        *,
+        provider: str,
+        capability: str,
+        operation: str,
+        purpose: str,
+        arguments: Optional[Dict[str, Any]] = None,
+        account_owner: Optional[str] = None,
+        requested_by: str = "engine_owner",
+    ) -> Dict[str, Any]:
+        """Resolve and invoke one registered provider operation for a project.
+
+        Operation arguments are transient. Only the minimal execution reference
+        and resolved account metadata are persisted; adapter credentials and
+        provider response payloads are never copied into project state.
+        """
+        resolution = self.resolve_project_provider_execution(
+            project_id,
+            provider=provider,
+            capability=capability,
+            operation=operation,
+            account_owner=account_owner,
+            purpose=purpose,
+            requested_by=requested_by,
+        )
+        if resolution.status != "ready":
+            return {
+                "status": resolution.status,
+                "provider": resolution.provider,
+                "operation": resolution.operation,
+                "account_owner": resolution.account_owner,
+                "reason": resolution.reason,
+            }
+
+        execution = self.provider_connection_registry.execute(
+            resolution,
+            arguments=arguments,
+        )
+        project = self.recover_project(project_id)
+        if project is None:
+            raise ValueError(f"Project not found after provider execution: {project_id}")
+        project.agent_outputs.setdefault("provider_execution_results", []).append(execution)
+        self.project_memory.record_event(
+            project.project_id,
+            event_type="provider_operation_executed",
+            details={
+                "provider": execution["provider"],
+                "operation": execution["operation"],
+                "account_owner": execution["account_owner"],
+                "connection_id": execution["connection_id"],
+                "execution_reference": execution["execution_reference"],
+            },
+        )
+        self.project_memory.save_project(project)
+        return execution
 
     def configure_backup_automation(
         self,

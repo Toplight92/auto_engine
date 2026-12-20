@@ -19,8 +19,14 @@ class ProviderConnectionRegistryTests(unittest.TestCase):
                 operations=["create_design", "update_design"],
                 execution_methods=["api"],
                 required_scopes=["file_content:write", "file_content:read"],
-                production_ready=False,
-            )
+                production_ready=True,
+            ),
+            executor=lambda connection, operation, arguments: {
+                "success": True,
+                "provider": connection.provider,
+                "operation": operation,
+                "execution_reference": "provider-job-123",
+            },
         )
 
     def _connection(self, *, owner="engine_owner", scopes=None, connection_id="figma-owner"):
@@ -130,6 +136,59 @@ class ProviderConnectionRegistryTests(unittest.TestCase):
         self.registry.register_connection(self._connection())
         with self.assertRaises(ValueError):
             self.registry.register_connection(self._connection())
+
+    def test_adapter_execution_uses_the_resolved_account_and_returns_minimal_evidence(self):
+        self.registry.register_connection(self._connection(owner="client", connection_id="figma-client"))
+        resolution = self.registry.resolve(
+            provider="figma", capability="ui_ux_design", operation="create_design",
+            account_owner="client", requested_by="client", purpose="Create approved design",
+        )
+        result = self.registry.execute(
+            resolution,
+            arguments={"design_name": "Approved portal"},
+        )
+        self.assertEqual(result["status"], "executed")
+        self.assertEqual(result["account_owner"], "client")
+        self.assertEqual(result["connection_id"], "figma-client")
+        self.assertEqual(result["execution_reference"], "provider-job-123")
+        self.assertNotIn("secret_ref", str(result))
+
+    def test_profile_without_callable_implementation_is_not_executable(self):
+        registry = ProviderConnectionRegistry()
+        registry.register_adapter(ProviderAdapterProfile(
+            provider="figma", adapter_id="figma_api_v1",
+            implementation_ref="app.integrations.figma.FigmaAdapter",
+            capabilities=["ui_ux_design"], operations=["create_design"],
+            execution_methods=["api"], production_ready=True,
+        ))
+        result = registry.resolve(
+            provider="figma", capability="ui_ux_design", operation="create_design",
+            account_owner="engine_owner", purpose="Create approved design",
+        )
+        self.assertEqual(result.status, "provider_unavailable")
+        self.assertIn("no callable execution implementation", result.reason)
+
+    def test_execution_rejects_adapter_result_for_a_different_provider_or_operation(self):
+        registry = ProviderConnectionRegistry()
+        registry.register_adapter(
+            ProviderAdapterProfile(
+                provider="figma", adapter_id="figma_api_v1",
+                implementation_ref="app.integrations.figma.FigmaAdapter",
+                capabilities=["ui_ux_design"], operations=["create_design"],
+                execution_methods=["api"], production_ready=True,
+            ),
+            executor=lambda connection, operation, arguments: {
+                "success": True, "provider": "other", "operation": operation,
+                "execution_reference": "job-123",
+            },
+        )
+        registry.register_connection(self._connection())
+        resolution = registry.resolve(
+            provider="figma", capability="ui_ux_design", operation="create_design",
+            account_owner="engine_owner", purpose="Create approved design",
+        )
+        with self.assertRaisesRegex(ValueError, "does not match the resolved provider"):
+            registry.execute(resolution)
 
 
 if __name__ == "__main__":

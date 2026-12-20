@@ -35,7 +35,14 @@ class OrchestratorProviderConnectionTests(unittest.TestCase):
                 operations=["create_design"],
                 execution_methods=["api"],
                 required_scopes=["file_content:write"],
-            )
+                production_ready=True,
+            ),
+            executor=lambda connection, operation, arguments: {
+                "success": True,
+                "provider": connection.provider,
+                "operation": operation,
+                "execution_reference": "figma-job-456",
+            },
         )
 
     def _connection(self, owner):
@@ -219,6 +226,23 @@ class OrchestratorProviderConnectionTests(unittest.TestCase):
             saved.agent_outputs["provider_execution_resolutions"][-1]["status"],
             "provider_unavailable",
         )
+
+    def test_project_provider_execution_invokes_only_the_resolved_connection(self):
+        self.orchestrator.register_provider_connection(self._connection("client"))
+        result = self.orchestrator.execute_project_provider_operation(
+            self.project.project_id,
+            provider="figma", capability="ui_ux_design", operation="create_design",
+            account_owner="client", requested_by="client",
+            purpose="Create approved design in client's workspace",
+            arguments={"design_name": "Approved portal"},
+        )
+        self.assertEqual(result["status"], "executed")
+        self.assertEqual(result["account_owner"], "client")
+        self.assertEqual(result["connection_id"], "figma-client")
+        saved = self.memory.load_project_object(self.project.project_id)
+        self.assertEqual(saved.agent_outputs["provider_execution_results"][-1], result)
+        self.assertNotIn("design_name", str(saved.agent_outputs))
+        self.assertNotIn("secret-manager://", str(saved.agent_outputs))
 
 
 if __name__ == "__main__":
