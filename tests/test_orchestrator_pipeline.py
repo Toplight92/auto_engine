@@ -485,6 +485,7 @@ class OrchestratorPipelineTests(unittest.TestCase):
             raw_request="Build a Figma automation system for a client.",
             client_name="Regression Test",
             source="upgrade_reaudit_regression",
+            provider_account_owner="engine_owner",
         )
 
         result = orchestrator.run_engineering_pipeline(request)
@@ -739,6 +740,7 @@ class OrchestratorPipelineTests(unittest.TestCase):
             ),
             client_name="Digital Marketing Pipeline Test Client",
             source="digital_marketing_pipeline_regression",
+            provider_account_owner="engine_owner",
         )
 
         result = orchestrator.run_engineering_pipeline(request)
@@ -802,6 +804,7 @@ class OrchestratorPipelineTests(unittest.TestCase):
             ),
             client_name="Interior Design Pipeline Test Client",
             source="interior_design_pipeline_regression",
+            provider_account_owner="engine_owner",
         )
 
         result = orchestrator.run_engineering_pipeline(request)

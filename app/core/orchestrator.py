@@ -658,6 +658,35 @@ class Orchestrator:
                 provider_account_owner=request.provider_account_owner,
             )
 
+            # Provider-backed specialist work must not proceed until the client
+            # explicitly selects which account owns the external workspace.
+            # Other discovery questions remain available to the Custodian and
+            # do not block unrelated engineering work at this boundary.
+            if "provider_account_owner" in assessment.missing_information:
+                project.agent_outputs.update({
+                    "request_metadata": project.agent_outputs.get("request_metadata", {}),
+                    "classification": classification,
+                    "requirements_assessment": assessment,
+                })
+                self.set_stage("requirements")
+                self.project_memory.save_project(project)
+                return PipelineResult(
+                    success=False,
+                    stage="requirements",
+                    message=(
+                        "Provider account ownership must be confirmed before "
+                        "specialist provider work can proceed. No external "
+                        "provider account has been selected or accessed."
+                    ),
+                    project_id=project.project_id,
+                    project_code=project.project_code,
+                    data={
+                        "classification": classification,
+                        "requirements": assessment,
+                        "missing_input": "provider_account_owner",
+                    },
+                )
+
             # Decompose the user's stated outcome into concrete functions
             # before auditing the registry. This lets unfamiliar platform
             # objectives expose their missing capabilities instead of

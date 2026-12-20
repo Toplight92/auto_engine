@@ -147,6 +147,38 @@ class OrchestratorProviderConnectionTests(unittest.TestCase):
             any("Auto Engine owner's account" in q for q in assessment.questions_for_client)
         )
 
+    def test_pipeline_stops_before_specialist_work_when_account_owner_is_missing(self):
+        from unittest.mock import patch
+        from app.agents.classifier import ProjectClassification
+        from app.core.models import ClientRequest
+
+        request = ClientRequest(
+            raw_request="Create a UI/UX design for a customer portal.",
+            client_name="Requirements Gate Test Client",
+        )
+        classification = ProjectClassification(
+            categories=["ui_ux_design"],
+            required_capabilities=[],
+            design_intents=["web_app"],
+        )
+        with patch.object(
+            self.orchestrator.classifier_agent,
+            "classify",
+            return_value=classification,
+        ):
+            result = self.orchestrator.run_engineering_pipeline(request)
+
+        self.assertFalse(result.success)
+        self.assertEqual(result.stage, "requirements")
+        self.assertEqual(result.data["missing_input"], "provider_account_owner")
+        saved = self.memory.load_project_object(result.project_id)
+        self.assertEqual(saved.current_stage, "requirements")
+        self.assertNotIn("design_specification", saved.agent_outputs)
+        self.assertIn(
+            "provider_account_owner",
+            saved.agent_outputs["requirements_assessment"]["missing_information"],
+        )
+
     def test_requirements_accept_explicit_provider_account_owner(self):
         from app.agents.requirements import RequirementsAgent
         from app.core.models import ClientRequest
