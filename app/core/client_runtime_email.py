@@ -135,7 +135,7 @@ def execute_client_email(**kwargs):
             return {
                 "success": False, "status": "connection_failed",
                 "operation": operation, "provider": "smtp",
-                "provider_contacted": connection is not None,
+                "provider_contacted": True,
                 "error": "SMTP verification failed (" + type(exc).__name__ + ").",
             }
         finally:
@@ -210,7 +210,7 @@ def execute_client_email(**kwargs):
         return {
             "success": False, "status": "send_failed",
             "operation": operation, "provider": "smtp",
-            "provider_contacted": connection is not None,
+            "provider_contacted": True,
             "error": "SMTP send failed (" + type(exc).__name__ + ").",
         }
     finally:
