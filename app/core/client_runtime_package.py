@@ -196,6 +196,8 @@ def execution_authorized(contract_path, authorization_path, contract, key):
         authorization = json.loads(authorization_file.read_text(encoding="utf-8"))
         contract_digest = hashlib.sha256(contract_file.read_bytes()).hexdigest()
         manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+        if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), list):
+            return False
         if (
             manifest.get("package_status") != "generated_scaffold"
             or manifest.get("project_id") != contract.get("project_id")
@@ -216,7 +218,7 @@ def execution_authorized(contract_path, authorization_path, contract, key):
         ):
             return False
         package_digest = _runtime_package_digest(Path(contract_path).parent)
-    except (OSError, UnicodeError, json.JSONDecodeError):
+    except (OSError, UnicodeError, json.JSONDecodeError, TypeError, AttributeError):
         return False
     required = {
         "schema_version",
