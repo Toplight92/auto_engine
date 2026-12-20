@@ -783,8 +783,192 @@ while True:
         'ALLOWED_TASKS = frozenset({"validate_required_fields", "count_records", "filter_records", "map_fields", "render_template"})',
         "ALLOWED_TASKS = frozenset(" + repr(tuple(allowed)) + ")",
       )
+    deployment_validator = r'''"""Client-side acceptance checks for an independently deployed runtime."""
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
+import urllib.error
+import urllib.request
+
+
+def _request(base_url, path, token=None):
+    headers = {}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    request = urllib.request.Request(base_url.rstrip("/") + path, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.status, json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        try:
+            body = json.loads(exc.read().decode("utf-8"))
+        except Exception:
+            body = {}
+        return exc.code, body
+
+
+def _token_from_environment():
+    token = os.environ.get("CLIENT_API_TOKEN", "")
+    if token:
+        return token
+    env_file = Path(".env")
+    if env_file.is_file() and not env_file.is_symlink():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            if line.strip().startswith("CLIENT_API_TOKEN="):
+                return line.split("=", 1)[1].strip().strip('"').strip("'")
+    return ""
+
+
+def _check(name, passed, detail):
+    return {"name": name, "passed": bool(passed), "detail": str(detail)[:300]}
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Validate a client-owned runtime independently of Auto Engine."
+    )
+    parser.add_argument("--base-url", default="http://127.0.0.1:8080")
+    parser.add_argument(
+        "--confirm-auto-engine-disconnected",
+        action="store_true",
+        help="Confirm Auto Engine has been shut down/disconnected for this project.",
+    )
+    parser.add_argument(
+        "--restart-services",
+        action="store_true",
+        help="Restart client runtime services to test recovery and persistent storage.",
+    )
+    parser.add_argument("--evidence", default="deployment-validation.json")
+    args = parser.parse_args()
+
+    root = Path(__file__).resolve().parent
+    manifest_path = root / "manifest.json"
+    checks = []
+    if not args.confirm_auto_engine_disconnected:
+        raise SystemExit(
+            "Run this acceptance test only after Auto Engine is disconnected; "
+            "pass --confirm-auto-engine-disconnected to record that operator confirmation."
+        )
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if (
+            manifest.get("package_status") != "generated_scaffold"
+            or manifest.get("auto_engine_runtime_dependency") is not False
+        ):
+            raise ValueError("Runtime manifest does not describe an independent client package.")
+        checks.append(_check("project_identity", True, manifest.get("project_code", "")))
+    except Exception as exc:
+        checks.append(_check("project_identity", False, type(exc).__name__))
+        manifest = {}
+
+    token = _token_from_environment()
+    checks.append(_check("client_api_secret", bool(token) and len(token) >= 32, "Secret present; value not recorded."))
+
+    try:
+        config = subprocess.run(
+            ["docker", "compose", "config", "--quiet"],
+            cwd=root, capture_output=True, text=True, timeout=30,
+        )
+        checks.append(_check("compose_configuration", config.returncode == 0, config.stderr or "Docker Compose configuration valid."))
+    except Exception as exc:
+        checks.append(_check("compose_configuration", False, type(exc).__name__))
+
+    try:
+        running = subprocess.run(
+            ["docker", "compose", "ps", "--services", "--filter", "status=running"],
+            cwd=root, capture_output=True, text=True, timeout=30,
+        )
+        services = set(running.stdout.splitlines()) if running.returncode == 0 else set()
+        required = {"api", "worker"}
+        if any(isinstance(item, dict) and item.get("name") == "client_scheduler" and item.get("required") for item in manifest.get("runtime_services", [])):
+            required.add("scheduler")
+        missing = sorted(required - services)
+        checks.append(_check("runtime_services", running.returncode == 0 and not missing, "Missing services: " + ", ".join(missing) if missing else "Required client services are running."))
+    except Exception as exc:
+        checks.append(_check("runtime_services", False, type(exc).__name__))
+
+    try:
+        status, body = _request(args.base_url, "/health")
+        checks.append(_check("api_health", status == 200 and body.get("status") == "healthy", "HTTP " + str(status)))
+    except Exception as exc:
+        checks.append(_check("api_health", False, type(exc).__name__))
+
+    try:
+        unauth_status, _ = _request(args.base_url, "/jobs/2147483647")
+        auth_status, auth_body = _request(args.base_url, "/jobs/2147483647", token)
+        checks.append(_check(
+            "api_authentication",
+            unauth_status == 401 and auth_status == 404 and auth_body.get("error") == "job_not_found",
+            "Unauthenticated request rejected and authenticated lookup reached the job store."
+        ))
+    except Exception as exc:
+        checks.append(_check("api_authentication", False, type(exc).__name__))
+
+    if args.restart_services:
+        try:
+            restart = subprocess.run(
+                ["docker", "compose", "restart"],
+                cwd=root, capture_output=True, text=True, timeout=90,
+            )
+            checks.append(_check("runtime_restart", restart.returncode == 0, restart.stderr or "Client services restarted."))
+            healthy = False
+            for _ in range(20):
+                try:
+                    status, body = _request(args.base_url, "/health")
+                    healthy = status == 200 and body.get("status") == "healthy"
+                except Exception:
+                    healthy = False
+                if healthy:
+                    break
+                time.sleep(2)
+            checks.append(_check("health_after_restart", healthy, "Client API recovered after restart." if healthy else "Client API did not recover within 40 seconds."))
+        except Exception as exc:
+            checks.append(_check("runtime_restart", False, type(exc).__name__))
+            checks.append(_check("health_after_restart", False, "Restart was not completed."))
+
+    passed = all(item["passed"] for item in checks)
+    evidence = {
+        "schema_version": "1.0",
+        "project_id": manifest.get("project_id"),
+        "project_code": manifest.get("project_code"),
+        "status": "DEPLOYMENT_VALIDATED" if passed else "DEPLOYMENT_NOT_VALIDATED",
+        "verified": passed,
+        "auto_engine_disconnected": {
+            "operator_confirmed": True,
+            "confirmation_flag": "--confirm-auto-engine-disconnected",
+        },
+        "checks": checks,
+        "validated_at": datetime.now(timezone.utc).isoformat() if passed else None,
+        "limitations": [
+            "Auto Engine disconnection is an operator confirmation, not a remote process inspection.",
+            "This acceptance test validates the runtime scaffold and API boundary; it does not certify client-specific business logic, external integrations, TLS, backups, or production readiness.",
+        ],
+    }
+    Path(args.evidence).write_text(
+        json.dumps(evidence, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    print(json.dumps({
+        "status": evidence["status"],
+        "project_code": evidence["project_code"],
+        "passed_checks": sum(1 for item in checks if item["passed"]),
+        "total_checks": len(checks),
+        "evidence_file": args.evidence,
+    }, ensure_ascii=False))
+    raise SystemExit(0 if passed else 1)
+
+
+if __name__ == "__main__":
+    main()
+'''
+
     files = {
       "app.py":app,"worker.py":worker,"tasks.py":tasks,
+      "validate_deployment.py":deployment_validator,
       "requirements.txt":"",
       ".env.example":"CLIENT_API_TOKEN=replace-with-a-long-random-client-secret\nCLIENT_EXECUTION_AUTHORIZATION_KEY=replace-with-at-least-32-random-characters\nCLIENT_DATABASE_PATH=/data/client.sqlite3\n",
       ".dockerignore":".env\n.git\n__pycache__\n*.pyc\n",
@@ -809,7 +993,15 @@ and authorization, rate limiting, monitoring, backups and tested restores.
 
 {"Execution starts disabled. After the client approves the workflow and independently validates the deployment, put a separate random CLIENT_EXECUTION_AUTHORIZATION_KEY (at least 32 characters) in .env and run authorize_execution.py in this package directory with --approved-by, --approval-reference, and --deployment-validation-reference. The command records a signed authorization bound to the exact task contract and runtime files, then updates the integrity manifest. Rebuild/restart the runtime with docker compose up --build -d to apply it. The references are recorded, not independently verified." if validated_contract else "No workflow execution contract is included in this generic runtime scaffold."}
 
-No hosting has been provisioned and no independent deployment test has run.
+No hosting has been provisioned. After deployment, run
+\`python validate_deployment.py --confirm-auto-engine-disconnected\` from this
+directory on the client-owned host. Add \`--restart-services\` to include a
+runtime restart/recovery check. The script checks the Compose configuration,
+required running services, API health, authentication boundary and (optionally)
+health recovery after restart, then writes a deployment evidence JSON file.
+The disconnection flag records an operator confirmation; it cannot remotely
+prove that Auto Engine is stopped. A successful scaffold check is not a
+production-readiness certification.
 """
     }
     if scheduled: files["scheduler.py"]=scheduler
