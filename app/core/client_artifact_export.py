@@ -86,10 +86,13 @@ def _safe_project_id(project_id: str) -> str:
 def build_client_artifact_package(
     *,
     project_id: str,
+    project_code: str,
     client_name: str | None,
     outputs: dict[str, Any],
 ) -> dict[str, Any]:
     """Build a package from actual, non-empty pipeline outputs."""
+    if not isinstance(project_code, str) or not project_code.strip():
+        raise ValueError("A non-empty permanent project_code is required.")
     if not isinstance(outputs, dict):
         raise ValueError("outputs must be a dictionary.")
     files: dict[str, str] = {}
@@ -114,6 +117,7 @@ def build_client_artifact_package(
     return {
         "schema_version": "1.0",
         "project_id": project_id,
+        "project_code": project_code.strip(),
         "project_directory": _safe_project_id(project_id),
         "client_name": client_name or "Client",
         "package_status": "exportable_artifacts",
@@ -156,6 +160,9 @@ def verify_client_artifact_package(directory: str | Path) -> dict[str, Any]:
     project_id = manifest.get("project_id")
     if not isinstance(project_id, str):
         raise ValueError("Artifact package project_id is invalid.")
+    project_code = manifest.get("project_code")
+    if not isinstance(project_code, str) or not project_code.strip():
+        raise ValueError("Artifact package permanent project_code is invalid.")
     if manifest.get("project_directory") != _safe_project_id(project_id):
         raise ValueError("Artifact package project identity does not match its directory.")
 
@@ -210,6 +217,7 @@ def verify_client_artifact_package(directory: str | Path) -> dict[str, Any]:
     return {
         "status": "verified",
         "project_id": project_id,
+        "project_code": project_code,
         "artifact_count": len(verified_files),
         "files": verified_files,
     }
@@ -293,6 +301,7 @@ def write_client_artifact_package(
     return {
         "status": "exported",
         "project_id": package["project_id"],
+        "project_code": package["project_code"],
         "directory": str(target),
         "artifact_count": len(manifest_files),
         "manifest": str(target / "manifest.json"),
