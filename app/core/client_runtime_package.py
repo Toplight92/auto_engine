@@ -812,7 +812,7 @@ while True:
     build: .
     env_file: .env
     ports: ["127.0.0.1:8080:8080"]
-    volumes: [client_data:/data]
+    volumes: [client_data:/data, backup_data:/backups]
     restart: unless-stopped
     healthcheck:
       test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=3)"]
@@ -839,7 +839,7 @@ while True:
         condition: service_healthy
     restart: unless-stopped
 """
-    compose += "volumes:\n  client_data:\n"
+    compose += "volumes:\n  client_data:\n  backup_data:\n"
     if validated_contract is not None:
       app = app.replace("CONTRACT_REQUIRED=False", "CONTRACT_REQUIRED=True")
       worker = worker.replace("CONTRACT_REQUIRED=False", "CONTRACT_REQUIRED=True")
@@ -1424,7 +1424,7 @@ and authorization, rate limiting, monitoring, backups and tested restores.
 
 {"Execution starts disabled. After the client approves the workflow and the client-side deployment acceptance test reports DEPLOYMENT_VALIDATED, note its printed validation_reference. Put a separate random CLIENT_EXECUTION_AUTHORIZATION_KEY (at least 32 characters) in .env and run authorize_execution.py in this package directory with --approved-by, --approval-reference, and --deployment-validation-reference set to that exact reference. The command checks the project-bound evidence file and required passing checks, signs its SHA-256 together with the task contract and runtime package, and updates the integrity manifest. The Auto Engine disconnection flag in that evidence is operator-confirmed, not remotely proven. Rebuild/restart the runtime with docker compose up --build -d to apply authorization." if validated_contract else "No workflow execution contract is included in this generic runtime scaffold."}
 
-Database backup: run `python backup_client_runtime.py --backup` to create a consistent SQLite online backup and a project-bound SHA-256 metadata file outside the runtime package. Backups may contain client job payloads and results; restrict filesystem access and use encrypted off-host storage according to the client data policy. No encryption or off-site transfer is provided by this utility. For restore, stop API, worker and scheduler services first, then run `python backup_client_runtime.py --restore /path/to/backup.sqlite3 --confirm-services-stopped`. The utility verifies project identity, hash and SQLite integrity, creates a pre-restore safety backup when a database already exists, and atomically replaces the database. Perform a restore drill before relying on backups.
+Database backup: run `docker compose exec api python backup_client_runtime.py --backup` to create a consistent SQLite online backup and a project-bound SHA-256 metadata file in the persistent `backup_data` volume. Copy verified backup files off the host using the client's approved secure transfer process; the volume alone is not an off-site backup. Backups may contain client job payloads and results; restrict filesystem access and use encrypted off-host storage according to the client data policy. No encryption or off-site transfer is provided by this utility. For restore, stop API, worker and scheduler services first, then run the one-off API service with `docker compose run --rm --no-deps api python backup_client_runtime.py --restore /backups/FILE.sqlite3 --confirm-services-stopped` (replace FILE with the actual backup filename). The utility verifies project identity, hash and SQLite integrity, creates a pre-restore safety backup when a database already exists, and atomically replaces the database. Perform a restore drill before relying on backups.
 
 No hosting has been provisioned. After deployment, run
 `python validate_deployment.py --confirm-auto-engine-disconnected` from this
