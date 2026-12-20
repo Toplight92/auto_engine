@@ -216,7 +216,7 @@ class ProviderConnectionRegistry:
             authorization_request=ProviderAuthorizationRequest(
                 provider=provider, requested_by=requested_by, account_owner=account_owner,
                 purpose=purpose, required_scopes=list(adapter.required_scopes),
-                missing_scopes=list(adapter.required_scopes),
+                missing_scopes=sorted(adapter.required_scopes),
             ),
             reason="The selected account owner must connect or authorize an account.",
         )
