@@ -174,6 +174,43 @@ class ClientRuntimeExecutionAuthorizationTests(unittest.TestCase):
                 )
             )
 
+
+    def test_example_placeholder_key_cannot_authorize_execution(self):
+        with tempfile.TemporaryDirectory() as root:
+            root_path = Path(root)
+            memory = ProjectMemory(base_dir=root_path / "store")
+            destination = root_path / "runtime"
+            write_client_runtime_package(
+                self.make_package(),
+                destination,
+                write_coordinator=memory.write_coordinator,
+            )
+            (destination / ".env").write_text(
+                "CLIENT_EXECUTION_AUTHORIZATION_KEY=replace-with-at-least-32-random-characters\n",
+                encoding="utf-8",
+            )
+            env = dict(os.environ)
+            env.pop("CLIENT_EXECUTION_AUTHORIZATION_KEY", None)
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "authorize_execution.py",
+                    "--approved-by",
+                    "Client Representative",
+                    "--approval-reference",
+                    "approval-placeholder",
+                    "--deployment-validation-reference",
+                    "validation-placeholder",
+                ],
+                cwd=destination,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((destination / "execution-authorization.json").exists())
+
     def test_authorization_cli_and_verifier_sources_compile(self):
         package = self.make_package()
         for filename in ("authorization.py", "authorize_execution.py"):
