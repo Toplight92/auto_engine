@@ -6,9 +6,17 @@ from __future__ import annotations
 def apply_client_runtime_idempotency(files: dict[str, str]) -> None:
     """Make keyed job/workflow retries return the original job instead of duplicating it."""
     app = files["app.py"]
+    # Health instrumentation adds time to this import before idempotency runs.
+    # Handle that composed import first, while retaining compatibility with the
+    # uninstrumented template.
     app = app.replace(
-        "import json, os, re, sqlite3\n",
-        "import hashlib, json, os, re, sqlite3\n",
+        "import json, os, re, sqlite3, time\\n",
+        "import hashlib, json, os, re, sqlite3, time\\n",
+        1,
+    )
+    app = app.replace(
+        "import json, os, re, sqlite3\\n",
+        "import hashlib, json, os, re, sqlite3\\n",
         1,
     )
     app = app.replace(
