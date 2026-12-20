@@ -41,6 +41,7 @@ class IntakeAgent:
             data=data,
             data_content=data_content,
             data_format=data_format,
+            provider_account_owner=provider_account_owner,
         )
 
         self.state.set_agent(self.name)
