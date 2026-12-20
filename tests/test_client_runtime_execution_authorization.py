@@ -263,7 +263,7 @@ class ClientRuntimeExecutionAuthorizationTests(unittest.TestCase):
                         "SELECT status,error_message FROM jobs WHERE id=1"
                     ).fetchone()
                 self.assertEqual(status, "failed")
-                self.assertIn("authorization is no longer valid", error)
+                self.assertIn("execution is disabled", error)
             finally:
                 sys.path[:] = previous_path
                 for name in ("tasks", "workflow_runner", "authorization"):
