@@ -13,6 +13,7 @@ from app.core.client_runtime_resilience import apply_client_runtime_resilience
 from app.core.client_runtime_idempotency import apply_client_runtime_idempotency
 from app.core.client_runtime_backup_policy import apply_client_runtime_backup_policy
 from app.core.client_runtime_lifecycle_controls import apply_client_runtime_lifecycle
+from app.core.client_runtime_integrations import apply_client_runtime_integrations
 
 
 def _validate_task_contract(manifest: dict[str, Any], contract: Any) -> dict[str, Any]:
@@ -52,6 +53,11 @@ def _validate_task_contract(manifest: dict[str, Any], contract: Any) -> dict[str
             raise ValueError("Client task contract contains a missing or duplicate step_id.")
         if not isinstance(task_name, str) or task_name not in RUNTIME_TASK_SCHEMAS:
             raise ValueError("Client task contract contains a task outside the runtime allowlist.")
+        if task_name == "hubspot_crm" and "hubspot" not in {
+            item.strip().casefold() for item in manifest.get("integrations", [])
+            if isinstance(item, str)
+        }:
+            raise ValueError("HubSpot CRM task requires an explicit HubSpot integration in the runtime manifest.")
         if definition.get("payload_schema") != RUNTIME_TASK_SCHEMAS[task_name]:
             raise ValueError("Client task payload schema does not match the trusted runtime schema.")
         if not isinstance(dependencies, list) or any(
@@ -99,7 +105,7 @@ def build_client_runtime_package(
     tasks = r'''"""Small, explicit and safe built-in client task handlers."""
 from string import Formatter
 
-ALLOWED_TASKS = frozenset({"validate_required_fields", "count_records", "filter_records", "map_fields", "render_template"})
+ALLOWED_TASKS = frozenset({"validate_required_fields", "count_records", "filter_records", "map_fields", "render_template", "hubspot_crm"})
 
 def handle(task_name, payload):
     if task_name not in ALLOWED_TASKS:
@@ -124,7 +130,7 @@ def handle(task_name, payload):
         return {"records": [row for row in records if isinstance(row, dict) and row.get(field) == payload.get("equals")]}
     if task_name == "map_fields":
         record, mapping = payload.get("record"), payload.get("mapping")
-        if not isinstance(record, dict) or not isinstance(mapping, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in mapping.items()):
+        if not isinstance(record, dict) or not isinstance(mapping, dict) or not mapping or not all(isinstance(k, str) and isinstance(v, str) for k, v in mapping.items()):
             raise ValueError("Expected record object and string-to-string mapping.")
         return {"record": {target: record[source] for source, target in mapping.items() if source in record}}
     if task_name == "render_template":
@@ -140,6 +146,12 @@ def handle(task_name, payload):
         if not set(fields).issubset(values):
             raise ValueError("Template contains values that were not supplied.")
         return {"text": template.format_map(values)}
+    if task_name == "hubspot_crm":
+        try:
+            from integrations import execute_hubspot_crm
+        except ImportError as exc:
+            raise ValueError("HubSpot CRM integration is not included in this client runtime.") from exc
+        return execute_hubspot_crm(**payload)
     raise ValueError(f"Unsupported client task: {task_name}")
 '''
     authorization = r'''"""Verify client-controlled signed execution authorization."""
@@ -510,6 +522,12 @@ def schema_matches(value,schema):
         return item_schema is None or all(schema_matches(item,item_schema) for item in value)
     if kind=="string":
         return isinstance(value,str) and len(value)>=schema.get("minLength",0)
+    if kind=="integer":
+        return isinstance(value,int) and not isinstance(value,bool)
+    if kind=="number":
+        return isinstance(value,(int,float)) and not isinstance(value,bool)
+    if kind=="boolean":
+        return isinstance(value,bool)
     return True
 def contract_rejection(step_id,task,payload):
     if not CONTRACT_REQUIRED: return None
@@ -1412,8 +1430,9 @@ volume, background worker, and {"recurring scheduler" if scheduled else "no sche
 It does not import or require Auto Engine.
 
 This is NOT a finished client product. The runtime includes a small allowlisted
-set of generic data utility tasks; client-specific business logic and external
-integration adapters still require implementation. Unsupported jobs are marked
+set of generic data utility tasks and only those provider adapters explicitly
+included in the project integration list. Other client-specific business logic
+and provider integrations still require implementation. Unsupported jobs are marked
 failed, never reported as successful. Authenticated GET /jobs/{id} returns job
 status, result, and bounded error details.
 
@@ -1460,6 +1479,7 @@ successful scaffold check is not a production-readiness certification.
     apply_client_runtime_idempotency(files)
     apply_client_runtime_backup_policy(files)
     apply_client_runtime_lifecycle(files)
+    apply_client_runtime_integrations(files, manifest.get("integrations", []))
     return {"schema_version":"1.0","project_id":manifest.get("project_id"),
       "project_code":manifest.get("project_code"),"project_namespace":namespace,
       "package_status":"generated_scaffold","production_ready":False,
@@ -1468,7 +1488,7 @@ successful scaffold check is not a production-readiness certification.
       "task_contract_execution_enabled":False if validated_contract else None,
       "required_services":["api","worker","backup"] + (["scheduler"] if scheduled else []),
       "files":files,
-      "limitations":["Only allowlisted generic data utility tasks are implemented; client-specific business logic and external integration adapters still require implementation.","No hosting resources provisioned.","Authentication, TLS and monitoring require review; restore must be tested on the client host.","Independent deployment and acceptance tests have not run."]}
+      "limitations":["Only allowlisted generic data utility tasks and explicitly configured provider adapters are implemented; other client-specific business logic and integrations still require implementation.","No hosting resources provisioned.","Authentication, TLS and monitoring require review; restore must be tested on the client host.","Independent deployment and acceptance tests have not run."]}
 
 
 _RUNTIME_FILENAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
