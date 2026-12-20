@@ -79,6 +79,16 @@ class ServiceExecutionEvidenceTests(unittest.TestCase):
                     "classification": {"categories": ["interior_design"]},
                 },
             )
+            project.agent_outputs["provider_execution_results"] = [{
+                "status": "executed",
+                "provider": "Coohom",
+                "operation": "create_design",
+                "capability": "interior_design",
+                "account_owner": "client",
+                "connection_id": "coohom-client-1",
+                "adapter_id": "coohom-adapter-v1",
+                "execution_reference": "coohom-project-778",
+            }]
             memory.save_project(project)
 
             orchestrator.set_client_delivery_preferences(
@@ -94,6 +104,11 @@ class ServiceExecutionEvidenceTests(unittest.TestCase):
             evidence = ServiceExecutionEvidence(
                 route="external_platform",
                 provider="Coohom",
+                provider_operation="create_design",
+                provider_capability="interior_design",
+                provider_account_owner="client",
+                provider_connection_id="coohom-client-1",
+                provider_adapter_id="coohom-adapter-v1",
                 authorization_reference="workspace-access-approval",
                 approval_reference="client-design-approval",
                 client_acceptance_reference="client-approved-final-design",
@@ -154,6 +169,67 @@ class ServiceExecutionEvidenceTests(unittest.TestCase):
             self.assertEqual(saved.status, "service_completed")
             self.assertNotIn("client_handover_package", saved.agent_outputs)
 
+    def test_external_service_completion_requires_matching_provider_execution(self):
+        for execution_record in (None, {
+            "status": "executed",
+            "provider": "OtherProvider",
+            "operation": "create_file",
+            "capability": "ui_ux_design",
+            "account_owner": "client",
+            "connection_id": "figma-client-1",
+            "adapter_id": "figma-adapter-v1",
+            "execution_reference": "figma-file-200",
+        }):
+            with self.subTest(execution_record=execution_record):
+                with TemporaryDirectory() as temp_dir:
+                    memory = ProjectMemory(base_dir=temp_dir)
+                    orchestrator = Orchestrator(
+                        state=EngineState(),
+                        project_memory=memory,
+                    )
+                    outputs = {
+                        "classification": {"categories": ["ui_ux_design"]},
+                    }
+                    if execution_record is not None:
+                        outputs["provider_execution_results"] = [execution_record]
+                    project = Project(
+                        project_id="AE-TEST-PROVIDER-LINK",
+                        current_stage="delivery",
+                        status="awaiting_service_execution",
+                        agent_outputs=outputs,
+                    )
+                    memory.save_project(project)
+                    orchestrator.set_client_delivery_preferences(
+                        project.project_id,
+                        ClientDeliveryPreferences(channels=[
+                            ClientDeliveryChannel(channel="custodian"),
+                        ]),
+                    )
+                    evidence = ServiceExecutionEvidence(
+                        route="external_platform",
+                        provider="Figma",
+                        provider_operation="create_file",
+                        provider_capability="ui_ux_design",
+                        provider_account_owner="client",
+                        provider_connection_id="figma-client-1",
+                        provider_adapter_id="figma-adapter-v1",
+                        authorization_reference="workspace-access",
+                        approval_reference="client-approval",
+                        client_acceptance_reference="client-accepted",
+                        execution_reference="figma-file-200",
+                        verification_reference="review-200",
+                    )
+                    with self.assertRaisesRegex(
+                        PermissionError, "matching successful provider execution record"
+                    ):
+                        orchestrator.record_service_execution(
+                            project.project_id,
+                            evidence,
+                            evidence_verifier=lambda _: True,
+                        )
+                    saved = memory.load_project_object(project.project_id)
+                    self.assertEqual(saved.status, "awaiting_service_execution")
+
     def test_external_execution_rejects_unverified_evidence(self):
         with TemporaryDirectory() as temp_dir:
             memory = ProjectMemory(base_dir=temp_dir)
@@ -176,6 +252,11 @@ class ServiceExecutionEvidenceTests(unittest.TestCase):
             evidence = ServiceExecutionEvidence(
                 route="external_platform",
                 provider="Figma",
+                provider_operation="create_file",
+                provider_capability="ui_ux_design",
+                provider_account_owner="client",
+                provider_connection_id="figma-client-1",
+                provider_adapter_id="figma-adapter-v1",
                 authorization_reference="workspace-access",
                 approval_reference="client-approval",
                 client_acceptance_reference="client-accepted",
@@ -208,6 +289,11 @@ class ServiceExecutionEvidenceTests(unittest.TestCase):
             evidence = ServiceExecutionEvidence(
                 route="external_platform",
                 provider="Figma",
+                provider_operation="create_file",
+                provider_capability="ui_ux_design",
+                provider_account_owner="client",
+                provider_connection_id="figma-client-1",
+                provider_adapter_id="figma-adapter-v1",
                 authorization_reference="workspace-access",
                 approval_reference="client-approval",
                 client_acceptance_reference="client-accepted-999",
