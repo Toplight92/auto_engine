@@ -635,9 +635,10 @@ def initialize():
  if CONTRACT_REQUIRED:
   if not os.path.isfile(CONTRACT):
    raise RuntimeError("Required client task contract is missing.")
-  with open(CONTRACT,encoding="utf-8") as contract_file: contract=json.load(contract_file)
-  if not execution_authorized(CONTRACT,AUTHORIZATION,contract,EXECUTION_KEY):
-   raise RuntimeError("Client task execution is disabled pending a valid client-signed authorization record.")
+  with open(CONTRACT,encoding="utf-8") as contract_file:
+   contract=json.load(contract_file)
+  if contract.get("workflow_approved") is not True or contract.get("contract_status")!="ready":
+   raise RuntimeError("The client task contract is not approved and ready.")
  d=dbopen()
  d.execute("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT 'queued', attempt_count INTEGER DEFAULT 0, result_json TEXT, error_message TEXT)")
  columns={row[1] for row in d.execute("PRAGMA table_info(jobs)")}
@@ -668,7 +669,7 @@ def run_once():
    if execute_workflow is None: raise ValueError("This runtime package has no approved workflow runner.")
    with open(CONTRACT,encoding="utf-8") as contract_file: contract=json.load(contract_file)
    if not execution_authorized(CONTRACT,AUTHORIZATION,contract,EXECUTION_KEY):
-    raise RuntimeError("Client execution authorization is no longer valid.")
+    raise RuntimeError("Client task execution is disabled because the client-signed authorization is missing or invalid.")
    result=execute_workflow(contract,task_payload.get("step_payloads"),task_payload.get("approvals",{}))
   else:
    if task=="__workflow__": raise ValueError("Workflow jobs require an approved client task contract.")
@@ -1241,10 +1242,156 @@ if __name__ == "__main__":
     main()
 '''
 
+    deployment_runner = r'''"""Deploy a standalone runtime to a client-owned Docker host."""
+import argparse
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
+import urllib.request
+
+
+def _environment(root):
+    values = dict(os.environ)
+    env_file = root / ".env"
+    if env_file.is_symlink() or not env_file.is_file():
+        raise SystemExit("Create a regular .env file from .env.example before deployment.")
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        name, value = stripped.split("=", 1)
+        values.setdefault(name.strip(), value.strip().strip('"').strip("'"))
+    token = values.get("CLIENT_API_TOKEN", "")
+    if len(token) < 32 or token.lower().startswith("replace-with"):
+        raise SystemExit("Set a unique random CLIENT_API_TOKEN of at least 32 characters in .env.")
+    return values
+
+
+def _run(command, root, timeout=90):
+    result = subprocess.run(
+        command, cwd=root, capture_output=True, text=True, timeout=timeout
+    )
+    if result.returncode != 0:
+        raise SystemExit(
+            "Command failed: " + " ".join(command[:3]) +
+            " (exit " + str(result.returncode) + "). Review Docker output locally."
+        )
+    return result
+
+
+def _verify_execution_authorization(root, manifest, values):
+    contract_path = root / "task-contract.json"
+    if not contract_path.is_file():
+        return
+    contract = json.loads(contract_path.read_text(encoding="utf-8"))
+    if manifest.get("task_contract_execution_enabled") is not True:
+        if contract.get("execution_enabled") is True:
+            raise SystemExit("Task contract and runtime manifest execution flags disagree.")
+        return
+    key = values.get("CLIENT_EXECUTION_AUTHORIZATION_KEY", "")
+    if len(key) < 32 or key.lower().startswith("replace-with"):
+        raise SystemExit("A valid client execution authorization key is required for an enabled workflow.")
+    spec = importlib.util.spec_from_file_location("client_runtime_authorization", root / "authorization.py")
+    if spec is None or spec.loader is None:
+        raise SystemExit("The runtime authorization verifier is missing.")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    if not module.execution_authorized(
+        contract_path,
+        root / "execution-authorization.json",
+        contract,
+        key,
+    ):
+        raise SystemExit("Client execution authorization or deployment evidence is invalid.")
+
+
+def _healthy(base_url):
+    try:
+        request = urllib.request.Request(base_url.rstrip("/") + "/health")
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.status == 200 and json.loads(response.read().decode("utf-8")).get("status") == "healthy"
+    except Exception:
+        return False
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Deploy the generated runtime to a client-owned Docker host."
+    )
+    parser.add_argument("--deploy", action="store_true", help="Build and start the client-owned services.")
+    parser.add_argument("--base-url", default="http://127.0.0.1:8080")
+    parser.add_argument("--timeout-seconds", type=int, default=120)
+    args = parser.parse_args()
+    if not 10 <= args.timeout_seconds <= 900:
+        raise SystemExit("--timeout-seconds must be between 10 and 900.")
+
+    root = Path(__file__).resolve().parent
+    manifest_path = root / "manifest.json"
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        raise SystemExit("A valid runtime manifest is required.")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if (
+        manifest.get("package_status") != "generated_scaffold"
+        or manifest.get("auto_engine_runtime_dependency") is not False
+    ):
+        raise SystemExit("This is not an independent client runtime package.")
+    values = _environment(root)
+    _verify_execution_authorization(root, manifest, values)
+    _run(["docker", "compose", "config", "--quiet"], root, timeout=30)
+
+    if not args.deploy:
+        print(json.dumps({
+            "status": "CONFIGURATION_READY",
+            "project_code": manifest.get("project_code"),
+            "deployment_started": False,
+            "message": "Docker Compose configuration and client secrets passed preflight. Re-run with --deploy to start services.",
+        }, ensure_ascii=False))
+        return
+
+    _run(["docker", "compose", "up", "--build", "-d"], root, timeout=600)
+    deadline = time.monotonic() + args.timeout_seconds
+    healthy = False
+    while time.monotonic() < deadline:
+        if _healthy(args.base_url):
+            healthy = True
+            break
+        time.sleep(3)
+    if not healthy:
+        raise SystemExit("Client API did not become healthy before the deployment timeout.")
+
+    running = _run(
+        ["docker", "compose", "ps", "--services", "--filter", "status=running"],
+        root,
+        timeout=30,
+    )
+    services = set(running.stdout.splitlines())
+    required = set(manifest.get("required_services", ["api", "worker"]))
+    missing = sorted(required - services)
+    if missing:
+        raise SystemExit("Required client services are not running: " + ", ".join(missing))
+    print(json.dumps({
+        "status": "DEPLOYED_HEALTHY",
+        "project_code": manifest.get("project_code"),
+        "deployment_started": True,
+        "running_services": sorted(services),
+        "api_health": "healthy",
+        "execution_authorized": manifest.get("task_contract_execution_enabled") is True,
+        "message": "Client-owned runtime deployed. Run validate_deployment.py next to produce deployment evidence.",
+    }, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
+'''
+
     files = {
       "app.py":app,"worker.py":worker,"tasks.py":tasks,
       "validate_deployment.py":deployment_validator,
       "verify_independent_operation.py":operation_validator,
+      "deploy_client_runtime.py":deployment_runner,
       "requirements.txt":"",
       ".env.example":"CLIENT_API_TOKEN=replace-with-a-long-random-client-secret\nCLIENT_EXECUTION_AUTHORIZATION_KEY=replace-with-at-least-32-random-characters\nCLIENT_DATABASE_PATH=/data/client.sqlite3\n",
       ".dockerignore":".env\n.git\n__pycache__\n*.pyc\n",
@@ -1263,7 +1410,12 @@ failed, never reported as successful. Authenticated GET /jobs/{id} returns job
 status, result, and bounded error details.
 
 Copy .env.example to .env and set a unique long random CLIENT_API_TOKEN.
-Never reuse Auto Engine credentials or commit .env. Run docker compose up --build -d.
+Never reuse Auto Engine credentials or commit .env. Install Docker Engine and the
+Docker Compose plugin on a server controlled by the client. Run
+`python deploy_client_runtime.py` for preflight, then
+`python deploy_client_runtime.py --deploy` to build and start the services.
+This deploys to the existing client-owned Docker host; it does not provision a
+cloud account, VPS, DNS, TLS certificate, or external hosting service.
 The API binds to localhost. Public exposure requires TLS, reviewed authentication
 and authorization, rate limiting, monitoring, backups and tested restores.
 

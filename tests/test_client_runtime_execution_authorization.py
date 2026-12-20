@@ -1,5 +1,7 @@
+import importlib.util
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -219,6 +221,60 @@ class ClientRuntimeExecutionAuthorizationTests(unittest.TestCase):
                 )
             )
 
+
+    def test_contract_worker_starts_idle_without_authorization_but_refuses_to_execute(self):
+        with tempfile.TemporaryDirectory() as root:
+            root_path = Path(root)
+            package = self.make_package()
+            for filename in ("worker.py", "tasks.py", "workflow_runner.py", "authorization.py", "task-contract.json"):
+                (root_path / filename).write_text(package["files"][filename], encoding="utf-8")
+            db_path = str(root_path / "client.sqlite3")
+            previous_db = os.environ.get("CLIENT_DATABASE_PATH")
+            previous_key = os.environ.pop("CLIENT_EXECUTION_AUTHORIZATION_KEY", None)
+            previous_path = list(sys.path)
+            saved_modules = {
+                name: sys.modules.pop(name)
+                for name in ("tasks", "workflow_runner", "authorization")
+                if name in sys.modules
+            }
+            sys.path.insert(0, str(root_path))
+            try:
+                os.environ["CLIENT_DATABASE_PATH"] = db_path
+                spec = importlib.util.spec_from_file_location(
+                    "generated_unauthorized_worker", root_path / "worker.py"
+                )
+                worker = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(worker)
+                worker.initialize()
+                with sqlite3.connect(db_path) as database:
+                    database.execute(
+                        "INSERT INTO jobs(task,payload) VALUES (?,?)",
+                        (
+                            "__workflow__",
+                            json.dumps({
+                                "step_payloads": {"count-records": {"records": [1]}},
+                                "approvals": {},
+                            }),
+                        ),
+                    )
+                self.assertTrue(worker.run_once())
+                with sqlite3.connect(db_path) as database:
+                    status, error = database.execute(
+                        "SELECT status,error_message FROM jobs WHERE id=1"
+                    ).fetchone()
+                self.assertEqual(status, "failed")
+                self.assertIn("execution is disabled", error)
+            finally:
+                sys.path[:] = previous_path
+                for name in ("tasks", "workflow_runner", "authorization"):
+                    sys.modules.pop(name, None)
+                sys.modules.update(saved_modules)
+                if previous_db is None:
+                    os.environ.pop("CLIENT_DATABASE_PATH", None)
+                else:
+                    os.environ["CLIENT_DATABASE_PATH"] = previous_db
+                if previous_key is not None:
+                    os.environ["CLIENT_EXECUTION_AUTHORIZATION_KEY"] = previous_key
 
     def test_example_placeholder_key_cannot_authorize_execution(self):
         with tempfile.TemporaryDirectory() as root:
