@@ -1430,8 +1430,9 @@ volume, background worker, and {"recurring scheduler" if scheduled else "no sche
 It does not import or require Auto Engine.
 
 This is NOT a finished client product. The runtime includes a small allowlisted
-set of generic data utility tasks; client-specific business logic and external
-integration adapters still require implementation. Unsupported jobs are marked
+set of generic data utility tasks and only those provider adapters explicitly
+included in the project integration list. Other client-specific business logic
+and provider integrations still require implementation. Unsupported jobs are marked
 failed, never reported as successful. Authenticated GET /jobs/{id} returns job
 status, result, and bounded error details.
 
@@ -1487,7 +1488,7 @@ successful scaffold check is not a production-readiness certification.
       "task_contract_execution_enabled":False if validated_contract else None,
       "required_services":["api","worker","backup"] + (["scheduler"] if scheduled else []),
       "files":files,
-      "limitations":["Only allowlisted generic data utility tasks are implemented; client-specific business logic and external integration adapters still require implementation.","No hosting resources provisioned.","Authentication, TLS and monitoring require review; restore must be tested on the client host.","Independent deployment and acceptance tests have not run."]}
+      "limitations":["Only allowlisted generic data utility tasks and explicitly configured provider adapters are implemented; other client-specific business logic and integrations still require implementation.","No hosting resources provisioned.","Authentication, TLS and monitoring require review; restore must be tested on the client host.","Independent deployment and acceptance tests have not run."]}
 
 
 _RUNTIME_FILENAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
