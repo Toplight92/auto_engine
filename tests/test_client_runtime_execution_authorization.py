@@ -39,6 +39,33 @@ class ClientRuntimeExecutionAuthorizationTests(unittest.TestCase):
         )
         return build_client_runtime_package(manifest, task_contract=contract)
 
+    def write_validation_evidence(self, destination, reference):
+        evidence = {
+            "schema_version": "1.0",
+            "project_id": "authorization-project",
+            "project_code": "AE-2026-000654",
+            "validation_reference": reference,
+            "status": "DEPLOYMENT_VALIDATED",
+            "verified": True,
+            "auto_engine_disconnected": {"operator_confirmed": True},
+            "checks": [
+                {"name": name, "passed": True, "detail": "test"}
+                for name in (
+                    "project_identity",
+                    "client_api_secret",
+                    "compose_configuration",
+                    "runtime_services",
+                    "api_health",
+                    "api_authentication",
+                )
+            ],
+            "validated_at": "2026-12-20T08:00:00+00:00",
+        }
+        (destination / "deployment-validation.json").write_text(
+            json.dumps(evidence, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+
     def test_client_cli_creates_signed_authorization_and_updates_package_manifest(self):
         with tempfile.TemporaryDirectory() as root:
             root_path = Path(root)
@@ -50,6 +77,8 @@ class ClientRuntimeExecutionAuthorizationTests(unittest.TestCase):
                 write_coordinator=memory.write_coordinator,
             )
             key = "client-controlled-execution-key-0123456789abcdef"
+            validation_reference = "DEPLOY-AE-2026-000654-20261220T080000Z"
+            self.write_validation_evidence(destination, validation_reference)
             (destination / ".env").write_text(
                 "CLIENT_EXECUTION_AUTHORIZATION_KEY=" + key + "\n",
                 encoding="utf-8",
@@ -65,7 +94,7 @@ class ClientRuntimeExecutionAuthorizationTests(unittest.TestCase):
                     "--approval-reference",
                     "signed-client-approval-654",
                     "--deployment-validation-reference",
-                    "independent-runtime-test-654",
+                    validation_reference,
                 ],
                 cwd=destination,
                 env=env,
@@ -129,6 +158,8 @@ class ClientRuntimeExecutionAuthorizationTests(unittest.TestCase):
                 write_coordinator=memory.write_coordinator,
             )
             key = "client-controlled-execution-key-0123456789abcdef"
+            validation_reference = "DEPLOY-AE-2026-000654-20261220T080001Z"
+            self.write_validation_evidence(destination, validation_reference)
             (destination / ".env").write_text(
                 "CLIENT_EXECUTION_AUTHORIZATION_KEY=" + key + "\n",
                 encoding="utf-8",
@@ -144,7 +175,7 @@ class ClientRuntimeExecutionAuthorizationTests(unittest.TestCase):
                     "--approval-reference",
                     "signed-client-approval-655",
                     "--deployment-validation-reference",
-                    "independent-runtime-test-655",
+                    validation_reference,
                 ],
                 cwd=destination,
                 env=env,
