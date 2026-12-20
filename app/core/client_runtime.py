@@ -22,12 +22,18 @@ def build_client_runtime_manifest(
     *,
     project_id: str,
     client_name: str | None,
+    project_code: str | None = None,
     required_capabilities: Iterable[str] = (),
     integrations: Iterable[Any] = (),
     workflow_trigger: str = "",
 ) -> dict[str, Any]:
     """Describe an isolated, client-owned runtime without claiming deployment."""
     namespace = _safe_namespace(project_id)
+    if project_code is not None and (
+        not isinstance(project_code, str)
+        or not re.fullmatch(r"AE-[0-9]{4}-[0-9]{6}", project_code)
+    ):
+        raise ValueError("A valid permanent project_code is required.")
     capabilities = sorted({
         str(item).strip() for item in required_capabilities
         if isinstance(item, str) and item.strip()
@@ -56,6 +62,7 @@ def build_client_runtime_manifest(
     return {
         "schema_version": "1.0",
         "project_id": project_id,
+        "project_code": project_code,
         "client_name": client_name or "Client",
         "tenant_namespace": namespace,
         "ownership": {
