@@ -21,6 +21,9 @@ class WorkflowStep:
     requires_human_approval: bool = False
     on_error: Optional[str] = None
     tool_name: Optional[str] = None
+    # Explicit mapping to a supported standalone client runtime handler.
+    # This is never inferred from natural-language action text or tool_name.
+    runtime_task: Optional[str] = None
     arguments: Dict[str, Any] = field(default_factory=dict)
     depends_on: List[str] = field(default_factory=list)
 
