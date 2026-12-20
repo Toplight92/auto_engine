@@ -87,6 +87,13 @@ class ClientRuntimeIntegrationAdapterTests(unittest.TestCase):
                 prepared = module.execute_hubspot_crm(operation="prepare")
                 self.assertTrue(prepared["success"])
                 self.assertFalse(prepared["provider_contacted"])
+                task_spec = importlib.util.spec_from_file_location(
+                    "generated_hubspot_tasks", root / "tasks.py"
+                )
+                task_module = importlib.util.module_from_spec(task_spec)
+                task_spec.loader.exec_module(task_module)
+                dispatched = task_module.handle("hubspot_crm", {"operation": "prepare"})
+                self.assertTrue(dispatched["success"])
 
                 response = MagicMock()
                 response.status = 200
@@ -110,7 +117,7 @@ class ClientRuntimeIntegrationAdapterTests(unittest.TestCase):
     def test_generated_contract_schema_rejects_boolean_as_integer(self):
         manifest = self._manifest([{"system": "HubSpot"}])
         package = build_client_runtime_package(manifest)
-        scope = {}
+        scope = {"__name__": "generated_client_app_test"}
         exec(compile(package["files"]["app.py"], "app.py", "exec"), scope)
         schema = {"type": "integer"}
         self.assertTrue(scope["schema_matches"](5, schema))
