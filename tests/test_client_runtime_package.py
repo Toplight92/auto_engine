@@ -122,6 +122,7 @@ class PackageTests(unittest.TestCase):
     spec=importlib.util.spec_from_file_location("generated_client_api_status",app_path)
     module=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    module.dbopen().close()
     with sqlite3.connect(db_path) as d:
      d.execute(
       "INSERT INTO jobs(task,payload,status,attempt_count,result_json) VALUES (?,?,?,?,?)",
