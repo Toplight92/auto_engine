@@ -11,6 +11,7 @@ from app.core.client_task_contract import PROJECT_CODE_PATTERN, RUNTIME_TASK_SCH
 from app.core.client_runtime_health import apply_client_runtime_health
 from app.core.client_runtime_resilience import apply_client_runtime_resilience
 from app.core.client_runtime_idempotency import apply_client_runtime_idempotency
+from app.core.client_runtime_backup_policy import apply_client_runtime_backup_policy
 
 
 def _validate_task_contract(manifest: dict[str, Any], contract: Any) -> dict[str, Any]:
@@ -1456,13 +1457,14 @@ successful scaffold check is not a production-readiness certification.
     apply_client_runtime_health(files)
     apply_client_runtime_resilience(files)
     apply_client_runtime_idempotency(files)
+    apply_client_runtime_backup_policy(files)
     return {"schema_version":"1.0","project_id":manifest.get("project_id"),
       "project_code":manifest.get("project_code"),"project_namespace":namespace,
       "package_status":"generated_scaffold","production_ready":False,
       "auto_engine_runtime_dependency":False,
       "task_contract_status":validated_contract["contract_status"] if validated_contract else None,
       "task_contract_execution_enabled":False if validated_contract else None,
-      "required_services":["api","worker"] + (["scheduler"] if scheduled else []),
+      "required_services":["api","worker","backup"] + (["scheduler"] if scheduled else []),
       "files":files,
       "limitations":["Only allowlisted generic data utility tasks are implemented; client-specific business logic and external integration adapters still require implementation.","No hosting resources provisioned.","Authentication, TLS and monitoring require review; restore must be tested on the client host.","Independent deployment and acceptance tests have not run."]}
 
