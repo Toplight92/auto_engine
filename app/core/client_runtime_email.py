@@ -72,21 +72,30 @@ def _settings():
 
 def _connect(settings):
     context = ssl.create_default_context()
-    if settings["use_ssl"]:
-        connection = smtplib.SMTP_SSL(
-            settings["host"], settings["port"],
-            timeout=settings["timeout"], context=context,
-        )
-    else:
-        connection = smtplib.SMTP(
-            settings["host"], settings["port"], timeout=settings["timeout"],
-        )
-        connection.ehlo()
-        connection.starttls(context=context)
-        connection.ehlo()
-    if settings["username"]:
-        connection.login(settings["username"], settings["password"])
-    return connection
+    connection = None
+    try:
+        if settings["use_ssl"]:
+            connection = smtplib.SMTP_SSL(
+                settings["host"], settings["port"],
+                timeout=settings["timeout"], context=context,
+            )
+        else:
+            connection = smtplib.SMTP(
+                settings["host"], settings["port"], timeout=settings["timeout"],
+            )
+            connection.ehlo()
+            connection.starttls(context=context)
+            connection.ehlo()
+        if settings["username"]:
+            connection.login(settings["username"], settings["password"])
+        return connection
+    except Exception:
+        if connection is not None:
+            try:
+                connection.close()
+            except Exception:
+                pass
+        raise
 
 
 def _close(connection):
