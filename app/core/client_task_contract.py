@@ -92,6 +92,7 @@ def compile_client_task_contract(
     definitions: list[dict[str, Any]] = []
     unmapped_steps: list[str] = []
     seen_ids: set[str] = set()
+    mapped_step_ids: set[str] = set()
     if not raw_steps:
         unmapped_steps.append("workflow_has_no_steps")
 
@@ -106,6 +107,9 @@ def compile_client_task_contract(
 
         task_name = _read(step, "runtime_task")
         if task_name is None:
+            step_type = _read(step, "step_type", "action")
+            if isinstance(step_type, str) and step_type.lower() == "trigger":
+                continue
             unmapped_steps.append(step_id)
             continue
         if not isinstance(task_name, str) or task_name not in RUNTIME_TASK_SCHEMAS:
@@ -126,10 +130,13 @@ def compile_client_task_contract(
             "name": str(_read(step, "name", step_id)),
             "task_name": task_name,
             "payload_schema": RUNTIME_TASK_SCHEMAS[task_name],
-            "depends_on": list(dependencies),
+            # Structural trigger steps are workflow metadata, not executable
+            # runtime tasks, so they do not become task dependencies.
+            "depends_on": [item for item in dependencies if item in mapped_step_ids],
             "requires_human_approval": bool(_read(step, "requires_human_approval", False)),
             "on_error": str(_read(step, "on_error", "Stop dependent actions and escalate.")),
         })
+        mapped_step_ids.add(step_id)
 
     return {
         "schema_version": "1.0",
