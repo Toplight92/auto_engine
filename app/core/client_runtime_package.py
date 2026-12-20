@@ -279,6 +279,8 @@ def execution_authorized(contract_path, authorization_path, contract, key):
         return False
     if authorization.get("deployment_validation_sha256") != validation_digest:
         return False
+    if authorization.get("deployment_validation_reference") != validation.get("validation_reference"):
+        return False
     for field, limit in (
         ("authorized_by", 120),
         ("approval_reference", 256),
