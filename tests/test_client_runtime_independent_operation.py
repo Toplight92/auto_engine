@@ -18,7 +18,8 @@ from app.core.client_task_contract import compile_client_task_contract
 class _Response:
     status = 202
 
-    def __init__(self, body):
+    def __init__(self, body, status=202):
+        self.status = status
         self.body = json.dumps(body).encode("utf-8")
 
     def read(self):
@@ -123,7 +124,7 @@ class ClientRuntimeIndependentOperationTests(unittest.TestCase):
                         "step_results": {"count-records": {"count": 3}},
                     },
                     "error": None,
-                })
+                }, status=200)
             raise AssertionError("Unexpected request: " + request.full_url)
 
         def fake_run(command, **kwargs):
