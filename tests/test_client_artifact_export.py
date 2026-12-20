@@ -10,6 +10,7 @@ from app.core.storage_write_coordination import StorageWriteCoordinator
 from app.core.client_artifact_export import (
     build_client_artifact_package,
     write_client_artifact_package,
+    verify_client_artifact_package,
 )
 
 
@@ -23,6 +24,7 @@ class ClientArtifactExportTests(unittest.TestCase):
     def test_package_contains_only_real_supported_outputs(self):
         package = build_client_artifact_package(
             project_id="CLIENT-42",
+            project_code="AE-2026-000042",
             client_name="Example Client",
             outputs={
                 "architecture": SampleOutput("A real design", "do-not-export"),
@@ -42,10 +44,19 @@ class ClientArtifactExportTests(unittest.TestCase):
         self.assertNotIn("private intake text", str(package["files"]))
         self.assertFalse(package["production_ready"])
 
+    def test_permanent_project_code_is_required(self):
+        with self.assertRaises(TypeError):
+            build_client_artifact_package(
+                project_id="CLIENT-42",
+                client_name=None,
+                outputs={"qa_plan": {"passed": True}},
+            )
+
     def test_empty_outputs_are_rejected(self):
         with self.assertRaises(ValueError):
             build_client_artifact_package(
                 project_id="CLIENT-42",
+                project_code="AE-2026-000042",
                 client_name=None,
                 outputs={"architecture": None, "documentation": False},
             )
@@ -53,6 +64,7 @@ class ClientArtifactExportTests(unittest.TestCase):
     def test_export_writes_manifest_with_sizes_and_checksums(self):
         package = build_client_artifact_package(
             project_id="CLIENT-42",
+            project_code="AE-2026-000042",
             client_name="Example Client",
             outputs={"qa_plan": {"passed": True}},
         )
@@ -64,6 +76,13 @@ class ClientArtifactExportTests(unittest.TestCase):
             )
             self.assertEqual(result["status"], "exported")
             self.assertEqual(result["artifact_count"], 1)
+            self.assertEqual(result["integrity_verification"]["status"], "verified")
+            self.assertEqual(result["project_code"], "AE-2026-000042")
+            self.assertEqual(verify_client_artifact_package(destination)["status"], "verified")
+            self.assertEqual(
+                verify_client_artifact_package(destination)["project_code"],
+                "AE-2026-000042",
+            )
             manifest = json.loads((destination / "manifest.json").read_text())
             artifact = destination / "qa-plan.json"
             self.assertEqual(
@@ -78,6 +97,7 @@ class ClientArtifactExportTests(unittest.TestCase):
     def test_existing_destination_is_never_overwritten(self):
         package = build_client_artifact_package(
             project_id="CLIENT-42",
+            project_code="AE-2026-000042",
             client_name=None,
             outputs={"qa_plan": {"passed": True}},
         )
@@ -97,6 +117,7 @@ class ClientArtifactExportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_client_artifact_package(
                 project_id="///",
+                project_code="AE-2026-000042",
                 client_name=None,
                 outputs={"qa_plan": {"passed": True}},
             )
@@ -105,6 +126,7 @@ class ClientArtifactExportTests(unittest.TestCase):
     def test_cleaned_records_are_exported_as_formula_safe_csv(self):
         package = build_client_artifact_package(
             project_id="CLIENT-42",
+            project_code="AE-2026-000042",
             client_name="Example Client",
             outputs={
                 "qa_plan": {"passed": True},
@@ -121,12 +143,65 @@ class ClientArtifactExportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_client_artifact_package(
                 project_id="CLIENT-42",
+                project_code="AE-2026-000042",
                 client_name=None,
                 outputs={
                     "qa_plan": {"passed": True},
                     "analysis_records": [{"valid": 1}, "not a row"],
                 },
             )
+
+
+    def test_verifier_rejects_modified_artifact_bytes(self):
+        package = build_client_artifact_package(
+            project_id="CLIENT-42",
+            project_code="AE-2026-000042",
+            client_name=None,
+            outputs={"qa_plan": {"passed": True}},
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            destination = Path(temp) / "client-package"
+            coordinator = StorageWriteCoordinator(Path(temp) / "storage.lock")
+            write_client_artifact_package(
+                package, destination, write_coordinator=coordinator
+            )
+            (destination / "qa-plan.json").write_text('{"passed": false}\\n')
+            with self.assertRaisesRegex(ValueError, "size mismatch|checksum mismatch"):
+                verify_client_artifact_package(destination)
+
+    def test_verifier_rejects_unexpected_files(self):
+        package = build_client_artifact_package(
+            project_id="CLIENT-42",
+            project_code="AE-2026-000042",
+            client_name=None,
+            outputs={"qa_plan": {"passed": True}},
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            destination = Path(temp) / "client-package"
+            coordinator = StorageWriteCoordinator(Path(temp) / "storage.lock")
+            write_client_artifact_package(
+                package, destination, write_coordinator=coordinator
+            )
+            (destination / "unlisted.txt").write_text("unexpected")
+            with self.assertRaisesRegex(ValueError, "unexpected directory entries"):
+                verify_client_artifact_package(destination)
+
+    def test_writer_rejects_manifest_as_an_artifact_name(self):
+        package = build_client_artifact_package(
+            project_id="CLIENT-42",
+            project_code="AE-2026-000042",
+            client_name=None,
+            outputs={"qa_plan": {"passed": True}},
+        )
+        package["files"]["manifest.json"] = "{}\\n"
+        with tempfile.TemporaryDirectory() as temp:
+            destination = Path(temp) / "client-package"
+            coordinator = StorageWriteCoordinator(Path(temp) / "storage.lock")
+            with self.assertRaisesRegex(ValueError, "unsafe artifact entry"):
+                write_client_artifact_package(
+                    package, destination, write_coordinator=coordinator
+                )
+            self.assertFalse(destination.exists())
 
 
 if __name__ == "__main__":

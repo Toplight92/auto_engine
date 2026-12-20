@@ -1111,6 +1111,7 @@ class Orchestrator:
                 # remains a scaffold and is deliberately not counted as a deliverable.
                 artifact_package = build_client_artifact_package(
                     project_id=project.project_id,
+                    project_code=project.project_code,
                     client_name=project.client_name,
                     outputs={
                         "requirements": assessment,
