@@ -25,6 +25,7 @@ class IntakeAgent:
         data: Optional[list[dict]] = None,
         data_content: Optional[str | bytes] = None,
         data_format: Optional[str] = None,
+        provider_account_owner: Optional[str] = None,
     ) -> ClientRequest:
         """Create a structured client request from raw input."""
 
