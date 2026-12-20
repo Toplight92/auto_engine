@@ -170,7 +170,10 @@ def _runtime_package_digest(root):
                 return None
             expected.add(filename)
             hashed.append({"filename": filename, "sha256": digest})
-        actual = {item.name for item in root.iterdir() if item.name not in ("manifest.json", "execution-authorization.json")}
+        secret_env = root / ".env"
+        if secret_env.exists() and (secret_env.is_symlink() or not secret_env.is_file()):
+            return None
+        actual = {item.name for item in root.iterdir() if item.name not in ("manifest.json", "execution-authorization.json", ".env")}
         if actual != expected:
             return None
         canonical = json.dumps(sorted(hashed, key=lambda item: item["filename"]), sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -279,7 +282,10 @@ def _package_digest(root, entries):
             raise SystemExit("The package must pass its existing integrity manifest before authorization.")
         expected.add(filename)
         hashed.append({"filename": filename, "sha256": digest})
-    actual = {item.name for item in root.iterdir() if item.name not in ("manifest.json", "execution-authorization.json")}
+    secret_env = root / ".env"
+    if secret_env.exists() and (secret_env.is_symlink() or not secret_env.is_file()):
+        raise SystemExit("The .env secret configuration must be a regular file.")
+    actual = {item.name for item in root.iterdir() if item.name not in ("manifest.json", "execution-authorization.json", ".env")}
     if actual != expected:
         raise SystemExit("The package contains unlisted or missing files.")
     canonical = json.dumps(sorted(hashed, key=lambda item: item["filename"]), sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -884,7 +890,10 @@ def verify_client_runtime_package(directory: str | Path) -> dict[str, Any]:
         verified.append({"filename": filename, "size_bytes": size, "sha256": actual})
     if execution_enabled is True and not {"task-contract.json", "execution-authorization.json"}.issubset(expected):
         raise ValueError("Execution-enabled packages require a task contract and signed authorization file.")
-    actual_names = {child.name for child in root.iterdir()}
+    secret_env = root / ".env"
+    if secret_env.exists() and (secret_env.is_symlink() or not secret_env.is_file()):
+        raise ValueError("Client .env secret configuration must be a regular file.")
+    actual_names = {child.name for child in root.iterdir() if child.name != ".env"}
     if actual_names != expected:
         raise ValueError("Client runtime package contains missing or unexpected entries.")
     return {
