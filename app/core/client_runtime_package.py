@@ -883,9 +883,7 @@ def main():
             cwd=root, capture_output=True, text=True, timeout=30,
         )
         services = set(running.stdout.splitlines()) if running.returncode == 0 else set()
-        required = {"api", "worker"}
-        if any(isinstance(item, dict) and item.get("name") == "client_scheduler" and item.get("required") for item in manifest.get("runtime_services", [])):
-            required.add("scheduler")
+         required = set(manifest.get("required_services", ["api", "worker"]))
         missing = sorted(required - services)
         checks.append(_check("runtime_services", running.returncode == 0 and not missing, "Missing services: " + ", ".join(missing) if missing else "Required client services are running."))
     except Exception as exc:
@@ -994,8 +992,8 @@ and authorization, rate limiting, monitoring, backups and tested restores.
 {"Execution starts disabled. After the client approves the workflow and independently validates the deployment, put a separate random CLIENT_EXECUTION_AUTHORIZATION_KEY (at least 32 characters) in .env and run authorize_execution.py in this package directory with --approved-by, --approval-reference, and --deployment-validation-reference. The command records a signed authorization bound to the exact task contract and runtime files, then updates the integrity manifest. Rebuild/restart the runtime with docker compose up --build -d to apply it. The references are recorded, not independently verified." if validated_contract else "No workflow execution contract is included in this generic runtime scaffold."}
 
 No hosting has been provisioned. After deployment, run
-\`python validate_deployment.py --confirm-auto-engine-disconnected\` from this
-directory on the client-owned host. Add \`--restart-services\` to include a
+`python validate_deployment.py --confirm-auto-engine-disconnected` from this
+directory on the client-owned host. Add `--restart-services` to include a
 runtime restart/recovery check. The script checks the Compose configuration,
 required running services, API health, authentication boundary and (optionally)
 health recovery after restart, then writes a deployment evidence JSON file.
@@ -1016,6 +1014,7 @@ production-readiness certification.
       "auto_engine_runtime_dependency":False,
       "task_contract_status":validated_contract["contract_status"] if validated_contract else None,
       "task_contract_execution_enabled":False if validated_contract else None,
+      "required_services":["api","worker"] + (["scheduler"] if scheduled else []),
       "files":files,
       "limitations":["Only allowlisted generic data utility tasks are implemented; client-specific business logic and external integration adapters still require implementation.","No hosting resources provisioned.","Authentication, TLS, monitoring and restore drills require review.","Independent deployment and acceptance tests have not run."]}
 
