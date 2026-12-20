@@ -56,6 +56,18 @@ RUNTIME_TASK_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "additionalProperties": False,
     },
+    "hubspot_crm": {
+        "type": "object",
+        "required": ["operation"],
+        "properties": {
+            "operation": {"type": "string", "minLength": 1},
+            "properties": {"type": "object"},
+            "contact_id": {"type": "string", "minLength": 1},
+            "limit": {"type": "integer"},
+            "after": {"type": "string"},
+        },
+        "additionalProperties": False,
+    },
 }
 
 
