@@ -97,6 +97,80 @@ class OrchestratorProviderConnectionTests(unittest.TestCase):
         self.assertEqual(request["requested_by"], "client")
         self.assertEqual(request["missing_scopes"], ["file_content:write"])
 
+    def test_project_request_owner_is_used_when_resolution_owner_is_omitted(self):
+        self.orchestrator.register_provider_connection(self._connection("client"))
+        self.project.agent_outputs["request_metadata"] = {
+            "provider_account_owner": "client"
+        }
+        self.memory.save_project(self.project)
+
+        result = self.orchestrator.resolve_project_provider_execution(
+            self.project.project_id,
+            provider="figma",
+            capability="ui_ux_design",
+            operation="create_design",
+            purpose="Create the approved design in the client's workspace",
+        )
+
+        self.assertEqual(result.status, "ready")
+        self.assertEqual(result.account_owner, "client")
+        self.assertEqual(result.connection_id, "figma-client")
+
+    def test_resolution_rejects_missing_account_owner_without_fallback(self):
+        with self.assertRaisesRegex(ValueError, "explicitly selected"):
+            self.orchestrator.resolve_project_provider_execution(
+                self.project.project_id,
+                provider="figma",
+                capability="ui_ux_design",
+                operation="create_design",
+                purpose="Create the approved design",
+            )
+
+    def test_requirements_ask_for_provider_account_owner_when_not_selected(self):
+        from app.agents.requirements import RequirementsAgent
+        from app.core.models import ClientRequest
+
+        agent = RequirementsAgent()
+        request = ClientRequest(
+            raw_request="Create a UI/UX design in Figma.",
+            client_name="Requirements Test Client",
+        )
+        assessment = agent.analyze(request)
+        assessment = agent.enrich_for_classification(
+            assessment,
+            ["ui_ux_design"],
+            ["web_app"],
+        )
+
+        self.assertIn("provider_account_owner", assessment.missing_information)
+        self.assertTrue(
+            any("Auto Engine owner's account" in q for q in assessment.questions_for_client)
+        )
+
+    def test_requirements_accept_explicit_provider_account_owner(self):
+        from app.agents.requirements import RequirementsAgent
+        from app.core.models import ClientRequest
+
+        agent = RequirementsAgent()
+        request = ClientRequest(
+            raw_request="Create a UI/UX design in Figma.",
+            client_name="Requirements Test Client",
+            provider_account_owner="client",
+        )
+        assessment = agent.analyze(request)
+        assessment = agent.enrich_for_classification(
+            assessment,
+            ["ui_ux_design"],
+            ["web_app"],
+            provider_account_owner=request.provider_account_owner,
+        )
+
+        self.assertNotIn("provider_account_owner", assessment.missing_information)
+        self.assertIn(
+            "Provider account owner selected: client.",
+            assessment.known_requirements,
+        )
+
     def test_unknown_provider_is_recorded_as_unavailable_not_connected(self):
         result = self.orchestrator.resolve_project_provider_execution(
             self.project.project_id,
