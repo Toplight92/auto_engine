@@ -1307,7 +1307,9 @@ if __name__ == "__main__":
     main()
 '''
 
-    deployment_runner = r'''"""Deploy a standalone runtime to a client-owned Docker host."""
+    deployment_runner = r'''import sys
+sys.dont_write_bytecode = True
+"""Deploy a standalone runtime to a client-owned Docker host."""
 import argparse
 import importlib.util
 import json
