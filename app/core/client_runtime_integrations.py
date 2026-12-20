@@ -20,11 +20,17 @@ import json
 import os
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 API_HOST = "https://api.hubapi.com"
 CONTACTS_PATH = "/crm/v3/objects/contacts"
 TOKEN_ENV = "CLIENT_HUBSPOT_ACCESS_TOKEN"
+class _NoRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = build_opener(_NoRedirectHandler)
 MAX_RESPONSE_BYTES = 1_000_000
 SUPPORTED_OPERATIONS = {
     "prepare", "test_connection", "create_contact",
@@ -64,7 +70,7 @@ def _request(method, path, payload=None):
         },
     )
     try:
-        with urlopen(request, timeout=15) as response:
+        with _OPENER.open(request, timeout=15) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
             status_code = response.status
     except HTTPError as exc:
