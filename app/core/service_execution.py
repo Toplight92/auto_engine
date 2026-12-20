@@ -74,6 +74,11 @@ class ServiceExecutionEvidence:
     client_acceptance_reference: str = ""
     backup_reference: str = ""
     rollback_reference: str = ""
+    provider_operation: str = ""
+    provider_capability: str = ""
+    provider_account_owner: str = ""
+    provider_connection_id: str = ""
+    provider_adapter_id: str = ""
     completed_at: str = field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
@@ -91,6 +96,21 @@ class ServiceExecutionEvidence:
                    if not isinstance(value, str) or not value.strip()]
         if missing:
             raise ValueError("Missing service execution evidence: " + ", ".join(missing))
+        if self.route == "external_platform":
+            provider_fields = {
+                "provider_operation": self.provider_operation,
+                "provider_capability": self.provider_capability,
+                "provider_account_owner": self.provider_account_owner,
+                "provider_connection_id": self.provider_connection_id,
+                "provider_adapter_id": self.provider_adapter_id,
+            }
+            missing_provider_fields = [name for name, value in provider_fields.items()
+                                       if not isinstance(value, str) or not value.strip()]
+            if missing_provider_fields:
+                raise ValueError(
+                    "Missing provider execution identity: "
+                    + ", ".join(missing_provider_fields)
+                )
         if self.route in {"existing_system", "new_system", "external_platform"}:
             if not self.approval_reference.strip():
                 raise ValueError("Client pre-execution approval evidence is required for this route.")
