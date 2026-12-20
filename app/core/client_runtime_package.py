@@ -217,7 +217,38 @@ def execution_authorized(contract_path, authorization_path, contract, key):
             or hashlib.sha256(authorization_bytes).hexdigest() != auth_entries[0].get("sha256")
         ):
             return False
-        package_digest = _runtime_package_digest(Path(contract_path).parent)
+        validation_file = contract_file.parent / "deployment-validation.json"
+        if validation_file.is_symlink() or not validation_file.is_file():
+            return False
+        validation_bytes = validation_file.read_bytes()
+        validation_digest = hashlib.sha256(validation_bytes).hexdigest()
+        validation = json.loads(validation_bytes.decode("utf-8"))
+        validation_entries = [
+            item for item in manifest.get("files", [])
+            if isinstance(item, dict) and item.get("filename") == "deployment-validation.json"
+        ]
+        required_checks = {
+            "project_identity", "client_api_secret", "compose_configuration",
+            "runtime_services", "api_health", "api_authentication",
+        }
+        checks = validation.get("checks") if isinstance(validation, dict) else None
+        if (
+            len(validation_entries) != 1
+            or len(validation_bytes) != validation_entries[0].get("size_bytes")
+            or validation_digest != validation_entries[0].get("sha256")
+            or validation.get("schema_version") != "1.0"
+            or validation.get("status") != "DEPLOYMENT_VALIDATED"
+            or validation.get("verified") is not True
+            or validation.get("project_id") != contract.get("project_id")
+            or validation.get("project_code") != contract.get("project_code")
+            or not isinstance(validation.get("auto_engine_disconnected"), dict)
+            or validation["auto_engine_disconnected"].get("operator_confirmed") is not True
+            or not isinstance(checks, list)
+            or any(not isinstance(item, dict) or item.get("passed") is not True for item in checks)
+            or not required_checks.issubset({item.get("name") for item in checks if isinstance(item, dict)})
+        ):
+            return False
+        package_digest = _runtime_package_digest(contract_file.parent)
     except (OSError, UnicodeError, json.JSONDecodeError, TypeError, AttributeError):
         return False
     required = {
@@ -226,6 +257,7 @@ def execution_authorized(contract_path, authorization_path, contract, key):
         "project_code",
         "task_contract_sha256",
         "runtime_package_sha256",
+        "deployment_validation_sha256",
         "execution_enabled",
         "authorized_by",
         "approval_reference",
@@ -244,6 +276,10 @@ def execution_authorized(contract_path, authorization_path, contract, key):
     if authorization.get("task_contract_sha256") != contract_digest:
         return False
     if authorization.get("runtime_package_sha256") != package_digest or package_digest is None:
+        return False
+    if authorization.get("deployment_validation_sha256") != validation_digest:
+        return False
+    if authorization.get("deployment_validation_reference") != validation.get("validation_reference"):
         return False
     for field, limit in (
         ("authorized_by", 120),
@@ -335,6 +371,30 @@ def main():
     ):
         raise SystemExit("task-contract.json and manifest.json must be regular files.")
     contract = json.loads(contract_path.read_text(encoding="utf-8"))
+    validation_path = root / "deployment-validation.json"
+    if validation_path.is_symlink() or not validation_path.is_file():
+        raise SystemExit("A client-generated deployment-validation.json is required before authorization.")
+    validation_bytes = validation_path.read_bytes()
+    validation = json.loads(validation_bytes.decode("utf-8"))
+    required_checks = {
+        "project_identity", "client_api_secret", "compose_configuration",
+        "runtime_services", "api_health", "api_authentication",
+    }
+    checks = validation.get("checks") if isinstance(validation, dict) else None
+    if (
+        validation.get("schema_version") != "1.0"
+        or validation.get("status") != "DEPLOYMENT_VALIDATED"
+        or validation.get("verified") is not True
+        or validation.get("project_id") != contract.get("project_id")
+        or validation.get("project_code") != contract.get("project_code")
+        or validation.get("validation_reference") != args.deployment_validation_reference
+        or not isinstance(validation.get("auto_engine_disconnected"), dict)
+        or validation["auto_engine_disconnected"].get("operator_confirmed") is not True
+        or not isinstance(checks, list)
+        or any(not isinstance(item, dict) or item.get("passed") is not True for item in checks)
+        or not required_checks.issubset({item.get("name") for item in checks if isinstance(item, dict)})
+    ):
+        raise SystemExit("Deployment validation evidence is incomplete, failed, or does not match this project/reference.")
     if (
         contract.get("workflow_approved") is not True
         or contract.get("contract_status") != "ready"
@@ -361,7 +421,10 @@ def main():
         raise SystemExit("The runtime manifest does not match the approved project identity.")
     entries = {item["filename"]: item for item in manifest.get("files", [])}
     contract_entries = []
-    for filename, path in (("task-contract.json", contract_path),):
+    for filename, path in (
+        ("task-contract.json", contract_path),
+        ("deployment-validation.json", validation_path),
+    ):
         data = path.read_bytes()
         entries[filename] = {
             "filename": filename,
@@ -375,6 +438,7 @@ def main():
         "project_code": contract["project_code"],
         "task_contract_sha256": hashlib.sha256(contract_bytes).hexdigest(),
         "runtime_package_sha256": package_digest,
+        "deployment_validation_sha256": hashlib.sha256(validation_bytes).hexdigest(),
         "execution_enabled": True,
         "authorized_by": args.approved_by.strip(),
         "approval_reference": args.approval_reference.strip(),
@@ -940,6 +1004,7 @@ def main():
             "confirmation_flag": "--confirm-auto-engine-disconnected",
         },
         "checks": checks,
+        "validation_reference": "DEPLOY-" + str(manifest.get("project_code", "UNKNOWN")) + "-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") if passed else None,
         "validated_at": datetime.now(timezone.utc).isoformat() if passed else None,
         "limitations": [
             "Auto Engine disconnection is an operator confirmation, not a remote process inspection.",
@@ -956,6 +1021,7 @@ def main():
         "passed_checks": sum(1 for item in checks if item["passed"]),
         "total_checks": len(checks),
         "evidence_file": args.evidence,
+        "validation_reference": evidence["validation_reference"],
     }, ensure_ascii=False))
     raise SystemExit(0 if passed else 1)
 
@@ -989,7 +1055,7 @@ Never reuse Auto Engine credentials or commit .env. Run docker compose up --buil
 The API binds to localhost. Public exposure requires TLS, reviewed authentication
 and authorization, rate limiting, monitoring, backups and tested restores.
 
-{"Execution starts disabled. After the client approves the workflow and independently validates the deployment, put a separate random CLIENT_EXECUTION_AUTHORIZATION_KEY (at least 32 characters) in .env and run authorize_execution.py in this package directory with --approved-by, --approval-reference, and --deployment-validation-reference. The command records a signed authorization bound to the exact task contract and runtime files, then updates the integrity manifest. Rebuild/restart the runtime with docker compose up --build -d to apply it. The references are recorded, not independently verified." if validated_contract else "No workflow execution contract is included in this generic runtime scaffold."}
+{"Execution starts disabled. After the client approves the workflow and the client-side deployment acceptance test reports DEPLOYMENT_VALIDATED, note its printed validation_reference. Put a separate random CLIENT_EXECUTION_AUTHORIZATION_KEY (at least 32 characters) in .env and run authorize_execution.py in this package directory with --approved-by, --approval-reference, and --deployment-validation-reference set to that exact reference. The command checks the project-bound evidence file and required passing checks, signs its SHA-256 together with the task contract and runtime package, and updates the integrity manifest. The Auto Engine disconnection flag in that evidence is operator-confirmed, not remotely proven. Rebuild/restart the runtime with docker compose up --build -d to apply authorization." if validated_contract else "No workflow execution contract is included in this generic runtime scaffold."}
 
 No hosting has been provisioned. After deployment, run
 `python validate_deployment.py --confirm-auto-engine-disconnected` from this
