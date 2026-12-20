@@ -1403,7 +1403,7 @@ class Orchestrator:
                     "documentation": documentation,
                     "client_copilot": copilot_report,
                     "delivery": delivery_package,
-                    "client_artifact_export": project.agent_outputs.get("client_artifact_export"),
+                    "client_artifact_export": project.agent_outputs.get("client_artifact_export"),\n                    "service_execution": project.agent_outputs.get("service_execution"),
                     "production_readiness": production_readiness,
                     "deployment_authorization": deployment_authorization,
                     "deployment_result": deployment_result,
