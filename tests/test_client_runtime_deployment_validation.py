@@ -68,9 +68,8 @@ class ClientRuntimeDeploymentValidationTests(unittest.TestCase):
     def test_acceptance_checks_services_health_auth_and_restart_recovery(self):
         token = "client-api-token-with-at-least-thirty-two-random-characters"
         (self.root / ".env").write_text("CLIENT_API_TOKEN=" + token + "\n", encoding="utf-8")
-        env_before = os.getcwd()
-        previous_token = os.environ.get("CLIENT_API_TOKEN")
-        os.environ.pop("CLIENT_API_TOKEN", None)
+        previous_cwd = os.getcwd()
+        previous_token = os.environ.pop("CLIENT_API_TOKEN", None)
 
         def fake_run(command, **kwargs):
             if command[:4] == ["docker", "compose", "config", "--quiet"]:
@@ -87,41 +86,36 @@ class ClientRuntimeDeploymentValidationTests(unittest.TestCase):
             if request.full_url.endswith("/jobs/2147483647"):
                 auth = request.headers.get("Authorization")
                 if auth == "Bearer " + token:
-                    raise HTTPError(request.full_url, 404, "missing", {}, BytesIO(b'{"error":"job_not_found"}'))
-                raise HTTPError(request.full_url, 401, "unauthorized", {}, BytesIO(b'{"error":"unauthorized"}'))
+                    raise HTTPError(
+                        request.full_url, 404, "missing", {},
+                        BytesIO(b'{"error":"job_not_found"}'),
+                    )
+                raise HTTPError(
+                    request.full_url, 401, "unauthorized", {},
+                    BytesIO(b'{"error":"unauthorized"}'),
+                )
             raise AssertionError("Unexpected URL: " + request.full_url)
 
         try:
+            os.chdir(self.root)
             with patch.object(sys, "argv", [
                 "validate_deployment.py",
                 "--confirm-auto-engine-disconnected",
                 "--restart-services",
             ]), patch.object(self.module.subprocess, "run", side_effect=fake_run), patch(
                 "urllib.request.urlopen", side_effect=fake_urlopen
-            ), patch("os.chdir", side_effect=lambda path: None):
-                with patch.object(Path, "resolve", autospec=True, side_effect=lambda path: path):
-                    # Execute from the generated package directory without changing process cwd.
-                    self.module.__file__ = str(self.script_path)
-                    with patch("pathlib.Path.resolve", autospec=True, side_effect=lambda path: path):
-                        with patch("pathlib.Path.read_text", autospec=True, side_effect=lambda path, *a, **k: Path(str(path)).read_text(*a, **k)):
-                            with patch("pathlib.Path.write_text", autospec=True, side_effect=lambda path, *a, **k: Path(str(path)).write_text(*a, **k)):
-                                with patch("pathlib.Path.is_file", autospec=True, side_effect=lambda path: Path(str(path)).is_file()):
-                                    with patch("pathlib.Path.is_symlink", autospec=True, side_effect=lambda path: False):
-                                        with patch("pathlib.Path.is_dir", autospec=True, side_effect=lambda path: True):
-                                            with patch("pathlib.Path.exists", autospec=True, side_effect=lambda path: Path(str(path)).exists()):
-                                                with patch("pathlib.Path.iterdir", autospec=True, side_effect=lambda path: Path(str(path)).iterdir()):
-                                                    # Run in a subprocess-like working directory context.
-                                                    original_cwd = os.getcwd
-                                                    os.getcwd = lambda: str(self.root)
-                                                    try:
-                                                        self.module.main()
-                                                    finally:
-                                                        os.getcwd = original_cwd
+            ):
+                with self.assertRaises(SystemExit) as completed:
+                    self.module.main()
+            self.assertEqual(completed.exception.code, 0)
         finally:
+            os.chdir(previous_cwd)
             if previous_token is not None:
                 os.environ["CLIENT_API_TOKEN"] = previous_token
 
-        evidence = json.loads((self.root / "deployment-validation.json").read_text(encoding="utf-8"))
+        evidence = json.loads(
+            (self.root / "deployment-validation.json").read_text(encoding="utf-8")
+        )
         self.assertEqual(evidence["status"], "DEPLOYMENT_VALIDATED")
         self.assertTrue(evidence["auto_engine_disconnected"]["operator_confirmed"])
         self.assertTrue(all(item["passed"] for item in evidence["checks"]))
