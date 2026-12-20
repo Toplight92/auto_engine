@@ -1213,6 +1213,7 @@ class Orchestrator:
                 )
                 client_runtime_manifest = build_client_runtime_manifest(
                     project_id=project.project_id,
+                    project_code=project.project_code,
                     client_name=project.client_name,
                     required_capabilities=classification.required_capabilities,
                     integrations=project.integrations,
