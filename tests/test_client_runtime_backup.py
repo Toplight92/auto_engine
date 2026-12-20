@@ -16,6 +16,7 @@ class ClientRuntimeBackupTests(unittest.TestCase):
         manifest = build_client_runtime_manifest(
             project_id="backup-client-1",
             client_name="Backup Test",
+            project_code="AE-2026-000001",
             required_capabilities=["workflow_engine"],
             integrations=[],
             workflow_trigger="manual",
@@ -67,6 +68,7 @@ class ClientRuntimeBackupTests(unittest.TestCase):
         manifest = build_client_runtime_manifest(
             project_id="backup-client-2",
             client_name="Backup Test",
+            project_code="AE-2026-000002",
             required_capabilities=["workflow_engine"],
             integrations=[],
             workflow_trigger="manual",
