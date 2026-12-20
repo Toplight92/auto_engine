@@ -113,6 +113,43 @@ class ServiceExecutionEvidenceTests(unittest.TestCase):
                 "Coohom",
             )
 
+    def test_external_execution_rejects_unverified_evidence(self):
+        with TemporaryDirectory() as temp_dir:
+            memory = ProjectMemory(base_dir=temp_dir)
+            orchestrator = Orchestrator(
+                state=EngineState(),
+                project_memory=memory,
+            )
+            project = Project(
+                project_id="AE-TEST-UNVERIFIED",
+                current_stage="delivery",
+                status="awaiting_service_execution",
+                agent_outputs={
+                    "classification": {"categories": ["ui_ux_design"]},
+                    "client_delivery_preferences": {
+                        "channels": [{"channel": "custodian"}],
+                    },
+                },
+            )
+            memory.save_project(project)
+            evidence = ServiceExecutionEvidence(
+                route="external_platform",
+                provider="Figma",
+                authorization_reference="workspace-access",
+                approval_reference="client-approval",
+                client_acceptance_reference="client-accepted",
+                execution_reference="figma-file-100",
+                verification_reference="review-100",
+            )
+            with self.assertRaisesRegex(PermissionError, "not verified"):
+                orchestrator.record_service_execution(
+                    project.project_id,
+                    evidence,
+                    evidence_verifier=lambda _: False,
+                )
+            saved = memory.load_project_object(project.project_id)
+            self.assertEqual(saved.status, "awaiting_service_execution")
+
     def test_external_execution_cannot_complete_without_delivery_preferences(self):
         with TemporaryDirectory() as temp_dir:
             state = EngineState()
@@ -132,6 +169,7 @@ class ServiceExecutionEvidenceTests(unittest.TestCase):
                 provider="Figma",
                 authorization_reference="workspace-access",
                 approval_reference="client-approval",
+                client_acceptance_reference="client-accepted-999",
                 execution_reference="figma-file-999",
                 verification_reference="review-999",
             )
