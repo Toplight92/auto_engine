@@ -176,7 +176,7 @@ class OrchestratorProviderConnectionTests(unittest.TestCase):
         self.assertNotIn("design_specification", saved.agent_outputs)
         self.assertIn(
             "provider_account_owner",
-            saved.agent_outputs["requirements_assessment"].missing_information,
+            saved.agent_outputs["requirements_assessment"]["missing_information"],
         )
 
     def test_requirements_accept_explicit_provider_account_owner(self):
