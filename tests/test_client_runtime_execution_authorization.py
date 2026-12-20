@@ -1,0 +1,221 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from app.core.client_runtime import build_client_runtime_manifest
+from app.core.client_runtime_package import (
+    build_client_runtime_package,
+    verify_client_runtime_package,
+    write_client_runtime_package,
+)
+from app.core.client_task_contract import compile_client_task_contract
+from app.memory.project_memory import ProjectMemory
+
+
+class ClientRuntimeExecutionAuthorizationTests(unittest.TestCase):
+    def make_package(self):
+        contract = compile_client_task_contract(
+            project_id="authorization-project",
+            project_code="AE-2026-000654",
+            workflow={
+                "steps": [
+                    {
+                        "step_id": "count-records",
+                        "runtime_task": "count_records",
+                        "depends_on": [],
+                    }
+                ]
+            },
+            approved=True,
+        )
+        manifest = build_client_runtime_manifest(
+            project_id="authorization-project",
+            project_code="AE-2026-000654",
+            client_name="Authorization Client",
+        )
+        return build_client_runtime_package(manifest, task_contract=contract)
+
+    def test_client_cli_creates_signed_authorization_and_updates_package_manifest(self):
+        with tempfile.TemporaryDirectory() as root:
+            root_path = Path(root)
+            memory = ProjectMemory(base_dir=root_path / "store")
+            destination = root_path / "runtime"
+            write_client_runtime_package(
+                self.make_package(),
+                destination,
+                write_coordinator=memory.write_coordinator,
+            )
+            key = "client-controlled-execution-key-0123456789abcdef"
+            (destination / ".env").write_text(
+                "CLIENT_EXECUTION_AUTHORIZATION_KEY=" + key + "\n",
+                encoding="utf-8",
+            )
+            env = dict(os.environ)
+            env.pop("CLIENT_EXECUTION_AUTHORIZATION_KEY", None)
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "authorize_execution.py",
+                    "--approved-by",
+                    "Client Representative",
+                    "--approval-reference",
+                    "signed-client-approval-654",
+                    "--deployment-validation-reference",
+                    "independent-runtime-test-654",
+                ],
+                cwd=destination,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            verification = verify_client_runtime_package(destination)
+            self.assertEqual(verification["status"], "verified")
+            self.assertTrue(verification["execution_authorization_present"])
+            self.assertNotIn(".env", [item["filename"] for item in json.loads((destination / "manifest.json").read_text(encoding="utf-8"))["files"]])
+
+            contract_path = destination / "task-contract.json"
+            contract = json.loads(contract_path.read_text(encoding="utf-8"))
+            namespace = {"__name__": "client_authorization_test"}
+            exec(
+                compile(
+                    (destination / "authorization.py").read_text(encoding="utf-8"),
+                    "authorization.py",
+                    "exec",
+                ),
+                namespace,
+            )
+            authorize = namespace["execution_authorized"]
+            self.assertTrue(
+                authorize(
+                    contract_path,
+                    destination / "execution-authorization.json",
+                    contract,
+                    key,
+                )
+            )
+            self.assertFalse(
+                authorize(
+                    contract_path,
+                    destination / "execution-authorization.json",
+                    contract,
+                    "wrong-key-that-is-long-enough-to-fail-validation",
+                )
+            )
+
+            contract["project_code"] = "AE-2026-999999"
+            self.assertFalse(
+                authorize(
+                    contract_path,
+                    destination / "execution-authorization.json",
+                    contract,
+                    key,
+                )
+            )
+
+    def test_contract_or_signature_tampering_invalidates_authorization(self):
+        with tempfile.TemporaryDirectory() as root:
+            root_path = Path(root)
+            memory = ProjectMemory(base_dir=root_path / "store")
+            destination = root_path / "runtime"
+            write_client_runtime_package(
+                self.make_package(),
+                destination,
+                write_coordinator=memory.write_coordinator,
+            )
+            key = "client-controlled-execution-key-0123456789abcdef"
+            (destination / ".env").write_text(
+                "CLIENT_EXECUTION_AUTHORIZATION_KEY=" + key + "\n",
+                encoding="utf-8",
+            )
+            env = dict(os.environ)
+            env.pop("CLIENT_EXECUTION_AUTHORIZATION_KEY", None)
+            subprocess.run(
+                [
+                    sys.executable,
+                    "authorize_execution.py",
+                    "--approved-by",
+                    "Client Representative",
+                    "--approval-reference",
+                    "signed-client-approval-655",
+                    "--deployment-validation-reference",
+                    "independent-runtime-test-655",
+                ],
+                cwd=destination,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=10,
+            )
+            contract_path = destination / "task-contract.json"
+            contract = json.loads(contract_path.read_text(encoding="utf-8"))
+            namespace = {}
+            exec(
+                compile(
+                    (destination / "authorization.py").read_text(encoding="utf-8"),
+                    "authorization.py",
+                    "exec",
+                ),
+                namespace,
+            )
+            auth_path = destination / "execution-authorization.json"
+            authorization = json.loads(auth_path.read_text(encoding="utf-8"))
+            authorization["signature"] = "0" * 64
+            auth_path.write_text(json.dumps(authorization), encoding="utf-8")
+            self.assertFalse(
+                namespace["execution_authorized"](
+                    contract_path, auth_path, contract, key
+                )
+            )
+
+
+    def test_example_placeholder_key_cannot_authorize_execution(self):
+        with tempfile.TemporaryDirectory() as root:
+            root_path = Path(root)
+            memory = ProjectMemory(base_dir=root_path / "store")
+            destination = root_path / "runtime"
+            write_client_runtime_package(
+                self.make_package(),
+                destination,
+                write_coordinator=memory.write_coordinator,
+            )
+            (destination / ".env").write_text(
+                "CLIENT_EXECUTION_AUTHORIZATION_KEY=replace-with-at-least-32-random-characters\n",
+                encoding="utf-8",
+            )
+            env = dict(os.environ)
+            env.pop("CLIENT_EXECUTION_AUTHORIZATION_KEY", None)
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "authorize_execution.py",
+                    "--approved-by",
+                    "Client Representative",
+                    "--approval-reference",
+                    "approval-placeholder",
+                    "--deployment-validation-reference",
+                    "validation-placeholder",
+                ],
+                cwd=destination,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((destination / "execution-authorization.json").exists())
+
+    def test_authorization_cli_and_verifier_sources_compile(self):
+        package = self.make_package()
+        for filename in ("authorization.py", "authorize_execution.py"):
+            compile(package["files"][filename], filename, "exec")
+
+
+if __name__ == "__main__":
+    unittest.main()

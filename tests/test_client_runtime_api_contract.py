@@ -1,6 +1,9 @@
 import importlib.util
+import hashlib
+import hmac
 import json
 import os
+import sys
 import tempfile
 import unittest
 from http.server import ThreadingHTTPServer
@@ -15,7 +18,7 @@ from app.core.client_task_contract import compile_client_task_contract
 
 
 class ClientRuntimeApiContractTests(unittest.TestCase):
-    def start_api(self, root, steps, enable_execution=False):
+    def start_api(self, root, steps, enable_execution=False, include_authorization=True):
         project_id = "api-contract-project"
         project_code = "AE-2026-000123"
         workflow = {"steps": steps}
@@ -34,21 +37,99 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
             manifest,
             task_contract=contract,
         )
-        app_path = Path(root) / "app.py"
-        app_path.write_text(package["files"]["app.py"], encoding="utf-8")
-        contract_file = json.loads(package["files"]["task-contract.json"])
+        root_path = Path(root)
+        for filename, file_content in package["files"].items():
+            (root_path / filename).write_text(file_content, encoding="utf-8")
+
+        contract_file = json.loads((root_path / "task-contract.json").read_text(encoding="utf-8"))
         if enable_execution:
             contract_file["execution_enabled"] = True
-        (Path(root) / "task-contract.json").write_text(
-            json.dumps(contract_file), encoding="utf-8"
+        contract_path = root_path / "task-contract.json"
+        contract_path.write_text(
+            json.dumps(contract_file, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+
+        package_manifest = {
+            key: value for key, value in package.items() if key != "files"
+        }
+        file_entries = []
+        for filename in package["files"]:
+            data = (root_path / filename).read_bytes()
+            file_entries.append(
+                {
+                    "filename": filename,
+                    "size_bytes": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                }
+            )
+        entries = {item["filename"]: item for item in file_entries}
+        if enable_execution and include_authorization:
+            hashed = sorted(
+                [
+                    {"filename": item["filename"], "sha256": item["sha256"]}
+                    for item in file_entries
+                ],
+                key=lambda item: item["filename"],
+            )
+            runtime_package_sha256 = hashlib.sha256(
+                json.dumps(hashed, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            ).hexdigest()
+            contract_bytes = contract_path.read_bytes()
+            auth_key = "test-client-execution-authorization-key-123456789"
+            authorization = {
+                "schema_version": "1.0",
+                "project_id": project_id,
+                "project_code": project_code,
+                "task_contract_sha256": hashlib.sha256(contract_bytes).hexdigest(),
+                "runtime_package_sha256": runtime_package_sha256,
+                "execution_enabled": True,
+                "authorized_by": "Client Representative",
+                "approval_reference": "client-approval-api",
+                "deployment_validation_reference": "deployment-test-api",
+                "authorized_at": "2026-12-20T08:00:00+00:00",
+            }
+            canonical = json.dumps(
+                authorization, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")
+            authorization["signature"] = hmac.new(
+                auth_key.encode("utf-8"), canonical, hashlib.sha256
+            ).hexdigest()
+            authorization_path = root_path / "execution-authorization.json"
+            authorization_path.write_text(
+                json.dumps(authorization, ensure_ascii=False, indent=2, sort_keys=True),
+                encoding="utf-8",
+            )
+            auth_bytes = authorization_path.read_bytes()
+            entries["execution-authorization.json"] = {
+                "filename": "execution-authorization.json",
+                "size_bytes": len(auth_bytes),
+                "sha256": hashlib.sha256(auth_bytes).hexdigest(),
+            }
+            package_manifest["task_contract_execution_enabled"] = True
+        package_manifest["files"] = sorted(
+            entries.values(), key=lambda item: item["filename"]
+        )
+        (root_path / "manifest.json").write_text(
+            json.dumps(package_manifest, ensure_ascii=False, indent=2, sort_keys=True),
+            encoding="utf-8",
         )
 
         self.previous_token = os.environ.get("CLIENT_API_TOKEN")
         self.previous_db = os.environ.get("CLIENT_DATABASE_PATH")
+        self.previous_auth_key = os.environ.get("CLIENT_EXECUTION_AUTHORIZATION_KEY")
+        self.previous_path = list(sys.path)
+        self.previous_dont_write_bytecode = sys.dont_write_bytecode
+        sys.dont_write_bytecode = True
+        self.root_path = str(root_path)
         os.environ["CLIENT_API_TOKEN"] = "test-contract-api-token"
-        os.environ["CLIENT_DATABASE_PATH"] = str(Path(root) / "client.sqlite3")
+        os.environ["CLIENT_DATABASE_PATH"] = str(root_path / "client.sqlite3")
+        os.environ["CLIENT_EXECUTION_AUTHORIZATION_KEY"] = (
+            "test-client-execution-authorization-key-123456789"
+        )
+        sys.path.insert(0, str(root_path))
         spec = importlib.util.spec_from_file_location(
-            "generated_contract_api_" + str(id(self)), app_path
+            "generated_contract_api_" + str(id(self)), root_path / "app.py"
         )
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -71,6 +152,12 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
             os.environ.pop("CLIENT_DATABASE_PATH", None)
         else:
             os.environ["CLIENT_DATABASE_PATH"] = self.previous_db
+        if self.previous_auth_key is None:
+            os.environ.pop("CLIENT_EXECUTION_AUTHORIZATION_KEY", None)
+        else:
+            os.environ["CLIENT_EXECUTION_AUTHORIZATION_KEY"] = self.previous_auth_key
+        sys.path[:] = self.previous_path
+        sys.dont_write_bytecode = self.previous_dont_write_bytecode
 
     def post(self, path, body):
         request = Request(
@@ -103,6 +190,32 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
         with urlopen(request, timeout=3) as response:
             return response.status, json.loads(response.read().decode("utf-8"))
 
+
+
+    def test_execution_flag_without_client_signed_authorization_is_rejected(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.start_api(
+                root,
+                [
+                    {
+                        "step_id": "count-orders",
+                        "runtime_task": "count_records",
+                        "depends_on": [],
+                    }
+                ],
+                enable_execution=True,
+                include_authorization=False,
+            )
+            try:
+                status, body = self.post_workflow(
+                    {
+                        "step_payloads": {"count-orders": {"records": []}},
+                    }
+                )
+                self.assertEqual(status, 403)
+                self.assertEqual(body["error"], "execution_authorization_missing")
+            finally:
+                self.stop_api()
 
     def test_workflow_submission_requires_enabled_contract_and_approval_records(self):
         steps = [
@@ -194,7 +307,7 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
             finally:
                 self.stop_api()
 
-    def test_valid_contract_task_is_still_blocked_until_execution_authorization(self):
+    def test_contract_packages_require_complete_workflow_submission(self):
         with tempfile.TemporaryDirectory() as root:
             self.start_api(
                 root,
@@ -215,13 +328,13 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
                         "payload": {"records": [1, 2, 3]},
                     }
                 )
-                self.assertEqual(status, 403)
-                self.assertEqual(body["error"], "task_execution_disabled")
+                self.assertEqual(status, 409)
+                self.assertEqual(body["error"], "workflow_submission_required")
                 self.assertFalse((Path(root) / "client.sqlite3").exists())
             finally:
                 self.stop_api()
 
-    def test_api_rejects_payload_that_does_not_match_task_schema(self):
+    def test_api_rejects_workflow_payload_that_does_not_match_task_schema(self):
         with tempfile.TemporaryDirectory() as root:
             self.start_api(
                 root,
@@ -232,21 +345,20 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
                         "depends_on": [],
                     }
                 ],
+                enable_execution=True,
             )
             try:
-                status, body = self.post_job(
+                status, body = self.post_workflow(
                     {
-                        "step_id": "count-orders",
-                        "task_name": "count_records",
-                        "payload": {"records": "not-a-list"},
+                        "step_payloads": {"count-orders": {"records": "not-a-list"}},
                     }
                 )
                 self.assertEqual(status, 400)
-                self.assertEqual(body["error"], "invalid_task_payload")
+                self.assertEqual(body["error"], "invalid_workflow_payload")
             finally:
                 self.stop_api()
 
-    def test_api_rejects_unknown_step_and_task_mismatch(self):
+    def test_api_rejects_unknown_or_extra_workflow_step_payloads(self):
         with tempfile.TemporaryDirectory() as root:
             self.start_api(
                 root,
@@ -257,31 +369,29 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
                         "depends_on": [],
                     }
                 ],
+                enable_execution=True,
             )
             try:
-                unknown_status, unknown_body = self.post_job(
-                    {
-                        "step_id": "unlisted-step",
-                        "task_name": "count_records",
-                        "payload": {"records": []},
-                    }
+                unknown_status, unknown_body = self.post_workflow(
+                    {"step_payloads": {"unlisted-step": {"records": []}}}
                 )
                 self.assertEqual(unknown_status, 400)
-                self.assertEqual(unknown_body["error"], "task_not_in_contract")
+                self.assertEqual(unknown_body["error"], "invalid_workflow_payloads")
 
-                mismatch_status, mismatch_body = self.post_job(
+                extra_status, extra_body = self.post_workflow(
                     {
-                        "step_id": "count-orders",
-                        "task_name": "map_fields",
-                        "payload": {"record": {}, "mapping": {}},
+                        "step_payloads": {
+                            "count-orders": {"records": []},
+                            "extra-step": {},
+                        }
                     }
                 )
-                self.assertEqual(mismatch_status, 400)
-                self.assertEqual(mismatch_body["error"], "task_not_in_contract")
+                self.assertEqual(extra_status, 400)
+                self.assertEqual(extra_body["error"], "invalid_workflow_payloads")
             finally:
                 self.stop_api()
 
-    def test_api_requires_workflow_control_for_dependencies_or_human_approval(self):
+    def test_api_routes_dependency_and_approval_steps_through_workflow_runner(self):
         with tempfile.TemporaryDirectory() as root:
             self.start_api(
                 root,
@@ -305,24 +415,15 @@ class ClientRuntimeApiContractTests(unittest.TestCase):
                 ],
             )
             try:
-                dependency_status, dependency_body = self.post_job(
+                status, body = self.post_job(
                     {
                         "step_id": "map-orders",
                         "task_name": "map_fields",
                         "payload": {"record": {}, "mapping": {}},
                     }
                 )
-                approval_status, approval_body = self.post_job(
-                    {
-                        "step_id": "review-orders",
-                        "task_name": "render_template",
-                        "payload": {"template": "Hello", "values": {}},
-                    }
-                )
-                self.assertEqual(dependency_status, 409)
-                self.assertEqual(dependency_body["error"], "workflow_control_required")
-                self.assertEqual(approval_status, 409)
-                self.assertEqual(approval_body["error"], "workflow_control_required")
+                self.assertEqual(status, 409)
+                self.assertEqual(body["error"], "workflow_submission_required")
             finally:
                 self.stop_api()
 

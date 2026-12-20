@@ -137,11 +137,290 @@ def handle(task_name, payload):
         return {"text": template.format_map(values)}
     raise ValueError(f"Unsupported client task: {task_name}")
 '''
+    authorization = r'''"""Verify client-controlled signed execution authorization."""
+import hashlib
+import hmac
+import json
+from pathlib import Path
+
+
+def _runtime_package_digest(root):
+    root = Path(root)
+    try:
+        manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+        entries = manifest.get("files")
+        if not isinstance(entries, list):
+            return None
+        expected = set()
+        hashed = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                return None
+            filename = entry.get("filename")
+            if not isinstance(filename, str) or filename in ("", ".", "..", "manifest.json") or "/" in filename or "\\" in filename:
+                return None
+            if filename == "execution-authorization.json":
+                continue
+            path = root / filename
+            if path.is_symlink() or not path.is_file() or filename in expected:
+                return None
+            data = path.read_bytes()
+            digest = hashlib.sha256(data).hexdigest()
+            if len(data) != entry.get("size_bytes") or digest != entry.get("sha256"):
+                return None
+            expected.add(filename)
+            hashed.append({"filename": filename, "sha256": digest})
+        secret_env = root / ".env"
+        if secret_env.exists() and (secret_env.is_symlink() or not secret_env.is_file()):
+            return None
+        actual = {item.name for item in root.iterdir() if item.name not in ("manifest.json", "execution-authorization.json", ".env")}
+        if actual != expected:
+            return None
+        canonical = json.dumps(sorted(hashed, key=lambda item: item["filename"]), sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(canonical).hexdigest()
+    except (OSError, UnicodeError, json.JSONDecodeError, TypeError):
+        return None
+
+
+def execution_authorized(contract_path, authorization_path, contract, key):
+    if not isinstance(key, str) or len(key) < 32 or key.lower().startswith("replace-with"):
+        return False
+    if not isinstance(contract, dict) or contract.get("execution_enabled") is not True:
+        return False
+    try:
+        contract_file = Path(contract_path)
+        authorization_file = Path(authorization_path)
+        manifest_file = contract_file.parent / "manifest.json"
+        if contract_file.is_symlink() or authorization_file.is_symlink() or manifest_file.is_symlink():
+            return False
+        authorization = json.loads(authorization_file.read_text(encoding="utf-8"))
+        contract_digest = hashlib.sha256(contract_file.read_bytes()).hexdigest()
+        manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+        if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), list):
+            return False
+        if (
+            manifest.get("package_status") != "generated_scaffold"
+            or manifest.get("project_id") != contract.get("project_id")
+            or manifest.get("project_code") != contract.get("project_code")
+            or manifest.get("task_contract_execution_enabled") is not True
+        ):
+            return False
+        auth_entries = [
+            item for item in manifest.get("files", [])
+            if isinstance(item, dict) and item.get("filename") == "execution-authorization.json"
+        ]
+        if len(auth_entries) != 1:
+            return False
+        authorization_bytes = authorization_file.read_bytes()
+        if (
+            len(authorization_bytes) != auth_entries[0].get("size_bytes")
+            or hashlib.sha256(authorization_bytes).hexdigest() != auth_entries[0].get("sha256")
+        ):
+            return False
+        package_digest = _runtime_package_digest(Path(contract_path).parent)
+    except (OSError, UnicodeError, json.JSONDecodeError, TypeError, AttributeError):
+        return False
+    required = {
+        "schema_version",
+        "project_id",
+        "project_code",
+        "task_contract_sha256",
+        "runtime_package_sha256",
+        "execution_enabled",
+        "authorized_by",
+        "approval_reference",
+        "deployment_validation_reference",
+        "authorized_at",
+        "signature",
+    }
+    if not isinstance(authorization, dict) or set(authorization) != required:
+        return False
+    if authorization.get("schema_version") != "1.0" or authorization.get("execution_enabled") is not True:
+        return False
+    if authorization.get("project_id") != contract.get("project_id"):
+        return False
+    if authorization.get("project_code") != contract.get("project_code"):
+        return False
+    if authorization.get("task_contract_sha256") != contract_digest:
+        return False
+    if authorization.get("runtime_package_sha256") != package_digest or package_digest is None:
+        return False
+    for field, limit in (
+        ("authorized_by", 120),
+        ("approval_reference", 256),
+        ("deployment_validation_reference", 256),
+    ):
+        value = authorization.get(field)
+        if not isinstance(value, str) or not value.strip() or len(value.strip()) > limit:
+            return False
+    signature = authorization.get("signature")
+    if not isinstance(signature, str) or len(signature) != 64:
+        return False
+    payload = {key: value for key, value in authorization.items() if key != "signature"}
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    expected = hmac.new(key.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(signature, expected)
+'''
+    authorize_execution = r'''"""Client-side command to authorize an independently validated runtime."""
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+
+
+def _key_from_environment_or_dotenv():
+    key = os.environ.get("CLIENT_EXECUTION_AUTHORIZATION_KEY", "")
+    if key:
+        return key
+    env_path = Path(".env")
+    if env_path.is_file():
+        for line in env_path.read_text(encoding="utf-8").splitlines():
+            if line.strip().startswith("CLIENT_EXECUTION_AUTHORIZATION_KEY="):
+                return line.split("=", 1)[1].strip().strip('"').strip("'")
+    return ""
+
+
+def _package_digest(root, entries):
+    hashed = []
+    expected = set()
+    for entry in entries:
+        filename = entry.get("filename")
+        if filename == "execution-authorization.json":
+            continue
+        if not isinstance(filename, str) or filename in ("", ".", "..", "manifest.json") or "/" in filename or "\\" in filename:
+            raise SystemExit("The package manifest contains an unsafe file entry.")
+        path = root / filename
+        if path.is_symlink() or not path.is_file() or filename in expected:
+            raise SystemExit("The package contains a missing, unsafe, or duplicate file.")
+        data = path.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        if len(data) != entry.get("size_bytes") or digest != entry.get("sha256"):
+            raise SystemExit("The package must pass its existing integrity manifest before authorization.")
+        expected.add(filename)
+        hashed.append({"filename": filename, "sha256": digest})
+    secret_env = root / ".env"
+    auth_file = root / "execution-authorization.json"
+    if secret_env.exists() and (secret_env.is_symlink() or not secret_env.is_file()):
+        raise SystemExit("The .env secret configuration must be a regular file.")
+    if auth_file.exists() and (auth_file.is_symlink() or not auth_file.is_file()):
+        raise SystemExit("The execution authorization file must be a regular file.")
+    actual = {item.name for item in root.iterdir() if item.name not in ("manifest.json", "execution-authorization.json", ".env")}
+    if actual != expected:
+        raise SystemExit("The package contains unlisted or missing files.")
+    canonical = json.dumps(sorted(hashed, key=lambda item: item["filename"]), sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Authorize a client runtime after client approval and deployment validation.")
+    parser.add_argument("--approved-by", required=True)
+    parser.add_argument("--approval-reference", required=True)
+    parser.add_argument("--deployment-validation-reference", required=True)
+    args = parser.parse_args()
+
+    key = _key_from_environment_or_dotenv()
+    if len(key) < 32 or key.lower().startswith("replace-with"):
+        raise SystemExit("CLIENT_EXECUTION_AUTHORIZATION_KEY must be a real random secret of at least 32 characters, not the example placeholder.")
+    root = Path(".")
+    contract_path = root / "task-contract.json"
+    manifest_path = root / "manifest.json"
+    if (
+        not contract_path.is_file()
+        or not manifest_path.is_file()
+        or contract_path.is_symlink()
+        or manifest_path.is_symlink()
+    ):
+        raise SystemExit("task-contract.json and manifest.json must be regular files.")
+    contract = json.loads(contract_path.read_text(encoding="utf-8"))
+    if (
+        contract.get("workflow_approved") is not True
+        or contract.get("contract_status") != "ready"
+        or contract.get("unmapped_workflow_steps") != []
+    ):
+        raise SystemExit("Only a complete, approved task contract can be authorized.")
+    if not isinstance(args.approved_by, str) or not args.approved_by.strip() or len(args.approved_by.strip()) > 120:
+        raise SystemExit("A valid approver identity is required.")
+    if not isinstance(args.approval_reference, str) or not args.approval_reference.strip() or len(args.approval_reference.strip()) > 256:
+        raise SystemExit("A client approval reference is required.")
+    if not isinstance(args.deployment_validation_reference, str) or not args.deployment_validation_reference.strip() or len(args.deployment_validation_reference.strip()) > 256:
+        raise SystemExit("A deployment validation reference is required.")
+
+    contract["execution_enabled"] = True
+    contract_bytes = (json.dumps(contract, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    contract_path.write_bytes(contract_bytes)
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if (
+        manifest.get("package_status") != "generated_scaffold"
+        or manifest.get("project_id") != contract.get("project_id")
+        or manifest.get("project_code") != contract.get("project_code")
+    ):
+        raise SystemExit("The runtime manifest does not match the approved project identity.")
+    entries = {item["filename"]: item for item in manifest.get("files", [])}
+    contract_entries = []
+    for filename, path in (("task-contract.json", contract_path),):
+        data = path.read_bytes()
+        entries[filename] = {
+            "filename": filename,
+            "size_bytes": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+    package_digest = _package_digest(root, list(entries.values()))
+    payload = {
+        "schema_version": "1.0",
+        "project_id": contract["project_id"],
+        "project_code": contract["project_code"],
+        "task_contract_sha256": hashlib.sha256(contract_bytes).hexdigest(),
+        "runtime_package_sha256": package_digest,
+        "execution_enabled": True,
+        "authorized_by": args.approved_by.strip(),
+        "approval_reference": args.approval_reference.strip(),
+        "deployment_validation_reference": args.deployment_validation_reference.strip(),
+        "authorized_at": datetime.now(timezone.utc).isoformat(),
+    }
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    authorization = dict(payload)
+    authorization["signature"] = hmac.new(key.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
+    authorization_path = root / "execution-authorization.json"
+    if authorization_path.is_symlink():
+        raise SystemExit("The execution authorization file cannot be a symlink.")
+    authorization_path.write_text(
+        json.dumps(authorization, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    auth_data = authorization_path.read_bytes()
+    entries["execution-authorization.json"] = {
+        "filename": "execution-authorization.json",
+        "size_bytes": len(auth_data),
+        "sha256": hashlib.sha256(auth_data).hexdigest(),
+    }
+    manifest["files"] = sorted(entries.values(), key=lambda item: item["filename"])
+    manifest["task_contract_execution_enabled"] = True
+    manifest_path.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    print("Client execution authorization recorded. Rebuild/restart the client runtime to apply it. Keep the authorization key secret.")
+
+
+if __name__ == "__main__":
+    main()
+'''
     app = r'''import json, os, re, sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 DB=os.environ.get("CLIENT_DATABASE_PATH","/data/client.sqlite3")
 TOKEN=os.environ.get("CLIENT_API_TOKEN","")
 CONTRACT=os.path.join(os.path.dirname(__file__),"task-contract.json")
+AUTHORIZATION=os.path.join(os.path.dirname(__file__),"execution-authorization.json")
+EXECUTION_KEY=os.environ.get("CLIENT_EXECUTION_AUTHORIZATION_KEY","")
+try:
+    from authorization import execution_authorized
+except ImportError:
+    execution_authorized=lambda *args: False
 CONTRACT_REQUIRED=False
 def schema_matches(value,schema):
     if not isinstance(schema,dict): return False
@@ -165,24 +444,7 @@ def schema_matches(value,schema):
     return True
 def contract_rejection(step_id,task,payload):
     if not CONTRACT_REQUIRED: return None
-    if not os.path.isfile(CONTRACT): return (503,"task_contract_missing")
-    try:
-        with open(CONTRACT,encoding="utf-8") as contract_file: contract=json.load(contract_file)
-    except Exception:
-        return (503,"task_contract_invalid")
-    if contract.get("workflow_approved") is not True or contract.get("contract_status")!="ready":
-        return (403,"task_contract_not_ready")
-    definitions=contract.get("task_definitions",[])
-    definition=next((item for item in definitions if item.get("step_id")==step_id),None)
-    if definition is None or definition.get("task_name")!=task:
-        return (400,"task_not_in_contract")
-    if not schema_matches(payload,definition.get("payload_schema",{})):
-        return (400,"invalid_task_payload")
-    if definition.get("depends_on") or definition.get("requires_human_approval"):
-        return (409,"workflow_control_required")
-    if contract.get("execution_enabled") is not True:
-        return (403,"task_execution_disabled")
-    return None
+    return (409,"workflow_submission_required")
 def workflow_rejection(request_data):
     if not CONTRACT_REQUIRED: return (403,"workflow_contract_required")
     if not os.path.isfile(CONTRACT): return (503,"task_contract_missing")
@@ -194,6 +456,8 @@ def workflow_rejection(request_data):
         return (403,"task_contract_not_ready")
     if contract.get("execution_enabled") is not True:
         return (403,"task_execution_disabled")
+    if not execution_authorized(CONTRACT,AUTHORIZATION,contract,EXECUTION_KEY):
+        return (403,"execution_authorization_missing")
     definitions=contract.get("task_definitions",[])
     if not isinstance(definitions,list) or not definitions:
         return (403,"task_contract_not_ready")
@@ -292,10 +556,15 @@ try:
  from workflow_runner import execute_workflow
 except ImportError:
  execute_workflow=None
+try:
+ from authorization import execution_authorized
+except ImportError:
+ execution_authorized=lambda *args: False
 DB=os.environ.get("CLIENT_DATABASE_PATH","/data/client.sqlite3")
 CONTRACT=os.path.join(os.path.dirname(__file__),"task-contract.json")
+AUTHORIZATION=os.path.join(os.path.dirname(__file__),"execution-authorization.json")
+EXECUTION_KEY=os.environ.get("CLIENT_EXECUTION_AUTHORIZATION_KEY","")
 CONTRACT_REQUIRED=False
-EXECUTION_AUTHORIZED=False
 def dbopen():
  return sqlite3.connect(DB,timeout=10)
 def initialize():
@@ -303,8 +572,8 @@ def initialize():
   if not os.path.isfile(CONTRACT):
    raise RuntimeError("Required client task contract is missing.")
   with open(CONTRACT,encoding="utf-8") as contract_file: contract=json.load(contract_file)
-  if contract.get("execution_enabled") is not True or not EXECUTION_AUTHORIZED:
-   raise RuntimeError("Client task execution is disabled pending separate authorization and deployment validation.")
+  if not execution_authorized(CONTRACT,AUTHORIZATION,contract,EXECUTION_KEY):
+   raise RuntimeError("Client task execution is disabled pending a valid client-signed authorization record.")
  d=dbopen()
  d.execute("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT 'queued', attempt_count INTEGER DEFAULT 0, result_json TEXT, error_message TEXT)")
  columns={row[1] for row in d.execute("PRAGMA table_info(jobs)")}
@@ -330,11 +599,15 @@ def run_once():
   d.rollback(); d.close(); raise
  try:
   task_payload=json.loads(payload)
-  if task=="__workflow__":
-   if execute_workflow is None: raise ValueError("This runtime package has no approved workflow contract.")
+  if CONTRACT_REQUIRED:
+   if task!="__workflow__": raise ValueError("Contract-enabled runtimes accept only complete workflow jobs.")
+   if execute_workflow is None: raise ValueError("This runtime package has no approved workflow runner.")
    with open(CONTRACT,encoding="utf-8") as contract_file: contract=json.load(contract_file)
+   if not execution_authorized(CONTRACT,AUTHORIZATION,contract,EXECUTION_KEY):
+    raise RuntimeError("Client execution authorization is no longer valid.")
    result=execute_workflow(contract,task_payload.get("step_payloads"),task_payload.get("approvals",{}))
   else:
+   if task=="__workflow__": raise ValueError("Workflow jobs require an approved client task contract.")
    result=handle(task,task_payload)
   result_json=json.dumps(result,ensure_ascii=False,separators=(",",":"),allow_nan=False)
   status="completed"; error_message=None
@@ -513,7 +786,7 @@ while True:
     files = {
       "app.py":app,"worker.py":worker,"tasks.py":tasks,
       "requirements.txt":"",
-      ".env.example":"CLIENT_API_TOKEN=replace-with-a-long-random-client-secret\nCLIENT_DATABASE_PATH=/data/client.sqlite3\n",
+      ".env.example":"CLIENT_API_TOKEN=replace-with-a-long-random-client-secret\nCLIENT_EXECUTION_AUTHORIZATION_KEY=replace-with-at-least-32-random-characters\nCLIENT_DATABASE_PATH=/data/client.sqlite3\n",
       ".dockerignore":".env\n.git\n__pycache__\n*.pyc\n",
       "Dockerfile":"FROM python:3.12-slim\nENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1\nWORKDIR /app\nCOPY . .\nRUN useradd --system --uid 10001 clientapp && mkdir -p /data && chown -R clientapp:clientapp /app /data\nUSER clientapp\nEXPOSE 8080\nCMD [\"python\",\"app.py\"]\n",
       "docker-compose.yml":compose,
@@ -534,6 +807,8 @@ Never reuse Auto Engine credentials or commit .env. Run docker compose up --buil
 The API binds to localhost. Public exposure requires TLS, reviewed authentication
 and authorization, rate limiting, monitoring, backups and tested restores.
 
+{"Execution starts disabled. After the client approves the workflow and independently validates the deployment, put a separate random CLIENT_EXECUTION_AUTHORIZATION_KEY (at least 32 characters) in .env and run authorize_execution.py in this package directory with --approved-by, --approval-reference, and --deployment-validation-reference. The command records a signed authorization bound to the exact task contract and runtime files, then updates the integrity manifest. Rebuild/restart the runtime with docker compose up --build -d to apply it. The references are recorded, not independently verified." if validated_contract else "No workflow execution contract is included in this generic runtime scaffold."}
+
 No hosting has been provisioned and no independent deployment test has run.
 """
     }
@@ -541,6 +816,8 @@ No hosting has been provisioned and no independent deployment test has run.
     if validated_contract is not None:
       files["task-contract.json"] = json.dumps(validated_contract, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
       files["workflow_runner.py"] = workflow_runner
+      files["authorization.py"] = authorization
+      files["authorize_execution.py"] = authorize_execution
     return {"schema_version":"1.0","project_id":manifest.get("project_id"),
       "project_code":manifest.get("project_code"),"project_namespace":namespace,
       "package_status":"generated_scaffold","production_ready":False,
@@ -594,8 +871,9 @@ def verify_client_runtime_package(directory: str | Path) -> dict[str, Any]:
         not isinstance(project_code, str) or not PROJECT_CODE_PATTERN.fullmatch(project_code)
     ):
         raise ValueError("Client runtime package permanent project_code is invalid.")
-    if manifest.get("task_contract_execution_enabled") not in (None, False):
-        raise ValueError("Client runtime package must not enable task execution.")
+    execution_enabled = manifest.get("task_contract_execution_enabled")
+    if execution_enabled not in (None, False, True):
+        raise ValueError("Client runtime package execution flag is invalid.")
     entries = manifest.get("files")
     if not isinstance(entries, list) or not entries:
         raise ValueError("Client runtime package manifest contains no files.")
@@ -624,11 +902,17 @@ def verify_client_runtime_package(directory: str | Path) -> dict[str, Any]:
         if len(data) != size or actual != digest:
             raise ValueError(f"Client runtime package integrity check failed: {filename}")
         verified.append({"filename": filename, "size_bytes": size, "sha256": actual})
-    actual_names = {child.name for child in root.iterdir()}
+    if execution_enabled is True and not {"task-contract.json", "execution-authorization.json"}.issubset(expected):
+        raise ValueError("Execution-enabled packages require a task contract and signed authorization file.")
+    secret_env = root / ".env"
+    if secret_env.exists() and (secret_env.is_symlink() or not secret_env.is_file()):
+        raise ValueError("Client .env secret configuration must be a regular file.")
+    actual_names = {child.name for child in root.iterdir() if child.name != ".env"}
     if actual_names != expected:
         raise ValueError("Client runtime package contains missing or unexpected entries.")
     return {
         "status": "verified",
+        "execution_authorization_present": "execution-authorization.json" in expected,
         "project_id": project_id,
         "project_code": project_code,
         "file_count": len(verified),
