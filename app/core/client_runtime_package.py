@@ -12,6 +12,7 @@ from app.core.client_runtime_health import apply_client_runtime_health
 from app.core.client_runtime_resilience import apply_client_runtime_resilience
 from app.core.client_runtime_idempotency import apply_client_runtime_idempotency
 from app.core.client_runtime_backup_policy import apply_client_runtime_backup_policy
+from app.core.client_runtime_lifecycle_controls import apply_client_runtime_lifecycle
 
 
 def _validate_task_contract(manifest: dict[str, Any], contract: Any) -> dict[str, Any]:
@@ -1458,6 +1459,7 @@ successful scaffold check is not a production-readiness certification.
     apply_client_runtime_resilience(files)
     apply_client_runtime_idempotency(files)
     apply_client_runtime_backup_policy(files)
+    apply_client_runtime_lifecycle(files)
     return {"schema_version":"1.0","project_id":manifest.get("project_id"),
       "project_code":manifest.get("project_code"),"project_namespace":namespace,
       "package_status":"generated_scaffold","production_ready":False,
