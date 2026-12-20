@@ -117,7 +117,7 @@ class ClientRuntimeIntegrationAdapterTests(unittest.TestCase):
     def test_generated_contract_schema_rejects_boolean_as_integer(self):
         manifest = self._manifest([{"system": "HubSpot"}])
         package = build_client_runtime_package(manifest)
-        scope = {"__name__": "generated_client_app_test"}
+        scope = {"__name__": "generated_client_app_test", "__file__": "app.py"}
         exec(compile(package["files"]["app.py"], "app.py", "exec"), scope)
         schema = {"type": "integer"}
         self.assertTrue(scope["schema_matches"](5, schema))
