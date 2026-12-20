@@ -55,6 +55,12 @@ from app.core.service_execution import (
     ClientDeliveryPreferences,
     ServiceExecutionEvidence,
 )
+from app.core.provider_connections import (
+    ProviderAdapterProfile,
+    ProviderConnection,
+    ProviderConnectionRegistry,
+    ProviderExecutionResolution,
+)
 from app.client.copilot import ClientCopilot
 from app.upgrade.capability_audit import CapabilityAuditor
 from app.upgrade.coordinator import UpgradeCoordinator
@@ -120,9 +126,13 @@ class Orchestrator:
         llm_reasoning: Optional[LLMReasoning] = None,
         deployment_executor: Optional[DeploymentExecutor] = None,
         independence_probe_adapter: Optional[Any] = None,
+        provider_connection_registry: Optional[ProviderConnectionRegistry] = None,
     ) -> None:
         self.state = state or engine_state
         self.project_memory = project_memory or ProjectMemory()
+        self.provider_connection_registry = (
+            provider_connection_registry or ProviderConnectionRegistry()
+        )
         # Backup automation is opt-in and must be wired to the host runtime's
         # real writer pause/resume controls before it can be started.
         self.backup_automation = None
@@ -1456,6 +1466,81 @@ class Orchestrator:
                 message=f"Engineering pipeline failed: {exc}",
                 project_id=project.project_id if project else None,
             )
+
+    def register_provider_adapter(self, adapter: ProviderAdapterProfile) -> None:
+        """Register a real provider adapter contract for orchestration."""
+        self.provider_connection_registry.register_adapter(adapter)
+
+    def register_provider_connection(self, connection: ProviderConnection) -> None:
+        """Register non-secret account metadata for an owner- or client-controlled provider."""
+        self.provider_connection_registry.register_connection(connection)
+
+    def resolve_project_provider_execution(
+        self,
+        project_id: str,
+        *,
+        provider: str,
+        capability: str,
+        operation: str,
+        account_owner: str,
+        purpose: str,
+        requested_by: str = "engine_owner",
+    ) -> ProviderExecutionResolution:
+        """Resolve a project's provider/account before specialist execution.
+
+        The selected account owner is mandatory. The method records only the
+        resolution and authorization request metadata on the project; provider
+        credentials remain outside project state in the configured secret store.
+        """
+        project = self.recover_project(project_id)
+        if project is None:
+            raise ValueError(f"Project not found: {project_id}")
+
+        resolution = self.provider_connection_registry.resolve(
+            provider=provider,
+            capability=capability,
+            operation=operation,
+            account_owner=account_owner,
+            purpose=purpose,
+            requested_by=requested_by,
+        )
+        record = resolution.to_record()
+        project.agent_outputs.setdefault(
+            "provider_execution_resolutions", []
+        ).append(record)
+
+        if resolution.authorization_request is not None:
+            project.agent_outputs.setdefault(
+                "provider_authorization_requests", []
+            ).append({
+                "provider": resolution.authorization_request.provider,
+                "requested_by": resolution.authorization_request.requested_by,
+                "account_owner": resolution.authorization_request.account_owner,
+                "purpose": resolution.authorization_request.purpose,
+                "required_scopes": list(
+                    resolution.authorization_request.required_scopes
+                ),
+                "missing_scopes": list(
+                    resolution.authorization_request.missing_scopes
+                ),
+                "connection_id": resolution.authorization_request.connection_id,
+            })
+
+        self.project_memory.record_event(
+            project.project_id,
+            event_type="provider_execution_resolved",
+            details={
+                "provider": resolution.provider,
+                "capability": resolution.capability,
+                "operation": resolution.operation,
+                "account_owner": resolution.account_owner,
+                "status": resolution.status,
+                "adapter_id": resolution.adapter_id,
+                "connection_id": resolution.connection_id,
+            },
+        )
+        self.project_memory.save_project(project)
+        return resolution
 
     def configure_backup_automation(
         self,
