@@ -15,6 +15,7 @@ from app.core.client_runtime_backup_policy import apply_client_runtime_backup_po
 from app.core.client_runtime_lifecycle_controls import apply_client_runtime_lifecycle
 from app.core.client_runtime_integrations import apply_client_runtime_integrations
 from app.core.client_runtime_twilio import apply_client_runtime_twilio
+from app.core.client_runtime_postgres import apply_client_runtime_postgres
 
 
 def _validate_task_contract(manifest: dict[str, Any], contract: Any) -> dict[str, Any]:
@@ -64,6 +65,11 @@ def _validate_task_contract(manifest: dict[str, Any], contract: Any) -> dict[str
             if isinstance(item, str)
         }:
             raise ValueError("Twilio messaging task requires an explicit Twilio integration in the runtime manifest.")
+        if task_name == "postgres_database" and not {
+            item.strip().casefold() for item in manifest.get("integrations", [])
+            if isinstance(item, str)
+        }.intersection({"postgres", "postgresql"}):
+            raise ValueError("PostgreSQL task requires an explicit PostgreSQL integration in the runtime manifest.")
         if definition.get("payload_schema") != RUNTIME_TASK_SCHEMAS[task_name]:
             raise ValueError("Client task payload schema does not match the trusted runtime schema.")
         if not isinstance(dependencies, list) or any(
@@ -111,7 +117,7 @@ def build_client_runtime_package(
     tasks = r'''"""Small, explicit and safe built-in client task handlers."""
 from string import Formatter
 
-ALLOWED_TASKS = frozenset({"validate_required_fields", "count_records", "filter_records", "map_fields", "render_template", "hubspot_crm", "twilio_messaging"})
+ALLOWED_TASKS = frozenset({"validate_required_fields", "count_records", "filter_records", "map_fields", "render_template", "hubspot_crm", "twilio_messaging", "postgres_database"})
 
 def handle(task_name, payload):
     if task_name not in ALLOWED_TASKS:
@@ -164,6 +170,12 @@ def handle(task_name, payload):
         except ImportError as exc:
             raise ValueError("Twilio messaging integration is not included in this client runtime.") from exc
         return execute_twilio_messaging(**payload)
+    if task_name == "postgres_database":
+        try:
+            from postgres_adapter import execute_postgres_database
+        except ImportError as exc:
+            raise ValueError("PostgreSQL integration is not included in this client runtime.") from exc
+        return execute_postgres_database(**payload)
     raise ValueError(f"Unsupported client task: {task_name}")
 '''
     authorization = r'''"""Verify client-controlled signed execution authorization."""
@@ -1493,6 +1505,7 @@ successful scaffold check is not a production-readiness certification.
     apply_client_runtime_lifecycle(files)
     apply_client_runtime_integrations(files, manifest.get("integrations", []))
     apply_client_runtime_twilio(files, manifest.get("integrations", []))
+    apply_client_runtime_postgres(files, manifest.get("integrations", []))
     return {"schema_version":"1.0","project_id":manifest.get("project_id"),
       "project_code":manifest.get("project_code"),"project_namespace":namespace,
       "package_status":"generated_scaffold","production_ready":False,
