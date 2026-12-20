@@ -61,7 +61,11 @@ class ClientRuntimeDeploymentRunnerTests(unittest.TestCase):
         try:
             os.chdir(self.root)
             with patch.object(sys, "argv", ["deploy_client_runtime.py"]), patch.object(
-                self.module.subprocess, "run"
+                self.module.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(
+                    ["docker", "compose", "config", "--quiet"], 0, "", ""
+                ),
             ) as run:
                 with patch("builtins.print") as output:
                     self.module.main()
