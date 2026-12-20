@@ -71,6 +71,7 @@ class ServiceExecutionEvidence:
     execution_reference: str
     verification_reference: str
     approval_reference: str = ""
+    client_acceptance_reference: str = ""
     backup_reference: str = ""
     rollback_reference: str = ""
     completed_at: str = field(
@@ -92,7 +93,9 @@ class ServiceExecutionEvidence:
             raise ValueError("Missing service execution evidence: " + ", ".join(missing))
         if self.route in {"existing_system", "new_system", "external_platform"}:
             if not self.approval_reference.strip():
-                raise ValueError("Client approval evidence is required for this execution route.")
+                raise ValueError("Client pre-execution approval evidence is required for this route.")
+            if not self.client_acceptance_reference.strip():
+                raise ValueError("Client acceptance evidence is required before service completion.")
         if self.route == "existing_system":
             if not self.backup_reference.strip() or not self.rollback_reference.strip():
                 raise ValueError("Existing-system changes require backup and rollback evidence.")
