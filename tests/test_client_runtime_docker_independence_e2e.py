@@ -36,7 +36,6 @@ class ClientRuntimeDockerIndependenceE2ETests(unittest.TestCase):
             key = "docker-e2e-client-execution-key-0123456789abcdef"
             project_id = "docker-independent-runtime-e2e"
             project_code = "AE-2026-000801"
-            validation_reference = "DEPLOY-AE-2026-000801-DOCKER-E2E"
 
             contract = compile_client_task_contract(
                 project_id=project_id,
@@ -129,6 +128,8 @@ class ClientRuntimeDockerIndependenceE2ETests(unittest.TestCase):
                 )
                 self.assertEqual(validation["status"], "DEPLOYMENT_VALIDATED")
                 self.assertTrue(all(item["passed"] for item in validation["checks"]))
+                validation_reference = validation["validation_reference"]
+                self.assertTrue(validation_reference.startswith("DEPLOY-" + project_code + "-"))
 
                 # Sign the project-bound deployment evidence and package digest.
                 run(
