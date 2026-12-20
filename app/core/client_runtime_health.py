@@ -12,17 +12,19 @@ def apply_client_runtime_health(files: dict[str, str]) -> None:
         1,
     )
     app = app.replace(
-        'd.execute("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT \\'queued\\', attempt_count INTEGER DEFAULT 0, result_json TEXT, error_message TEXT)")',
-        'd.execute("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT \\'queued\\', attempt_count INTEGER DEFAULT 0, result_json TEXT, error_message TEXT, created_at REAL DEFAULT 0, started_at REAL)")',
+        """d.execute("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT 'queued', attempt_count INTEGER DEFAULT 0, result_json TEXT, error_message TEXT)")""",
+        """d.execute("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT 'queued', attempt_count INTEGER DEFAULT 0, result_json TEXT, error_message TEXT, created_at REAL DEFAULT 0, started_at REAL)")""",
         1,
     )
     app = app.replace(
-        'if "error_message" not in columns: d.execute("ALTER TABLE jobs ADD COLUMN error_message TEXT")\n',
-        'if "error_message" not in columns: d.execute("ALTER TABLE jobs ADD COLUMN error_message TEXT")\n'
-        '    if "created_at" not in columns: d.execute("ALTER TABLE jobs ADD COLUMN created_at REAL DEFAULT 0")\n'
-        '    if "started_at" not in columns: d.execute("ALTER TABLE jobs ADD COLUMN started_at REAL")\n'
-        '    d.execute("UPDATE jobs SET created_at=? WHERE created_at IS NULL OR created_at=0",(time.time(),))\n'
-        '    d.execute("CREATE TABLE IF NOT EXISTS runtime_heartbeats(worker_id TEXT PRIMARY KEY,last_seen REAL NOT NULL)")\n',
+        """if "error_message" not in columns: d.execute("ALTER TABLE jobs ADD COLUMN error_message TEXT")
+""",
+        """if "error_message" not in columns: d.execute("ALTER TABLE jobs ADD COLUMN error_message TEXT")
+    if "created_at" not in columns: d.execute("ALTER TABLE jobs ADD COLUMN created_at REAL DEFAULT 0")
+    if "started_at" not in columns: d.execute("ALTER TABLE jobs ADD COLUMN started_at REAL")
+    d.execute("UPDATE jobs SET created_at=? WHERE created_at IS NULL OR created_at=0",(time.time(),))
+    d.execute("CREATE TABLE IF NOT EXISTS runtime_heartbeats(worker_id TEXT PRIMARY KEY,last_seen REAL NOT NULL)")
+""",
         1,
     )
     health_anchor = "class API(BaseHTTPRequestHandler):\n"
@@ -91,32 +93,50 @@ def apply_client_runtime_health(files: dict[str, str]) -> None:
         1,
     )
     worker = worker.replace(
-        'd.execute("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT \\'queued\\', attempt_count INTEGER DEFAULT 0, result_json TEXT, error_message TEXT)")',
-        'd.execute("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT \\'queued\\', attempt_count INTEGER DEFAULT 0, result_json TEXT, error_message TEXT, created_at REAL DEFAULT 0, started_at REAL)")',
+        """d.execute("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT 'queued', attempt_count INTEGER DEFAULT 0, result_json TEXT, error_message TEXT)")""",
+        """d.execute("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, status TEXT DEFAULT 'queued', attempt_count INTEGER DEFAULT 0, result_json TEXT, error_message TEXT, created_at REAL DEFAULT 0, started_at REAL)")""",
         1,
     )
     worker = worker.replace(
-        'if "error_message" not in columns:\n  d.execute("ALTER TABLE jobs ADD COLUMN error_message TEXT")\n',
-        'if "error_message" not in columns:\n  d.execute("ALTER TABLE jobs ADD COLUMN error_message TEXT")\n'
-        ' if "created_at" not in columns:\n  d.execute("ALTER TABLE jobs ADD COLUMN created_at REAL DEFAULT 0")\n'
-        ' if "started_at" not in columns:\n  d.execute("ALTER TABLE jobs ADD COLUMN started_at REAL")\n'
-        ' d.execute("UPDATE jobs SET created_at=? WHERE created_at IS NULL OR created_at=0",(time.time(),))\n'
-        ' d.execute("CREATE TABLE IF NOT EXISTS runtime_heartbeats(worker_id TEXT PRIMARY KEY,last_seen REAL NOT NULL)")\n',
+        """if "error_message" not in columns:
+  d.execute("ALTER TABLE jobs ADD COLUMN error_message TEXT")
+""",
+        """if "error_message" not in columns:
+  d.execute("ALTER TABLE jobs ADD COLUMN error_message TEXT")
+ if "created_at" not in columns:
+  d.execute("ALTER TABLE jobs ADD COLUMN created_at REAL DEFAULT 0")
+ if "started_at" not in columns:
+  d.execute("ALTER TABLE jobs ADD COLUMN started_at REAL")
+ d.execute("UPDATE jobs SET created_at=? WHERE created_at IS NULL OR created_at=0",(time.time(),))
+ d.execute("CREATE TABLE IF NOT EXISTS runtime_heartbeats(worker_id TEXT PRIMARY KEY,last_seen REAL NOT NULL)")
+""",
         1,
     )
     worker = worker.replace(
-        ' d.commit(); d.close()\ndef run_once():\n',
-        ' d.commit(); d.close()\n heartbeat()\ndef heartbeat():\n worker_id=os.environ.get("CLIENT_WORKER_ID",socket.gethostname()+":"+str(os.getpid()))\n d=dbopen()\n d.execute("CREATE TABLE IF NOT EXISTS runtime_heartbeats(worker_id TEXT PRIMARY KEY,last_seen REAL NOT NULL)")\n d.execute("INSERT INTO runtime_heartbeats(worker_id,last_seen) VALUES (?,?) ON CONFLICT(worker_id) DO UPDATE SET last_seen=excluded.last_seen",(worker_id,time.time()))\n d.commit(); d.close()\ndef run_once():\n heartbeat()\n',
+        """ d.commit(); d.close()
+def run_once():
+""",
+        """ d.commit(); d.close()
+ heartbeat()
+def heartbeat():
+ worker_id=os.environ.get("CLIENT_WORKER_ID",socket.gethostname()+":"+str(os.getpid()))
+ d=dbopen()
+ d.execute("CREATE TABLE IF NOT EXISTS runtime_heartbeats(worker_id TEXT PRIMARY KEY,last_seen REAL NOT NULL)")
+ d.execute("INSERT INTO runtime_heartbeats(worker_id,last_seen) VALUES (?,?) ON CONFLICT(worker_id) DO UPDATE SET last_seen=excluded.last_seen",(worker_id,time.time()))
+ d.commit(); d.close()
+def run_once():
+ heartbeat()
+""",
         1,
     )
     worker = worker.replace(
-        'd.execute("UPDATE jobs SET status=\\'running\\',attempt_count=COALESCE(attempt_count,0)+1 WHERE id=? AND status=\\'queued\\'",(jid,))',
-        'd.execute("UPDATE jobs SET status=\\'running\\',attempt_count=COALESCE(attempt_count,0)+1,started_at=? WHERE id=? AND status=\\'queued\\'",(time.time(),jid))',
+        """d.execute("UPDATE jobs SET status='running',attempt_count=COALESCE(attempt_count,0)+1 WHERE id=? AND status='queued'",(jid,))""",
+        """d.execute("UPDATE jobs SET status='running',attempt_count=COALESCE(attempt_count,0)+1,started_at=? WHERE id=? AND status='queued'",(time.time(),jid))""",
         1,
     )
     worker = worker.replace(
-        'd.execute("UPDATE jobs SET status=?,result_json=?,error_message=? WHERE id=? AND status=\\'running\\'",(status,result_json,error_message,jid))',
-        'd.execute("UPDATE jobs SET status=?,result_json=?,error_message=?,started_at=NULL WHERE id=? AND status=\\'running\\'",(status,result_json,error_message,jid))',
+        """d.execute("UPDATE jobs SET status=?,result_json=?,error_message=? WHERE id=? AND status='running'",(status,result_json,error_message,jid))""",
+        """d.execute("UPDATE jobs SET status=?,result_json=?,error_message=?,started_at=NULL WHERE id=? AND status='running'",(status,result_json,error_message,jid))""",
         1,
     )
     files["worker.py"] = worker
