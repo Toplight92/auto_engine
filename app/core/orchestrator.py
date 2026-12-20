@@ -1144,6 +1144,7 @@ class Orchestrator:
                     artifact_root
                     / artifact_package["project_directory"]
                     / f"delivery-{delivery_version}",
+                    write_coordinator=self.project_memory.write_coordinator,
                 )
                 if hasattr(delivery_package, "exported_files"):
                     delivery_package.exported_files = [
@@ -1291,8 +1292,8 @@ class Orchestrator:
     def configure_backup_automation(
         self,
         *,
-        pause_writers,
-        resume_writers,
+        pause_writers=None,
+        resume_writers=None,
         config=None,
     ):
         """Configure scheduled backups with the host runtime's writer controls.
@@ -1306,6 +1307,12 @@ class Orchestrator:
             BackupAutomationService,
             backup_automation_from_environment,
         )
+
+        # ProjectMemory and client artifact export share this process-safe
+        # coordinator. Its exclusive pause waits for all cooperating workers.
+        coordinator = self.project_memory.write_coordinator
+        pause_writers = pause_writers or coordinator.pause_writers
+        resume_writers = resume_writers or coordinator.resume_writers
 
         if config is None:
             self.backup_automation = backup_automation_from_environment(

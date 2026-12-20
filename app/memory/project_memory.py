@@ -6,6 +6,9 @@ import json
 import os
 from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
+from functools import wraps
+
+from app.core.storage_write_coordination import StorageWriteCoordinator
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -14,6 +17,15 @@ from app.core.models import Project, Requirement
 from app.memory.project_registry import ProjectRegistry
 from app.memory.project_archive_backup import ProjectArchiveBackup
 from app.memory.project_versioning import ProjectVersionStore
+
+
+def _writer_locked(method):
+    """Serialize every public project-store mutation with backup snapshots."""
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        with self.write_coordinator.writer():
+            return method(self, *args, **kwargs)
+    return wrapped
 
 
 class ProjectMemory:
@@ -30,6 +42,7 @@ class ProjectMemory:
     def __init__(self, base_dir: Optional[Path] = None) -> None:
         self.base_dir = Path(base_dir or PROJECTS_DIR)
         self.base_dir.mkdir(parents=True, exist_ok=True)
+        self.write_coordinator = StorageWriteCoordinator.for_project_store(self.base_dir)
         self.registry = ProjectRegistry(self.base_dir / "project_registry.sqlite3")
         self.version_store = ProjectVersionStore(self.base_dir, self.registry)
         self.archive_backup = ProjectArchiveBackup(self.base_dir)
@@ -82,6 +95,7 @@ class ProjectMemory:
 
         return value
 
+    @_writer_locked
     def save_project(self, project: Project) -> Path:
         """Save the current project snapshot."""
 
@@ -143,6 +157,7 @@ class ProjectMemory:
 
         return json.loads(project_file.read_text(encoding="utf-8"))
 
+    @_writer_locked
     def load_project_object(
         self,
         project_id: str,
@@ -263,6 +278,7 @@ class ProjectMemory:
         return project
 
 
+    @_writer_locked
     def record_event(
         self,
         project_id: str,
@@ -342,6 +358,7 @@ class ProjectMemory:
 
         return history
 
+    @_writer_locked
     def update_project(
         self,
         project_id: str,
@@ -435,6 +452,7 @@ class ProjectMemory:
 
 
 
+    @_writer_locked
     def migrate_legacy_projects(
         self,
         *,
@@ -637,6 +655,7 @@ class ProjectMemory:
             return None
         return self.update_project(project_id, {"title": name})
 
+    @_writer_locked
     def archive_project(self, project_reference: str) -> Optional[Dict[str, Any]]:
         """Mark a project archived without moving or deleting its records."""
         project_id = self.resolve_project_id(project_reference)
@@ -690,6 +709,7 @@ class ProjectMemory:
             "production_rollback_included": False,
         }
 
+    @_writer_locked
     def restore_project_version(
         self,
         project_reference: str,

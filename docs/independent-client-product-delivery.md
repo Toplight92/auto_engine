@@ -606,3 +606,38 @@ Environment settings:
 - `AUTO_ENGINE_BACKUP_DRILL_EVERY`: defaults to 7 successful backups; minimum 1.
 
 The scheduler exposes in-process status for its last backup, last recovery drill, counts, and last error. It does not upload backups off-host or encrypt them. Production rollout must configure separately access-controlled, encrypted, off-host backup storage and test the real pause/resume adapter. Until that runtime integration is present and exercised, the feature is an implemented, tested automation component—not an active production backup service.
+
+
+### Cross-process storage writer coordination
+
+The backup integration now has a shared storage write coordinator in
+`app/core/storage_write_coordination.py`. ProjectMemory mutation entry points
+and client artifact package exports acquire a shared lock before writing.
+The backup lifecycle can acquire the same lock exclusively; this waits for
+active cooperating writes to finish and prevents new cooperating writes until
+the backup releases the lock. The lock file is shared by processes using the
+same project-store path, and can be explicitly set with
+`AUTO_ENGINE_STORAGE_LOCK_FILE`. The lock wait timeout is configurable with
+`AUTO_ENGINE_STORAGE_LOCK_TIMEOUT_SECONDS` (default 30 seconds).
+
+On POSIX hosts the coordinator uses advisory `flock` locks. On Windows it
+uses process-safe byte-range locks and serializes writers rather than using
+shared reader locks. The lock file is created with restrictive permissions
+where supported. If no supported locking backend exists, coordinator
+construction fails instead of silently falling back to a process-local
+thread lock.
+
+This is now the default writer-control adapter used by
+`Orchestrator.configure_backup_automation()` when explicit callbacks are not
+provided. The scheduler remains opt-in and must still be explicitly configured
+and started by the host application's lifecycle. All processes that mutate
+project records or client deliverables must use the same coordinator and lock
+path; direct filesystem writes that bypass these guarded APIs are outside the
+coordination guarantee. A multi-host deployment on independent local disks
+must use a distributed coordination service rather than relying on a local
+file lock. No production runtime has yet been configured or exercised.
+
+This coordination makes local snapshots consistent across cooperating
+Auto Engine workers. It does not encrypt backups or copy them off-host. Remote
+encrypted storage, remote restore verification, secret-manager integration,
+and production deployment configuration remain separate rollout work.

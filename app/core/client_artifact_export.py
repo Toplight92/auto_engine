@@ -10,6 +10,7 @@ import json
 import os
 import re
 import tempfile
+from functools import wraps
 from dataclasses import fields, is_dataclass
 from datetime import date, datetime, time
 from decimal import Decimal
@@ -125,9 +126,28 @@ def build_client_artifact_package(
     }
 
 
+
+
+def _coordinate_artifact_write(method):
+    """Use the project store's shared lock for every deliverable mutation."""
+    @wraps(method)
+    def wrapped(*args, **kwargs):
+        coordinator = kwargs.get("write_coordinator")
+        if coordinator is None:
+            raise RuntimeError(
+                "Client deliverable writes require the shared storage write coordinator."
+            )
+        with coordinator.writer():
+            return method(*args, **kwargs)
+    return wrapped
+
+
+@_coordinate_artifact_write
 def write_client_artifact_package(
     package: dict[str, Any],
     destination: str | Path,
+    *,
+    write_coordinator,
 ) -> dict[str, Any]:
     """Write a new package directory atomically; never overwrite existing data."""
     if not isinstance(package, dict) or package.get("package_status") != "exportable_artifacts":
