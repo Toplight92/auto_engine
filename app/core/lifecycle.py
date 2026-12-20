@@ -20,6 +20,7 @@ class ProjectLifecycle:
     DESIGN_HANDOFF_COMPLETED = "design_handoff_completed"
     MARKETING_HANDOFF_COMPLETED = "marketing_handoff_completed"
     INTERIOR_HANDOFF_COMPLETED = "interior_handoff_completed"
+    AWAITING_SERVICE_EXECUTION = "awaiting_service_execution"
     DEPLOYED = "deployed"
 
     TERMINAL_STATES = {
@@ -41,6 +42,14 @@ class ProjectLifecycle:
             DESIGN_HANDOFF_COMPLETED,
             MARKETING_HANDOFF_COMPLETED,
             INTERIOR_HANDOFF_COMPLETED,
+            AWAITING_SERVICE_EXECUTION,
+        },
+        AWAITING_SERVICE_EXECUTION: {
+            AWAITING_SERVICE_EXECUTION,
+            DESIGN_HANDOFF_COMPLETED,
+            MARKETING_HANDOFF_COMPLETED,
+            INTERIOR_HANDOFF_COMPLETED,
+            READY_FOR_FINAL_REVIEW,
         },
         BLOCKED_FOR_DEPLOYMENT: {
             BLOCKED_FOR_DEPLOYMENT,
@@ -85,6 +94,7 @@ class ProjectLifecycle:
             self.DESIGN_HANDOFF_COMPLETED,
             self.MARKETING_HANDOFF_COMPLETED,
             self.INTERIOR_HANDOFF_COMPLETED,
+            self.AWAITING_SERVICE_EXECUTION,
             self.DEPLOYED,
         }
 
@@ -158,6 +168,13 @@ class ProjectLifecycle:
         return self.transition(
             project,
             self.AUTHORIZED_FOR_DEPLOYMENT,
+        )
+
+    def mark_awaiting_service_execution(self, project: Project) -> Project:
+        """Keep specialist work open until real platform execution is evidenced."""
+        return self.transition(
+            project,
+            self.AWAITING_SERVICE_EXECUTION,
         )
 
     def mark_design_handoff_completed(
