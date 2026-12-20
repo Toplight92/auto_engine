@@ -6,19 +6,12 @@ from __future__ import annotations
 def apply_client_runtime_idempotency(files: dict[str, str]) -> None:
     """Make keyed job/workflow retries return the original job instead of duplicating it."""
     app = files["app.py"]
-    # Health instrumentation adds time to this import before idempotency runs.
-    # Handle that composed import first, while retaining compatibility with the
-    # uninstrumented template.
-    app = app.replace(
-        "import json, os, re, sqlite3, time\\n",
-        "import hashlib, json, os, re, sqlite3, time\\n",
-        1,
-    )
-    app = app.replace(
-        "import json, os, re, sqlite3\\n",
-        "import hashlib, json, os, re, sqlite3\\n",
-        1,
-    )
+    # Add hashlib independently of the generated template's import layout.
+    # The request handler uses the digest even when no key is supplied.
+    if "import hashlib" not in app:
+        app = app.replace("import json,", "import hashlib, json,", 1)
+    if "import hashlib" not in app:
+        raise ValueError("Generated API hashlib import insertion point was not found.")
     app = app.replace(
         '    d.execute("CREATE TABLE IF NOT EXISTS schedules(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, interval INTEGER, due REAL, enabled INTEGER DEFAULT 1)")\n',
         '    d.execute("CREATE TABLE IF NOT EXISTS schedules(id INTEGER PRIMARY KEY, task TEXT, payload TEXT, interval INTEGER, due REAL, enabled INTEGER DEFAULT 1)")\n'
