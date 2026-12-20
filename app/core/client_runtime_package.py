@@ -40,13 +40,15 @@ def _validate_task_contract(manifest: dict[str, Any], contract: Any) -> dict[str
         step_id = definition.get("step_id")
         task_name = definition.get("task_name")
         dependencies = definition.get("depends_on", [])
-        if not isinstance(step_id, str) or not step_id.strip() or step_id in seen:
+        if not isinstance(step_id, str) or not step_id.strip() or step_id != step_id.strip() or step_id in seen:
             raise ValueError("Client task contract contains a missing or duplicate step_id.")
-        if task_name not in RUNTIME_TASK_SCHEMAS:
+        if not isinstance(task_name, str) or task_name not in RUNTIME_TASK_SCHEMAS:
             raise ValueError("Client task contract contains a task outside the runtime allowlist.")
         if definition.get("payload_schema") != RUNTIME_TASK_SCHEMAS[task_name]:
             raise ValueError("Client task payload schema does not match the trusted runtime schema.")
-        if not isinstance(dependencies, list) or any(item not in seen for item in dependencies):
+        if not isinstance(dependencies, list) or any(
+            not isinstance(item, str) or item not in seen for item in dependencies
+        ):
             raise ValueError("Client task dependencies must refer only to earlier task definitions.")
         if not isinstance(definition.get("requires_human_approval", False), bool):
             raise ValueError("Client task approval flag must be boolean.")
@@ -316,7 +318,7 @@ No hosting has been provisioned and no independent deployment test has run.
     }
     if scheduled: files["scheduler.py"]=scheduler
     if validated_contract is not None:
-      files["task-contract.json"] = json.dumps(validated_contract, ensure_ascii=False, indent=2, sort_keys=True) + "\\n"
+      files["task-contract.json"] = json.dumps(validated_contract, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
     return {"schema_version":"1.0","project_namespace":namespace,
       "package_status":"generated_scaffold","production_ready":False,
       "auto_engine_runtime_dependency":False,
