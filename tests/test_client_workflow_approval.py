@@ -58,7 +58,7 @@ class ClientWorkflowApprovalTests(unittest.TestCase):
             self.assertEqual(result.data["task_count"], 1)
             self.assertEqual(
                 result.data["runtime_package_status"],
-                "generated_scaffold_execution_disabled",
+                "exported_scaffold_execution_disabled",
             )
 
             saved = memory.load_project_object(project.project_id)
@@ -72,6 +72,9 @@ class ClientWorkflowApprovalTests(unittest.TestCase):
             self.assertEqual(contract["project_code"], saved.project_code)
             self.assertIn("task-contract.json", package["files"])
             self.assertFalse(package["task_contract_execution_enabled"])
+            package_export = saved.agent_outputs["client_runtime_package_export"]
+            self.assertEqual(package_export["status"], "exported")
+            self.assertEqual(package_export["integrity_verification"]["status"], "verified")
             self.assertEqual(saved.approvals[-1]["type"], "client_workflow_approval")
 
     def test_incomplete_workflow_is_recorded_but_no_runtime_package_is_generated(self):
@@ -106,6 +109,7 @@ class ClientWorkflowApprovalTests(unittest.TestCase):
             )
             saved = memory.load_project_object(project.project_id)
             self.assertIsNone(saved.agent_outputs["client_runtime_package"])
+            self.assertIsNone(saved.agent_outputs["client_runtime_package_export"])
             self.assertEqual(
                 saved.agent_outputs["client_task_contract"]["unmapped_workflow_steps"],
                 ["send-email"],

@@ -42,7 +42,10 @@ from app.core.client_maintenance import (
     MaintenanceChangeEvidence,
     MaintenanceClosureEvidence,
 )
-from app.core.client_runtime_package import build_client_runtime_package
+from app.core.client_runtime_package import (
+    build_client_runtime_package,
+    write_client_runtime_package,
+)
 from app.core.client_task_contract import compile_client_task_contract
 from app.core.client_artifact_export import (
     build_client_artifact_package,
@@ -309,11 +312,26 @@ class Orchestrator:
                 runtime_manifest,
                 task_contract=contract,
             )
-            package_status = "generated_scaffold_execution_disabled"
+            runtime_version = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+            runtime_package_export = write_client_runtime_package(
+                runtime_package,
+                Path(
+                    os.environ.get(
+                        "AUTO_ENGINE_RUNTIME_ROOT",
+                        str(self.project_memory.base_dir / "client-runtime-scaffolds"),
+                    )
+                )
+                / runtime_package["project_namespace"]
+                / f"runtime-{runtime_version}",
+                write_coordinator=self.project_memory.write_coordinator,
+            )
+            package_status = "exported_scaffold_execution_disabled"
         else:
             runtime_package = None
+            runtime_package_export = None
             package_status = "blocked_incomplete_task_contract"
         project.agent_outputs["client_runtime_package"] = runtime_package
+        project.agent_outputs["client_runtime_package_export"] = runtime_package_export
         project.agent_outputs["client_runtime_package_status"] = package_status
 
         self.project_memory.save_project(project)
@@ -1202,6 +1220,7 @@ class Orchestrator:
                 project.agent_outputs.pop("client_workflow_approval", None)
                 project.agent_outputs.pop("client_task_contract", None)
                 project.agent_outputs.pop("client_runtime_package", None)
+                project.agent_outputs.pop("client_runtime_package_export", None)
                 project.agent_outputs.pop("client_runtime_package_status", None)
                 project.requirements = assessment.known_requirements
                 project.architecture = architecture
