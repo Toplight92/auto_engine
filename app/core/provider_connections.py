@@ -125,10 +125,24 @@ class ProviderExecutionResolution:
 class ProviderConnectionRegistry:
     """Resolve provider adapters and account connections without secret exposure."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        credential_resolver: Optional[Callable[[str], Dict[str, Any]]] = None,
+    ) -> None:
         self._adapters: Dict[str, ProviderAdapterProfile] = {}
         self._connections: Dict[str, ProviderConnection] = {}
         self._executors: Dict[str, Callable[..., Dict[str, Any]]] = {}
+        self._credential_resolver = credential_resolver
+
+    def set_credential_resolver(
+        self,
+        resolver: Callable[[str], Dict[str, Any]],
+    ) -> None:
+        """Attach the host runtime's secret-store lookup without storing secrets."""
+        if not callable(resolver):
+            raise TypeError("credential resolver must be callable.")
+        self._credential_resolver = resolver
 
     def register_adapter(
         self,
@@ -138,10 +152,10 @@ class ProviderConnectionRegistry:
     ) -> None:
         """Register a profile and, separately, its callable implementation.
 
-        The executor receives the selected non-secret connection metadata,
-        operation name, and operation arguments. It must resolve credentials
-        through its own secure runtime and return provider, operation, success,
-        and execution_reference fields. Secret values must never be returned.
+        The executor receives selected connection metadata, credentials resolved
+        from that connection's secret_ref, operation name, and operation
+        arguments. Credentials are transient and must never be returned or saved.
+        The host runtime supplies the credential resolver.
         """
         adapter.validate()
         if executor is not None and not callable(executor):
@@ -283,8 +297,24 @@ class ProviderConnectionRegistry:
         if not isinstance(payload, dict):
             raise TypeError("Provider operation arguments must be a dictionary.")
 
+        if self._credential_resolver is None:
+            raise RuntimeError(
+                "Secure provider credential resolution is not configured; execution is blocked."
+            )
+        try:
+            credentials = self._credential_resolver(connection.secret_ref)
+        except Exception:
+            raise RuntimeError(
+                "The selected provider connection credentials could not be resolved."
+            ) from None
+        if not isinstance(credentials, dict) or not credentials:
+            raise RuntimeError(
+                "The selected provider connection has no usable credentials."
+            )
+
         result = executor(
             connection=connection,
+            credentials=dict(credentials),
             operation=resolution.operation,
             arguments=dict(payload),
         )
