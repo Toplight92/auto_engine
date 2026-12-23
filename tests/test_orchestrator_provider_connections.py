@@ -16,9 +16,13 @@ class OrchestratorProviderConnectionTests(unittest.TestCase):
         self.temp_dir = TemporaryDirectory()
         self.addCleanup(self.temp_dir.cleanup)
         self.memory = ProjectMemory(base_dir=self.temp_dir.name)
+        from app.core.provider_connections import ProviderConnectionRegistry
         self.orchestrator = Orchestrator(
             state=EngineState(),
             project_memory=self.memory,
+            provider_connection_registry=ProviderConnectionRegistry(
+                credential_resolver=lambda secret_ref: {"token": "test-secret"}
+            ),
         )
         self.project = Project(
             project_id="provider-resolution-test",
@@ -37,7 +41,7 @@ class OrchestratorProviderConnectionTests(unittest.TestCase):
                 required_scopes=["file_content:write"],
                 production_ready=True,
             ),
-            executor=lambda connection, operation, arguments: {
+            executor=lambda connection, credentials, operation, arguments: {
                 "success": True,
                 "provider": connection.provider,
                 "operation": operation,
@@ -239,6 +243,7 @@ class OrchestratorProviderConnectionTests(unittest.TestCase):
         self.assertEqual(result["status"], "executed")
         self.assertEqual(result["account_owner"], "client")
         self.assertEqual(result["connection_id"], "figma-client")
+        self.assertNotIn("test-secret", str(result))
         saved = self.memory.load_project_object(self.project.project_id)
         self.assertEqual(saved.agent_outputs["provider_execution_results"][-1], result)
         self.assertNotIn("design_name", str(saved.agent_outputs))
