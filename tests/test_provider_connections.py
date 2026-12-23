@@ -9,7 +9,7 @@ from app.core.provider_connections import (
 
 class ProviderConnectionRegistryTests(unittest.TestCase):
     def setUp(self):
-        self.registry = ProviderConnectionRegistry()
+        self.registry = ProviderConnectionRegistry(credential_resolver=lambda secret_ref: {"token": "test-secret"})
         self.registry.register_adapter(
             ProviderAdapterProfile(
                 provider="figma",
@@ -21,7 +21,7 @@ class ProviderConnectionRegistryTests(unittest.TestCase):
                 required_scopes=["file_content:write", "file_content:read"],
                 production_ready=True,
             ),
-            executor=lambda connection, operation, arguments: {
+            executor=lambda connection, credentials, operation, arguments: {
                 "success": True,
                 "provider": connection.provider,
                 "operation": operation,
@@ -152,9 +152,10 @@ class ProviderConnectionRegistryTests(unittest.TestCase):
         self.assertEqual(result["connection_id"], "figma-client")
         self.assertEqual(result["execution_reference"], "provider-job-123")
         self.assertNotIn("secret_ref", str(result))
+        self.assertNotIn("test-secret", str(result))
 
     def test_profile_without_callable_implementation_is_not_executable(self):
-        registry = ProviderConnectionRegistry()
+        registry = ProviderConnectionRegistry(credential_resolver=lambda secret_ref: {"token": "test-secret"})
         registry.register_adapter(ProviderAdapterProfile(
             provider="figma", adapter_id="figma_api_v1",
             implementation_ref="app.integrations.figma.FigmaAdapter",
