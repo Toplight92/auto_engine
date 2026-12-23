@@ -74,9 +74,7 @@ class ProviderConnectionRegistryTests(unittest.TestCase):
         self.assertEqual(result.authorization_request.missing_scopes, ["file_content:read", "file_content:write"])
 
     def test_missing_scope_requests_only_missing_permission(self):
-        self.registry.register_connection(
-            self._connection(scopes=["file_content:read"])
-        )
+        self.registry.register_connection(self._connection(scopes=["file_content:read"]))
         result = self.registry.resolve(
             provider="figma", capability="ui_ux_design", operation="update_design",
             account_owner="engine_owner", purpose="Update design",
@@ -143,10 +141,7 @@ class ProviderConnectionRegistryTests(unittest.TestCase):
             provider="figma", capability="ui_ux_design", operation="create_design",
             account_owner="client", requested_by="client", purpose="Create approved design",
         )
-        result = self.registry.execute(
-            resolution,
-            arguments={"design_name": "Approved portal"},
-        )
+        result = self.registry.execute(resolution, arguments={"design_name": "Approved portal"})
         self.assertEqual(result["status"], "executed")
         self.assertEqual(result["account_owner"], "client")
         self.assertEqual(result["connection_id"], "figma-client")
@@ -166,8 +161,7 @@ class ProviderConnectionRegistryTests(unittest.TestCase):
             ),
             executor=lambda connection, credentials, operation, arguments: called.append(True),
         )
-        connection = self._connection()
-        registry.register_connection(connection)
+        registry.register_connection(self._connection())
         resolution = registry.resolve(
             provider="figma", capability="ui_ux_design", operation="create_design",
             account_owner="engine_owner", purpose="Create approved design",
@@ -222,7 +216,7 @@ class ProviderConnectionRegistryTests(unittest.TestCase):
         self.assertIn("no callable execution implementation", result.reason)
 
     def test_execution_rejects_adapter_result_for_a_different_provider_or_operation(self):
-        registry = ProviderConnectionRegistry()
+        registry = ProviderConnectionRegistry(credential_resolver=lambda secret_ref: {"token": "test-secret"})
         registry.register_adapter(
             ProviderAdapterProfile(
                 provider="figma", adapter_id="figma_api_v1",
@@ -230,7 +224,7 @@ class ProviderConnectionRegistryTests(unittest.TestCase):
                 capabilities=["ui_ux_design"], operations=["create_design"],
                 execution_methods=["api"], production_ready=True,
             ),
-            executor=lambda connection, operation, arguments: {
+            executor=lambda connection, credentials, operation, arguments: {
                 "success": True, "provider": "other", "operation": operation,
                 "execution_reference": "job-123",
             },
